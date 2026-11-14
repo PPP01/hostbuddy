@@ -70,6 +70,10 @@ describe('appendHost', () => {
       });
 
       assert.ok(backupPath && fs.existsSync(backupPath));
+      const d = new Date('2026-11-14T12:00:00.123Z');
+      const pad = (n) => String(n).padStart(2, '0');
+      const expected = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+      assert.equal(path.basename(backupPath), `config.bak-${expected}`);
       assert.equal(fs.readFileSync(backupPath, 'utf8'), 'Host old\n    HostName 10.0.0.1\n');
       const content = fs.readFileSync(cfg, 'utf8');
       assert.ok(content.endsWith(

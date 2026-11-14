@@ -272,7 +272,12 @@ function parseSshG(stdout) {
 function createBackup(configPath, now) {
   const dir = path.dirname(configPath);
   const base = path.basename(configPath);
-  const stamp = now().toISOString().replace(/[:.]/g, '-');
+  const d = now();
+  const pad = (n) => String(n).padStart(2, '0');
+  // Gleiches Format wie die von Hand angelegten Sicherungen: config.bak-YYYYMMDD-HHMMSS (Ortszeit)
+  const stamp =
+    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-` +
+    `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   let candidate = path.join(dir, `${base}.bak-${stamp}`);
   let suffix = 0;
   while (true) {
