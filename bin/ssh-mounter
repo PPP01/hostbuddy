@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+SCRIPT_PATH="$(readlink -f "$0")"
+ROOT_DIR="$(dirname "$(dirname "$SCRIPT_PATH")")"
+
+if [[ -n "${SSH_MOUNTER_BROWSER:-}" ]]; then
+  if ! command -v "$SSH_MOUNTER_BROWSER" >/dev/null 2>&1; then
+    echo "Browser nicht gefunden: $SSH_MOUNTER_BROWSER" >&2
+    exit 1
+  fi
+  BROWSER="$SSH_MOUNTER_BROWSER"
+else
+  if command -v microsoft-edge >/dev/null 2>&1; then
+    BROWSER="microsoft-edge"
+  elif command -v brave-browser >/dev/null 2>&1; then
+    BROWSER="brave-browser"
+  else
+    echo "Kein unterstützter Browser gefunden (microsoft-edge oder brave-browser)." >&2
+    exit 1
+  fi
+fi
+
+OUT_FILE="$(mktemp)"
+SERVER_PID=""
+BROWSER_PID=""
+CLEANED=0
+
+cleanup() {
+  if [[ "$CLEANED" -eq 1 ]]; then
+    return
+  fi
+  CLEANED=1
+  if [[ -n "$BROWSER_PID" ]] && kill -0 "$BROWSER_PID" 2>/dev/null; then
+    kill "$BROWSER_PID" 2>/dev/null || true
+    wait "$BROWSER_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -f "$OUT_FILE"
+}
+
+on_signal() {
+  cleanup
+  exit 0
+}
+
+trap cleanup EXIT
+trap on_signal INT TERM
+
+node "$ROOT_DIR/server/index.js" >"$OUT_FILE" &
+SERVER_PID=$!
+
+READY_LINE=""
+for _ in $(seq 1 200); do
+  if [[ -s "$OUT_FILE" ]]; then
+    LINE="$(head -n 1 "$OUT_FILE" || true)"
+    if [[ "$LINE" == READY\ * ]]; then
+      READY_LINE="$LINE"
+      break
+    fi
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    EC=0
+    wait "$SERVER_PID" || EC=$?
+    exit "${EC:-1}"
+  fi
+  sleep 0.05
+done
+
+if [[ -z "$READY_LINE" ]]; then
+  echo "Server hat nicht rechtzeitig geantwortet." >&2
+  exit 1
+fi
+
+START_URL="${READY_LINE#READY }"
+PROFILE_DIR="$HOME/.cache/ssh-mounter/profile"
+
+"$BROWSER" \
+  "--app=$START_URL" \
+  "--user-data-dir=$PROFILE_DIR" \
+  --no-first-run \
+  --no-default-browser-check \
+  --disable-background-mode &
+BROWSER_PID=$!
+
+wait -n "$SERVER_PID" "$BROWSER_PID" 2>/dev/null || true
+cleanup
