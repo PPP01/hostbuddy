@@ -185,6 +185,8 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
       assert.equal(res.code, 0, res.stderr);
 
       const desktopFile = path.join(home, '.local/share/applications/ssh-mounter.desktop');
+      assert.ok(fs.lstatSync(desktopFile).isSymbolicLink());
+      assert.equal(fs.realpathSync(desktopFile), fs.realpathSync(path.join(projDir, 'desktop/ssh-mounter.desktop')));
       const content = fs.readFileSync(desktopFile, 'utf8');
       assert.ok(content.includes(`Exec="${path.join(projDir, 'bin/ssh-mounter')}"`));
       assert.ok(content.includes(`Icon=${path.join(projDir, 'desktop/ssh-mounter.svg')}`));

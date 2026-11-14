@@ -16,9 +16,12 @@ escape_exec() {
 
 ESCAPED_EXEC="$(escape_exec "$EXEC_PATH")"
 APPS_DIR="$HOME/.local/share/applications"
+DESKTOP_FILE="$ROOT_DIR/desktop/ssh-mounter.desktop"
 mkdir -p "$APPS_DIR"
 
-cat >"$APPS_DIR/ssh-mounter.desktop" <<EOF
+# Die Datei liegt im Projekt (enthält den absoluten Pfad, daher nicht im Git);
+# im Anwendungsordner liegt nur ein Symlink darauf.
+cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=ssh-mounter
@@ -28,3 +31,5 @@ Icon=$ICON_PATH
 Terminal=false
 Categories=Network;Utility;
 EOF
+
+ln -sfn "$DESKTOP_FILE" "$APPS_DIR/ssh-mounter.desktop"
