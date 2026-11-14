@@ -37,4 +37,20 @@ describe('createApi', () => {
       (err) => err instanceof ApiError && err.code === 'BUSY' && err.message === 'busy'
     );
   });
+
+  it('schickt Einstellungen und Klappzustand per POST', async () => {
+    const calls = [];
+    const api = createApi(async (url, init = {}) => {
+      calls.push({ url, init });
+      return new Response('{}', { status: 200 });
+    });
+    await api.setSettings({ view: 'list' });
+    assert.equal(calls[0].url, '/api/settings');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.body, '{"view":"list"}');
+    assert.equal(calls[0].init.headers['X-SSM'], '1');
+    await api.setGroupCollapsed('Home', true);
+    assert.equal(calls[1].url, '/api/groups/collapse');
+    assert.equal(calls[1].init.body, '{"name":"Home","collapsed":true}');
+  });
 });

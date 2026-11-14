@@ -12,6 +12,8 @@ import {
   moveGroup,
   setHostGroup,
   setDefaultPath,
+  setSettings,
+  setGroupCollapsed,
   buildView
 } from './state.js';
 
@@ -137,6 +139,17 @@ export function createApp(deps) {
       sendJson(res, 200, { ok: true });
     } catch (err) {
       sendJson(res, mapStateErrorStatus(err.code), { error: err.message, code: err.code });
+    }
+  }
+
+  // Einstellungen und Klappzustand hängen nicht von der SSH-Konfiguration ab.
+  function mutateStateLocal(res, fn, extra) {
+    try {
+      const next = fn(stateStore.load());
+      stateStore.save(next);
+      sendJson(res, 200, { ok: true, ...(extra ? extra(next) : {}) });
+    } catch (err) {
+      sendJson(res, err.code ? mapStateErrorStatus(err.code) : 500, { error: err.message, code: err.code });
     }
   }
 
@@ -281,6 +294,14 @@ export function createApp(deps) {
 
     ['POST /api/groups/move', async (_req, res, body) => {
       mutateState(res, (s) => moveGroup(s, body.name, body.delta));
+    }],
+
+    ['POST /api/groups/collapse', async (_req, res, body) => {
+      mutateStateLocal(res, (s) => setGroupCollapsed(s, body.name, body.collapsed));
+    }],
+
+    ['POST /api/settings', async (_req, res, body) => {
+      mutateStateLocal(res, (s) => setSettings(s, body), (next) => ({ settings: next.settings }));
     }],
 
     ['POST /api/hosts/group', async (_req, res, body) => {

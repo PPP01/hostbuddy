@@ -420,4 +420,94 @@ describe('HTTP-Schnittstelle', () => {
       await hUnmounted.stop();
     }
   });
+
+  const SETTINGS_STATE = () => ({
+    seeded: true,
+    groups: ['Docker'],
+    hostGroup: { docker1: 'Docker' },
+    defaultPath: {},
+    settings: { view: 'columns', buttons: 'both', theme: 'system' },
+    collapsed: []
+  });
+
+  const postJson = (baseUrl, cookie, route, body, extraHeaders = { 'X-SSM': '1' }) =>
+    fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', ...extraHeaders },
+      body: typeof body === 'string' ? body : JSON.stringify(body)
+    });
+
+  it('liefert settings und collapsed', async () => {
+    const h = makeHarness({ initialState: SETTINGS_STATE() });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const res = await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } });
+      const data = await res.json();
+      assert.equal(data.settings.view, 'columns');
+      assert.equal(data.groups.find((g) => g.name === 'Docker').collapsed, false);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('speichert Einstellungen und Zuklappen auch bei complete: false', async () => {
+    const h = makeHarness({
+      initialState: SETTINGS_STATE(),
+      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: false }
+    });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r1 = await postJson(baseUrl, cookie, '/api/settings', { theme: 'dark' });
+      assert.equal(r1.status, 200);
+      const b1 = await r1.json();
+      assert.equal(b1.ok, true);
+      assert.equal(b1.settings.theme, 'dark');
+      assert.equal(h.getState().settings.theme, 'dark');
+      const g1 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
+      assert.equal(g1.settings.theme, 'dark');
+
+      const r2 = await postJson(baseUrl, cookie, '/api/groups/collapse', { name: 'Docker', collapsed: true });
+      assert.equal(r2.status, 200);
+      const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
+      assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
+
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark' }, collapsed: ['Docker'] };
+      assert.deepEqual(h.getState(), expected);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('lehnt ungültige Eingaben für Einstellungen und Zuklappen ab', async () => {
+    const h = makeHarness({ initialState: SETTINGS_STATE() });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const bad = await postJson(baseUrl, cookie, '/api/settings', { theme: 'blau' });
+      assert.equal(bad.status, 400);
+      assert.equal((await bad.json()).code, 'INVALID');
+      assert.equal((await postJson(baseUrl, cookie, '/api/settings', [])).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/settings', { farbe: 'x' })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/groups/collapse', { name: 'X', collapsed: true })).status, 404);
+      assert.equal((await postJson(baseUrl, cookie, '/api/groups/collapse', { name: 'Docker', collapsed: 'ja' })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/settings', { theme: 'dark' }, {})).status, 403);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('meldet Speicherfehler bei Einstellungen als 500', async () => {
+    const h = makeHarness({ initialState: SETTINGS_STATE(), saveError: new Error('Platte voll') });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const res = await postJson(baseUrl, cookie, '/api/settings', { theme: 'dark' });
+      assert.equal(res.status, 500);
+      assert.ok((await res.json()).error);
+    } finally {
+      await h.stop();
+    }
+  });
 });
