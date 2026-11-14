@@ -126,7 +126,7 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(15, 23, 42, 0.45);
+    background: var(--backdrop);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -137,10 +137,11 @@
   .dialog {
     width: 100%;
     max-width: 420px;
-    background: #fff;
+    background: var(--card);
+    color: var(--fg);
     border-radius: 8px;
     padding: 1.25rem;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 10px 30px var(--shadow);
   }
 
   h2 {
@@ -159,21 +160,23 @@
     flex-direction: column;
     gap: 0.25rem;
     font-size: 0.85rem;
-    color: #334e68;
+    color: var(--muted);
   }
 
   input,
   select {
     padding: 0.4rem 0.5rem;
-    border: 1px solid #cbd2d9;
+    border: 1px solid var(--btn-line);
     border-radius: 4px;
     font-size: 0.9rem;
+    background: var(--card);
+    color: var(--fg);
   }
 
   .error {
     margin: 0;
-    color: #9b1c1c;
-    background: #fde8e8;
+    color: var(--err-fg);
+    background: var(--err-bg);
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
     font-size: 0.85rem;
@@ -188,15 +191,16 @@
 
   button {
     padding: 0.4rem 0.8rem;
-    border: 1px solid #cbd2d9;
+    border: 1px solid var(--btn-line);
     border-radius: 4px;
-    background: #f8fafc;
+    background: var(--btn);
+    color: var(--fg);
     cursor: pointer;
   }
 
   button.primary {
-    background: #1d4ed8;
-    border-color: #1d4ed8;
-    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
   }
 </style>

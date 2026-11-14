@@ -1,16 +1,23 @@
 <script>
   import { createApi } from './lib/api.js';
+  import { resolveTheme } from './lib/viewModel.js';
   import GroupSection from './lib/GroupSection.svelte';
   import NewServerDialog from './lib/NewServerDialog.svelte';
+  import SettingsDialog from './lib/SettingsDialog.svelte';
+  import PopupMenu from './lib/PopupMenu.svelte';
 
   const api = createApi();
 
-  let view = $state({ groups: [], complete: true });
+  const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system' };
+
+  let view = $state({ groups: [], complete: true, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
   let newGroupName = $state('');
   let showNewServer = $state(false);
+  let showSettings = $state(false);
+  let showGroupInput = $state(false);
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -19,7 +26,7 @@
   async function refresh() {
     try {
       const [hostsData, keysData] = await Promise.all([api.hosts(), api.keys()]);
-      view = hostsData;
+      view = { ...hostsData, settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) } };
       keys = keysData;
       globalError = '';
     } catch (err) {
@@ -36,11 +43,22 @@
     try {
       await api.createGroup(name);
       newGroupName = '';
+      showGroupInput = false;
       await refresh();
     } catch (err) {
       globalError = err.message;
     }
   }
+
+  $effect(() => {
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      document.documentElement.dataset.theme = resolveTheme(view.settings.theme, mql.matches);
+    };
+    apply();
+    mql.addEventListener('change', apply);
+    return () => mql.removeEventListener('change', apply);
+  });
 
   $effect(() => {
     refresh();
@@ -65,19 +83,32 @@
   <header class="topbar">
     <h1>ssh-mounter</h1>
     <div class="topbar-actions">
-      <form class="new-group" onsubmit={handleCreateGroup}>
-        <input
-          type="text"
-          bind:value={newGroupName}
-          placeholder="Neue Gruppe"
-          maxlength="40"
-          disabled={!view.complete}
-        />
-        <button type="submit" disabled={!view.complete}>Gruppe anlegen</button>
-      </form>
+      {#if showGroupInput}
+        <form class="new-group" onsubmit={handleCreateGroup}>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            type="text"
+            bind:value={newGroupName}
+            placeholder="Name der Gruppe"
+            aria-label="Name der neuen Gruppe"
+            maxlength="40"
+            autofocus
+            onkeydown={(e) => e.key === 'Escape' && ((showGroupInput = false), (newGroupName = ''))}
+          />
+          <button type="submit">Anlegen</button>
+          <button type="button" onclick={() => ((showGroupInput = false), (newGroupName = ''))}>Abbrechen</button>
+        </form>
+      {/if}
       <button type="button" class="primary" disabled={!view.complete} onclick={() => (showNewServer = true)}>
-        Neuer Server
+        ＋ Neuer Server
       </button>
+      <PopupMenu
+        title="Menü"
+        items={[
+          { label: 'Gruppe anlegen', disabled: !view.complete, onSelect: () => (showGroupInput = true) },
+          { label: '⚙ Einstellungen', onSelect: () => (showSettings = true) }
+        ]}
+      />
     </div>
   </header>
 
@@ -112,6 +143,14 @@
     </div>
   {/if}
 
+  <SettingsDialog
+    open={showSettings}
+    settings={view.settings}
+    {api}
+    onClose={() => (showSettings = false)}
+    onChanged={refresh}
+  />
+
   <NewServerDialog
     open={showNewServer}
     groups={namedGroups}
@@ -126,8 +165,8 @@
   :global(body) {
     margin: 0;
     font-family: system-ui, -apple-system, sans-serif;
-    background: #f8fafc;
-    color: #102a43;
+    background: var(--bg);
+    color: var(--fg);
   }
 
   main {
@@ -166,22 +205,25 @@
 
   .new-group input {
     padding: 0.35rem 0.55rem;
-    border: 1px solid #cbd2d9;
+    border: 1px solid var(--btn-line);
     border-radius: 4px;
+    background: var(--card);
+    color: var(--fg);
   }
 
   button {
     padding: 0.4rem 0.75rem;
-    border: 1px solid #cbd2d9;
+    border: 1px solid var(--btn-line);
     border-radius: 4px;
-    background: #fff;
+    background: var(--btn);
+    color: var(--fg);
     cursor: pointer;
   }
 
   button.primary {
-    background: #1d4ed8;
-    border-color: #1d4ed8;
-    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
   }
 
   button:disabled {
@@ -192,16 +234,16 @@
   .warning {
     padding: 0.7rem 0.9rem;
     border-radius: 6px;
-    background: #fff4e5;
-    color: #8d2b0b;
-    border: 1px solid #f7c948;
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border: 1px solid var(--warn-line);
   }
 
   .error {
     padding: 0.7rem 0.9rem;
     border-radius: 6px;
-    background: #fde8e8;
-    color: #9b1c1c;
+    background: var(--err-bg);
+    color: var(--err-fg);
   }
 
   .groups {
@@ -211,6 +253,6 @@
   }
 
   .status {
-    color: #627d98;
+    color: var(--muted);
   }
 </style>
