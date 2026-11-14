@@ -1,0 +1,439 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { resolveOpenPath } from './mounts.js';
+import { validateNewHost } from './sshconfig.js';
+import {
+  normalizeRemotePath,
+  seedFromHints,
+  pruneState,
+  createGroup,
+  renameGroup,
+  deleteGroup,
+  moveGroup,
+  setHostGroup,
+  setDefaultPath,
+  buildView
+} from './state.js';
+
+const AUTH_MAX_BYTES = 4 * 1024;
+const JSON_MAX_BYTES = 64 * 1024;
+
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.png': 'image/png'
+};
+
+function sendJson(res, status, data) {
+  const payload = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(payload);
+}
+
+function readBodyText(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let done = false;
+    req.on('data', (chunk) => {
+      if (done) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        done = true;
+        const err = new Error('Anfrage zu groß.');
+        err.status = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
+}
+
+function findHost(hosts, alias) {
+  if (typeof alias !== 'string' || !alias) return undefined;
+  const lower = alias.toLowerCase();
+  return hosts.find((h) => h.alias.toLowerCase() === lower);
+}
+
+function findDefaultPath(state, alias) {
+  const lower = alias.toLowerCase();
+  const key = Object.keys(state.defaultPath).find((k) => k.toLowerCase() === lower);
+  return key !== undefined ? state.defaultPath[key] : '';
+}
+
+function mapMountErrorStatus(code) {
+  if (code === 'BUSY' || code === 'NOT_MOUNTED') return 409;
+  if (code === 'TIMEOUT') return 504;
+  return 502;
+}
+
+function mapConfigErrorStatus(code) {
+  if (code === 'CONFIG_INVALID') return 400;
+  return 409;
+}
+
+function mapStateErrorStatus(code) {
+  if (code === 'UNKNOWN_GROUP') return 404;
+  return 400;
+}
+
+/**
+ * Erstellt den HTTP-Request-Handler für API-Routen und statische UI-Dateien.
+ */
+export function createApp(deps) {
+  const {
+    guard,
+    mounts,
+    launcher,
+    loadHosts,
+    addHost,
+    stateStore,
+    listKeys,
+    exists,
+    uiDir,
+    onClientConnected,
+    onClientDisconnected
+  } = deps;
+
+  function requireComplete(res) {
+    const data = loadHosts();
+    if (!data.complete) {
+      sendJson(res, 409, {
+        error: 'SSH-Konfiguration konnte nicht vollständig gelesen werden.',
+        code: 'CONFIG_INCOMPLETE'
+      });
+      return null;
+    }
+    return data;
+  }
+
+  function mutateState(res, fn) {
+    const data = requireComplete(res);
+    if (!data) return;
+    try {
+      const next = fn(stateStore.load(), data);
+      if (next === null) return;
+      stateStore.save(next);
+      sendJson(res, 200, { ok: true });
+    } catch (err) {
+      sendJson(res, mapStateErrorStatus(err.code), { error: err.message, code: err.code });
+    }
+  }
+
+  const routes = new Map([
+    ['GET /api/hosts', async (_req, res) => {
+      const { hosts, groupHints, complete } = loadHosts();
+      let state = stateStore.load();
+      if (complete) {
+        const aliases = hosts.map((h) => h.alias);
+        const before = JSON.stringify(state);
+        state = seedFromHints(state, groupHints, aliases);
+        state = pruneState(state, aliases);
+        if (JSON.stringify(state) !== before) {
+          stateStore.save(state);
+        }
+      }
+      const view = buildView(hosts, state, mounts.list());
+      sendJson(res, 200, { ...view, complete });
+    }],
+
+    ['GET /api/keys', async (_req, res) => {
+      sendJson(res, 200, listKeys());
+    }],
+
+    ['GET /api/events', async (req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      });
+      res.write(': connected\n\n');
+      onClientConnected();
+      let closed = false;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        onClientDisconnected();
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
+    }],
+
+    ['POST /api/mount', async (_req, res, body) => {
+      const { hosts } = loadHosts();
+      const host = findHost(hosts, body.alias);
+      if (!host) {
+        sendJson(res, 404, { error: 'Unbekannter Host.' });
+        return;
+      }
+      try {
+        const mount = await mounts.mount(host.alias);
+        sendJson(res, 200, { ok: true, mount });
+      } catch (err) {
+        sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
+      }
+    }],
+
+    ['POST /api/unmount', async (_req, res, body) => {
+      const { hosts } = loadHosts();
+      const host = findHost(hosts, body.alias);
+      if (!host) {
+        sendJson(res, 404, { error: 'Unbekannter Host.' });
+        return;
+      }
+      try {
+        await mounts.unmount(host.alias, { lazy: Boolean(body.lazy) });
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
+      }
+    }],
+
+    ['POST /api/hosts', async (_req, res, body) => {
+      const data = requireComplete(res);
+      if (!data) return;
+
+      const aliases = data.hosts.map((h) => h.alias);
+      if (typeof body.alias === 'string' && aliases.some((a) => a.toLowerCase() === body.alias.toLowerCase())) {
+        sendJson(res, 409, { error: 'Alias existiert bereits.', code: 'CONFIG_DUPLICATE' });
+        return;
+      }
+
+      const validated = validateNewHost(body, aliases);
+      if (!validated.ok) {
+        sendJson(res, 400, { error: validated.error });
+        return;
+      }
+
+      let state = stateStore.load();
+      const group = body.group ?? '';
+      if (group !== '' && !state.groups.includes(group)) {
+        sendJson(res, 400, { error: 'Unbekannte Gruppe.' });
+        return;
+      }
+
+      const defPath = body.defaultPath ?? '';
+      if (defPath !== '' && normalizeRemotePath(defPath) === null) {
+        sendJson(res, 400, { error: 'Ungültiger Standardpfad.' });
+        return;
+      }
+
+      let result;
+      try {
+        result = await addHost(validated.value);
+      } catch (err) {
+        sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+        return;
+      }
+
+      try {
+        if (group !== '') {
+          state = setHostGroup(state, validated.value.alias, group);
+        }
+        if (defPath !== '') {
+          state = setDefaultPath(state, validated.value.alias, defPath);
+        }
+        if (group !== '' || defPath !== '') {
+          stateStore.save(state);
+        }
+      } catch {
+        sendJson(res, 500, {
+          error: 'Host angelegt, Gruppe/Standardpfad konnten nicht gespeichert werden',
+          code: 'STATE_FAILED'
+        });
+        return;
+      }
+
+      sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null });
+    }],
+
+    ['POST /api/groups', async (_req, res, body) => {
+      mutateState(res, (s) => createGroup(s, body.name));
+    }],
+
+    ['POST /api/groups/rename', async (_req, res, body) => {
+      mutateState(res, (s) => renameGroup(s, body.name, body.newName));
+    }],
+
+    ['POST /api/groups/delete', async (_req, res, body) => {
+      mutateState(res, (s) => deleteGroup(s, body.name));
+    }],
+
+    ['POST /api/groups/move', async (_req, res, body) => {
+      mutateState(res, (s) => moveGroup(s, body.name, body.delta));
+    }],
+
+    ['POST /api/hosts/group', async (_req, res, body) => {
+      mutateState(res, (s, data) => {
+        const host = findHost(data.hosts, body.alias);
+        if (!host) {
+          sendJson(res, 404, { error: 'Unbekannter Host.' });
+          return null;
+        }
+        return setHostGroup(s, host.alias, body.group ?? '');
+      });
+    }],
+
+    ['POST /api/hosts/default-path', async (_req, res, body) => {
+      mutateState(res, (s, data) => {
+        const host = findHost(data.hosts, body.alias);
+        if (!host) {
+          sendJson(res, 404, { error: 'Unbekannter Host.' });
+          return null;
+        }
+        return setDefaultPath(s, host.alias, body.path ?? '');
+      });
+    }],
+
+    ['POST /api/open', async (_req, res, body) => {
+      const { hosts } = loadHosts();
+      const host = findHost(hosts, body.alias);
+      if (!host) {
+        sendJson(res, 404, { error: 'Unbekannter Host.' });
+        return;
+      }
+
+      const defaultPath = findDefaultPath(stateStore.load(), host.alias);
+
+      try {
+        if (body.kind === 'remote') {
+          await launcher.openRemoteSsh(host.alias, defaultPath);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+
+        if (body.kind === 'code' || body.kind === 'files') {
+          const mount = mounts.list().find((m) => m.alias.toLowerCase() === host.alias.toLowerCase());
+          if (!mount) {
+            sendJson(res, 409, { error: 'Host ist nicht eingehängt.', code: 'NOT_MOUNTED' });
+            return;
+          }
+          const resolved = await resolveOpenPath(mount, defaultPath, exists);
+          if (body.kind === 'code') {
+            await launcher.openInCode(resolved.path);
+          } else {
+            await launcher.openInFileManager(resolved.path);
+          }
+          sendJson(res, 200, {
+            ok: true,
+            path: resolved.path,
+            ...(resolved.note ? { note: resolved.note } : {})
+          });
+          return;
+        }
+
+        sendJson(res, 400, { error: 'Ungültige Öffnen-Art.' });
+      } catch (err) {
+        sendJson(res, 500, { error: err.message });
+      }
+    }]
+  ]);
+
+  function serveStatic(res, reqPath) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(reqPath === '/' ? '/index.html' : reqPath);
+    } catch {
+      res.writeHead(400);
+      res.end('Ungültiger Pfad');
+      return;
+    }
+
+    const normalized = path.posix.normalize(decoded);
+    let realUiDir;
+    let realFile;
+    try {
+      realUiDir = fs.realpathSync(uiDir);
+      const candidate = path.join(realUiDir, normalized.replace(/^\/+/, ''));
+      realFile = fs.realpathSync(candidate);
+    } catch {
+      res.writeHead(404);
+      res.end('Nicht gefunden');
+      return;
+    }
+
+    if (!realFile.startsWith(realUiDir + path.sep) || !fs.statSync(realFile).isFile()) {
+      res.writeHead(404);
+      res.end('Nicht gefunden');
+      return;
+    }
+
+    const ext = path.extname(realFile).toLowerCase();
+    const contentType = CONTENT_TYPES[ext] ?? 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': contentType });
+    fs.createReadStream(realFile).pipe(res);
+  }
+
+  return async (req, res) => {
+    const method = req.method ?? 'GET';
+    const urlPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+
+    if (method === 'POST' && urlPath === '/auth') {
+      try {
+        const body = await readBodyText(req, AUTH_MAX_BYTES);
+        guard.exchange(req, res, body);
+      } catch (err) {
+        res.writeHead(err.status ?? 400);
+        res.end(err.message);
+      }
+      return;
+    }
+
+    const auth = guard.check(req, { mutating: method !== 'GET' && method !== 'HEAD' });
+    if (!auth.ok) {
+      sendJson(res, auth.status, { error: auth.message });
+      return;
+    }
+
+    const handler = routes.get(`${method} ${urlPath}`);
+    if (handler) {
+      let body = {};
+      if (method === 'POST' && urlPath.startsWith('/api/')) {
+        try {
+          const raw = await readBodyText(req, JSON_MAX_BYTES);
+          body = raw ? JSON.parse(raw) : {};
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            sendJson(res, 400, { error: 'JSON-Objekt erwartet.' });
+            return;
+          }
+        } catch (err) {
+          sendJson(res, err.status ?? 400, { error: err.message });
+          return;
+        }
+      }
+      await handler(req, res, body);
+      return;
+    }
+
+    if (urlPath.startsWith('/api/')) {
+      sendJson(res, 404, { error: 'Unbekannte API-Route.' });
+      return;
+    }
+
+    if (method === 'GET' || method === 'HEAD') {
+      serveStatic(res, urlPath);
+      return;
+    }
+
+    sendJson(res, 405, { error: 'Methode nicht erlaubt.' });
+  };
+}
