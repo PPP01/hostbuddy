@@ -6,6 +6,14 @@
 
   const st = $derived(actions.stateFor(host.alias));
   const showError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
+  const errorText = $derived(
+    st.errorCode === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : st.error
+  );
+
+  // Ein Aushänge-Fehler gilt nur, solange der Server eingehängt ist – danach endgültig verwerfen.
+  $effect(() => {
+    if (!host.mounted && !st.busy && st.failedAction !== '') actions.clear(host.alias);
+  });
 </script>
 
 <div class="host-actions">
@@ -27,7 +35,7 @@
 
   {#if showError}
     <div class="error-box" role="alert">
-      <span>{st.error}</span>
+      <span title={st.error}>{errorText}</span>
       {#if st.failedAction}
         <div class="retry">
           <button type="button" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount')}>

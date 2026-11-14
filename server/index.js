@@ -30,12 +30,21 @@ export function procMountsReader(env = process.env) {
   return () => fs.readFileSync(file, 'utf8');
 }
 
+export function procMountsNotice(env = process.env) {
+  const file = env.SSM_PROC_MOUNTS;
+  if (!file) return '';
+  return `Hinweis: SSM_PROC_MOUNTS aktiv – Mount-Zustand kommt aus ${file}, nicht aus /proc/mounts.\n`;
+}
+
 export function main() {
   const home = process.env.HOME || os.homedir();
   const graceMs = Number(process.env.SSM_IDLE_GRACE_MS ?? 30000);
   const startupMs = Number(process.env.SSM_STARTUP_MS ?? 30000);
 
   process.umask(0o077);
+
+  const procNotice = procMountsNotice();
+  if (procNotice) process.stderr.write(procNotice);
 
   const cacheDir = path.join(home, '.cache', 'ssh-mounter');
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });

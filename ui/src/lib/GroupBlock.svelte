@@ -34,6 +34,14 @@
       } finally {
         pending--;
       }
+      // Erst wenn keine weitere Änderung ansteht, die Liste neu laden (hält `group.collapsed` aktuell).
+      if (pending === 0) {
+        try {
+          await onRefresh();
+        } catch {
+          // Ein fehlgeschlagenes Neuladen ist kein Fehler des Zuklappens.
+        }
+      }
     });
   }
 

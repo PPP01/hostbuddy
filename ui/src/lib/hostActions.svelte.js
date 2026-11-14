@@ -52,5 +52,13 @@ export function createHostActions(api, onRefresh) {
     states[key] = { ...states[key], busy: false };
   }
 
-  return { stateFor, run };
+  // Verwirft Meldung und Hinweis eines Servers; `busy` bleibt unberührt.
+  function clear(alias) {
+    const key = aliasKey(alias);
+    const cur = states[key];
+    if (!cur || (cur.error === '' && cur.note === '' && cur.failedAction === '')) return;
+    states[key] = { ...EMPTY, busy: cur.busy };
+  }
+
+  return { stateFor, run, clear };
 }

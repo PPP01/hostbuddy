@@ -38,6 +38,7 @@
     gap: 0.5rem;
     margin: 0;
     font-size: 1.2rem;
+    overflow-wrap: anywhere;
   }
 
   .dot {

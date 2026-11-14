@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { pathExists, procMountsReader } from '../server/index.js';
+import { pathExists, procMountsNotice, procMountsReader } from '../server/index.js';
 
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {
@@ -160,5 +160,18 @@ describe('procMountsReader', () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe('procMountsNotice', () => {
+  it('ist ohne SSM_PROC_MOUNTS leer', () => {
+    assert.equal(procMountsNotice({}), '');
+  });
+
+  it('nennt die umgelenkte Datei', () => {
+    const msg = procMountsNotice({ SSM_PROC_MOUNTS: '/tmp/x/proc' });
+    assert.match(msg, /SSM_PROC_MOUNTS aktiv/);
+    assert.match(msg, /\/tmp\/x\/proc/);
+    assert.ok(msg.endsWith('\n'));
   });
 });

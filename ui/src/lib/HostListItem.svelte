@@ -5,6 +5,10 @@
 
   const st = $derived(actions.stateFor(host.alias));
   const hasError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
+
+  $effect(() => {
+    if (!host.mounted && !st.busy && st.failedAction !== '') actions.clear(host.alias);
+  });
   const toggleAction = $derived(host.mounted ? 'unmount' : 'mount');
   const toggleDef = $derived(ACTIONS[toggleAction]);
 

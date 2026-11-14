@@ -57,6 +57,11 @@
     background: var(--ok);
   }
 
+  .alias {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .endpoint {
     color: var(--muted);
     font-size: 0.9rem;

@@ -498,6 +498,26 @@ describe('HTTP-Schnittstelle', () => {
     }
   });
 
+  it('beantwortet Dateisystemfehler mit Code (ENOSPC) als 500 statt 400', async () => {
+    const saveError = Object.assign(new Error('x'), { code: 'ENOSPC' });
+    const h = makeHarness({ initialState: SETTINGS_STATE(), saveError });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r1 = await postJson(baseUrl, cookie, '/api/settings', { theme: 'dark' });
+      assert.equal(r1.status, 500);
+      assert.equal((await r1.json()).code, 'ENOSPC');
+      const r2 = await postJson(baseUrl, cookie, '/api/groups/collapse', { name: 'Docker', collapsed: true });
+      assert.equal(r2.status, 500);
+      assert.equal((await r2.json()).code, 'ENOSPC');
+      const r3 = await postJson(baseUrl, cookie, '/api/groups', { name: 'Neu' });
+      assert.equal(r3.status, 500);
+      assert.equal((await r3.json()).code, 'ENOSPC');
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('meldet Speicherfehler bei Einstellungen als 500', async () => {
     const h = makeHarness({ initialState: SETTINGS_STATE(), saveError: new Error('Platte voll') });
     const baseUrl = await h.start();

@@ -94,9 +94,17 @@ function mapConfigErrorStatus(code) {
   return 409;
 }
 
+const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP']);
+
 function mapStateErrorStatus(code) {
   if (code === 'UNKNOWN_GROUP') return 404;
   return 400;
+}
+
+// Nur bekannte Zustandsfehler sind 4xx; alles andere (auch Dateisystemfehler mit code) ist 500.
+function sendStateError(res, err) {
+  const status = STATE_ERROR_CODES.has(err.code) ? mapStateErrorStatus(err.code) : 500;
+  sendJson(res, status, { error: err.message, code: err.code });
 }
 
 /**
@@ -138,7 +146,7 @@ export function createApp(deps) {
       stateStore.save(next);
       sendJson(res, 200, { ok: true });
     } catch (err) {
-      sendJson(res, mapStateErrorStatus(err.code), { error: err.message, code: err.code });
+      sendStateError(res, err);
     }
   }
 
@@ -149,7 +157,7 @@ export function createApp(deps) {
       stateStore.save(next);
       sendJson(res, 200, { ok: true, ...(extra ? extra(next) : {}) });
     } catch (err) {
-      sendJson(res, err.code ? mapStateErrorStatus(err.code) : 500, { error: err.message, code: err.code });
+      sendStateError(res, err);
     }
   }
 
