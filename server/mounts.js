@@ -1,0 +1,216 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { run as defaultRun } from './run.js';
+import { normalizeRemotePath } from './state.js';
+
+function decodeOctalEscapes(str) {
+  return str.replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function makeMountError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+/**
+ * Liefert alle Mounts aus /proc/mounts, deren Mountpunkt ein direktes Kind von base ist.
+ */
+export function parseProcMounts(text, base) {
+  const resolvedBase = path.resolve(base);
+  const entries = [];
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const fields = line.split(/\s+/);
+    if (fields.length < 3) continue;
+    const source = decodeOctalEscapes(fields[0]);
+    const mountpoint = decodeOctalEscapes(fields[1]);
+    const fstype = fields[2];
+    if (path.dirname(mountpoint) !== resolvedBase) continue;
+    entries.push({
+      folder: path.basename(mountpoint),
+      mountpoint,
+      fstype,
+      source
+    });
+  }
+  return entries;
+}
+
+/**
+ * Filtert fuse.sshfs-Mounts heraus, deren Quelle zum Ordnernamen passt.
+ */
+export function toSshfsMounts(entries) {
+  const mounts = [];
+  for (const entry of entries) {
+    if (entry.fstype !== 'fuse.sshfs') continue;
+    const colonIdx = entry.source.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const host = entry.source.slice(0, colonIdx);
+    const rawPath = entry.source.slice(colonIdx + 1);
+    if (host.toLowerCase() !== entry.folder.toLowerCase()) continue;
+    const remotePath = rawPath === '' ? '' : (normalizeRemotePath(rawPath) ?? '');
+    mounts.push({
+      alias: entry.folder,
+      remotePath,
+      mountpoint: entry.mountpoint
+    });
+  }
+  return mounts;
+}
+
+export function sshfsArgs(alias, mountpoint) {
+  return [
+    `${alias}:/`,
+    mountpoint,
+    '-o',
+    'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new'
+  ];
+}
+
+/**
+ * Erstellt die Mount-Steuerung mit injizierbaren Abhängigkeiten.
+ */
+export function createMounts(deps) {
+  const base = path.resolve(deps.base);
+  const runFn = deps.run ?? defaultRun;
+  const readProcMounts = deps.readProcMounts ?? (() => fs.readFileSync('/proc/mounts', 'utf8'));
+  const mkdir = deps.mkdir ?? ((p) => fs.promises.mkdir(p, { recursive: true }).then(() => {}));
+  const rmdir = deps.rmdir ?? ((p) => fs.promises.rmdir(p).catch(() => {}));
+
+  const queues = new Map();
+
+  function enqueue(alias, fn) {
+    const key = alias.toLowerCase();
+    const prev = queues.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    queues.set(key, next.catch(() => {}));
+    return next;
+  }
+
+  function list() {
+    return toSshfsMounts(parseProcMounts(readProcMounts(), base));
+  }
+
+  function mount(alias) {
+    return enqueue(alias, async () => {
+      const lower = alias.toLowerCase();
+      const entries = parseProcMounts(readProcMounts(), base);
+      const existing = entries.find((e) => e.folder.toLowerCase() === lower);
+      if (existing) {
+        const valid = toSshfsMounts([existing]);
+        if (valid.length === 1) {
+          return valid[0];
+        }
+        throw makeMountError(
+          'MOUNT_FAILED',
+          `Mountpunkt wird bereits von ${existing.fstype} (${existing.source}) belegt.`
+        );
+      }
+
+      const mountpoint = path.join(base, alias);
+      await mkdir(mountpoint);
+      const res = await runFn('sshfs', sshfsArgs(alias, mountpoint), { timeoutMs: 15000 });
+
+      if (res.timedOut) {
+        const after = list().find((m) => m.alias.toLowerCase() === lower);
+        if (after) return after;
+        await rmdir(mountpoint);
+        throw makeMountError('TIMEOUT', res.stderr.trim() || 'Zeitüberschreitung beim Einhängen.');
+      }
+
+      if (res.spawnError === 'ENOENT') {
+        await rmdir(mountpoint);
+        throw makeMountError('MOUNT_FAILED', 'sshfs nicht gefunden');
+      }
+
+      if (res.code !== 0 || res.spawnError) {
+        await rmdir(mountpoint);
+        throw makeMountError('MOUNT_FAILED', res.stderr.trim() || res.spawnError || 'Einhängen fehlgeschlagen.');
+      }
+
+      const found = list().find((m) => m.alias.toLowerCase() === lower);
+      return found ?? { alias, remotePath: '/', mountpoint };
+    });
+  }
+
+  function unmount(alias, opts = {}) {
+    return enqueue(alias, async () => {
+      const lower = alias.toLowerCase();
+      const current = list().find((m) => m.alias.toLowerCase() === lower);
+      if (!current) {
+        throw makeMountError('NOT_MOUNTED', `Host "${alias}" ist nicht eingehängt.`);
+      }
+
+      const args = opts.lazy ? ['-uz', current.mountpoint] : ['-u', current.mountpoint];
+      const res = await runFn('fusermount3', args, { env: { LC_ALL: 'C' } });
+
+      if (res.timedOut) {
+        throw makeMountError('TIMEOUT', res.stderr.trim() || 'Zeitüberschreitung beim Aushängen.');
+      }
+
+      if (res.spawnError === 'ENOENT') {
+        throw makeMountError('MOUNT_FAILED', 'fusermount3 nicht gefunden');
+      }
+
+      if (res.code !== 0 || res.spawnError) {
+        const msg = res.stderr.trim() || res.spawnError || 'Aushängen fehlgeschlagen.';
+        if (/busy/i.test(msg)) {
+          throw makeMountError('BUSY', msg);
+        }
+        throw makeMountError('MOUNT_FAILED', msg);
+      }
+
+      await rmdir(current.mountpoint);
+    });
+  }
+
+  return { list, mount, unmount };
+}
+
+/**
+ * Berechnet den lokalen Öffnen-Pfad aus Mount-Quelle und Standardpfad.
+ */
+export async function resolveOpenPath(mount, defaultPath, exists, opts = {}) {
+  if (!defaultPath) {
+    return { path: mount.mountpoint };
+  }
+  const normalized = normalizeRemotePath(defaultPath);
+  if (normalized === null) {
+    return { path: mount.mountpoint, note: 'Ungültiger Standardpfad.' };
+  }
+  if (mount.remotePath === '') {
+    return {
+      path: mount.mountpoint,
+      note: 'Standardpfad lässt sich bei diesem Mount nicht umrechnen – bitte aushängen und neu einhängen'
+    };
+  }
+
+  let rel = '';
+  if (mount.remotePath === '/') {
+    rel = normalized.slice(1);
+  } else if (normalized === mount.remotePath) {
+    rel = '';
+  } else if (normalized.startsWith(`${mount.remotePath}/`)) {
+    rel = normalized.slice(mount.remotePath.length + 1);
+  } else {
+    return { path: mount.mountpoint, note: 'Standardpfad liegt außerhalb dieses Mounts.' };
+  }
+
+  const candidate = rel ? path.join(mount.mountpoint, rel) : mount.mountpoint;
+  const timeoutMs = opts.timeoutMs ?? 3000;
+  let timer;
+  const ok = await Promise.race([
+    Promise.resolve(exists(candidate)).catch(() => false),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    })
+  ]);
+  clearTimeout(timer);
+
+  if (ok) {
+    return { path: candidate };
+  }
+  return { path: mount.mountpoint, note: 'Standardpfad wurde auf dem Mount nicht gefunden.' };
+}

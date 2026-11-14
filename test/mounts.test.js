@@ -1,0 +1,242 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseProcMounts,
+  toSshfsMounts,
+  sshfsArgs,
+  createMounts,
+  resolveOpenPath
+} from '../server/mounts.js';
+
+describe('parseProcMounts & toSshfsMounts', () => {
+  it('parst direkte Kind-Mounts, dekodiert Oktal-Escapes und filtert fremde Mounts', () => {
+    const text = [
+      'docker1:/ /tmp/b/docker1 fuse.sshfs rw,nosuid 0 0',
+      'docker2:/my\\040dir /tmp/b/docker2 fuse.sshfs rw 0 0',
+      'srv:/export /tmp/b/nfsmount nfs rw 0 0',
+      'other:/ /tmp/b2/x fuse.sshfs rw 0 0',
+      'deep:/ /tmp/b/x/y fuse.sshfs rw 0 0',
+      'fremd:/ /tmp/b/docker3 fuse.sshfs rw 0 0',
+      'Ha:/ /tmp/b/ha fuse.sshfs rw 0 0',
+      'docker4:/home/patric/ /tmp/b/docker4 fuse.sshfs rw 0 0',
+      'docker5: /tmp/b/docker5 fuse.sshfs rw 0 0'
+    ].join('\n');
+
+    const entries = parseProcMounts(text, '/tmp/b');
+    assert.deepEqual(
+      entries.map((e) => ({ folder: e.folder, fstype: e.fstype, source: e.source })),
+      [
+        { folder: 'docker1', fstype: 'fuse.sshfs', source: 'docker1:/' },
+        { folder: 'docker2', fstype: 'fuse.sshfs', source: 'docker2:/my dir' },
+        { folder: 'nfsmount', fstype: 'nfs', source: 'srv:/export' },
+        { folder: 'docker3', fstype: 'fuse.sshfs', source: 'fremd:/' },
+        { folder: 'ha', fstype: 'fuse.sshfs', source: 'Ha:/' },
+        { folder: 'docker4', fstype: 'fuse.sshfs', source: 'docker4:/home/patric/' },
+        { folder: 'docker5', fstype: 'fuse.sshfs', source: 'docker5:' }
+      ]
+    );
+
+    const sshfs = toSshfsMounts(entries);
+    assert.deepEqual(sshfs, [
+      { alias: 'docker1', remotePath: '/', mountpoint: '/tmp/b/docker1' },
+      { alias: 'docker2', remotePath: '/my dir', mountpoint: '/tmp/b/docker2' },
+      { alias: 'ha', remotePath: '/', mountpoint: '/tmp/b/ha' },
+      { alias: 'docker4', remotePath: '/home/patric', mountpoint: '/tmp/b/docker4' },
+      { alias: 'docker5', remotePath: '', mountpoint: '/tmp/b/docker5' }
+    ]);
+  });
+});
+
+describe('sshfsArgs', () => {
+  it('liefert die exakten sshfs-Argumente', () => {
+    assert.deepEqual(sshfsArgs('docker1', '/m/docker1'), [
+      'docker1:/',
+      '/m/docker1',
+      '-o',
+      'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new'
+    ]);
+  });
+});
+
+describe('createMounts', () => {
+  it('hängt erfolgreich ein und verhindert Doppel-Mounts', async () => {
+    let mounted = false;
+    const calls = [];
+    const dirs = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => (mounted ? 'docker1:/ /m/docker1 fuse.sshfs rw 0 0\n' : ''),
+      mkdir: async (p) => { dirs.push(p); },
+      rmdir: async () => {},
+      run: async (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        mounted = true;
+        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+      }
+    });
+
+    const info = await mounts.mount('docker1');
+    assert.deepEqual(info, { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' });
+    assert.deepEqual(dirs, ['/m/docker1']);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].cmd, 'sshfs');
+    assert.equal(calls[0].opts.timeoutMs, 15000);
+
+    await mounts.mount('docker1');
+    assert.equal(calls.length, 1);
+  });
+
+  it('räumt bei Fehler und Timeout auf, erkennt nachträglichen Timeout-Mount', async () => {
+    const rmdirs = [];
+    const mountsFail = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirs.push(p); },
+      run: async () => ({ code: 1, signal: null, stdout: '', stderr: 'Host key verification failed', timedOut: false })
+    });
+    await assert.rejects(
+      () => mountsFail.mount('a'),
+      (e) => e.code === 'MOUNT_FAILED' && e.message.includes('Host key verification failed')
+    );
+    assert.deepEqual(rmdirs, ['/m/a']);
+
+    const rmdirsTimeout = [];
+    const mountsTimeout = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirsTimeout.push(p); },
+      run: async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: true })
+    });
+    await assert.rejects(() => mountsTimeout.mount('b'), (e) => e.code === 'TIMEOUT');
+    assert.deepEqual(rmdirsTimeout, ['/m/b']);
+    assert.deepEqual(mountsTimeout.list(), []);
+
+    let lateMounted = false;
+    const rmdirsLate = [];
+    const mountsLate = createMounts({
+      base: '/m',
+      readProcMounts: () => (lateMounted ? 'c:/ /m/c fuse.sshfs rw 0 0\n' : ''),
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirsLate.push(p); },
+      run: async () => {
+        lateMounted = true;
+        return { code: null, signal: null, stdout: '', stderr: '', timedOut: true };
+      }
+    });
+    const lateInfo = await mountsLate.mount('c');
+    assert.equal(lateInfo.alias, 'c');
+    assert.deepEqual(rmdirsLate, []);
+  });
+
+  it('fasst fremde Mounts nicht an, serialisiert parallele Mounts und meldet ENOENT', async () => {
+    let sshfsCalls = 0;
+    const foreign = createMounts({
+      base: '/m',
+      readProcMounts: () => 'fremd:/ /m/docker1 fuse.sshfs rw 0 0\nnfs:/x /m/n nfs rw 0 0\n',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => {
+        sshfsCalls += 1;
+        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+      }
+    });
+    await assert.rejects(() => foreign.mount('docker1'), (e) => e.code === 'MOUNT_FAILED');
+    await assert.rejects(() => foreign.mount('n'), (e) => e.code === 'MOUNT_FAILED');
+    await assert.rejects(() => foreign.unmount('docker1'), (e) => e.code === 'NOT_MOUNTED');
+    assert.equal(sshfsCalls, 0);
+
+    let parallelCalls = 0;
+    let isMounted = false;
+    const parallel = createMounts({
+      base: '/m',
+      readProcMounts: () => (isMounted ? 'a:/ /m/a fuse.sshfs rw 0 0\n' : ''),
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => {
+        parallelCalls += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        isMounted = true;
+        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+      }
+    });
+    await Promise.all([parallel.mount('a'), parallel.mount('a')]);
+    assert.equal(parallelCalls, 1);
+
+    const noBin = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, spawnError: 'ENOENT' })
+    });
+    await assert.rejects(
+      () => noBin.mount('x'),
+      (e) => e.code === 'MOUNT_FAILED' && e.message.includes('sshfs nicht gefunden')
+    );
+  });
+
+  it('hängt aus, erkennt BUSY und unterstützt lazy', async () => {
+    const calls = [];
+    const rmdirs = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => 'd1:/ /m/d1 fuse.sshfs rw 0 0\n',
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirs.push(p); },
+      run: async (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        if (args[0] === '-u') {
+          return { code: 1, signal: null, stdout: '', stderr: 'Device or resource busy', timedOut: false };
+        }
+        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+      }
+    });
+
+    await assert.rejects(() => mounts.unmount('missing'), (e) => e.code === 'NOT_MOUNTED');
+    await assert.rejects(() => mounts.unmount('d1'), (e) => e.code === 'BUSY');
+    await mounts.unmount('d1', { lazy: true });
+    assert.deepEqual(calls[1].args, ['-uz', '/m/d1']);
+    assert.equal(calls[1].opts.env.LC_ALL, 'C');
+    assert.deepEqual(rmdirs, ['/m/d1']);
+  });
+});
+
+describe('resolveOpenPath', () => {
+  it('rechnet Standardpfade um und begrenzt exists mit timeoutMs', async () => {
+    const yes = async () => true;
+    const no = async () => false;
+    const hang = () => new Promise(() => {});
+
+    const rootMount = { alias: 'd1', remotePath: '/', mountpoint: '/m/d1' };
+    assert.deepEqual(await resolveOpenPath(rootMount, '/docker-data/mqtt', yes), {
+      path: '/m/d1/docker-data/mqtt'
+    });
+    assert.deepEqual(await resolveOpenPath(rootMount, '', yes), { path: '/m/d1' });
+
+    const homeMount = { alias: 'd1', remotePath: '/home/patric', mountpoint: '/m/d1' };
+    const outside = await resolveOpenPath(homeMount, '/docker-data', yes);
+    assert.equal(outside.path, '/m/d1');
+    assert.ok(outside.note);
+
+    assert.deepEqual(await resolveOpenPath(homeMount, '/home/patric/x', yes), { path: '/m/d1/x' });
+
+    const neighbor = await resolveOpenPath(homeMount, '/home/patric2/x', yes);
+    assert.equal(neighbor.path, '/m/d1');
+    assert.ok(neighbor.note);
+
+    const unknownBase = { alias: 'd1', remotePath: '', mountpoint: '/m/d1' };
+    const unkRes = await resolveOpenPath(unknownBase, '/docker-data', yes);
+    assert.equal(unkRes.path, '/m/d1');
+    assert.equal(unkRes.note, 'Standardpfad lässt sich bei diesem Mount nicht umrechnen – bitte aushängen und neu einhängen');
+
+    const missing = await resolveOpenPath(rootMount, '/nicht-da', no);
+    assert.equal(missing.path, '/m/d1');
+    assert.ok(missing.note);
+
+    const timedOut = await resolveOpenPath(rootMount, '/hang', hang, { timeoutMs: 50 });
+    assert.equal(timedOut.path, '/m/d1');
+    assert.ok(timedOut.note);
+  });
+});
