@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { pathExists } from '../server/index.js';
+import { pathExists, procMountsReader } from '../server/index.js';
 
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {
@@ -138,6 +138,26 @@ describe('server/index.js', () => {
       try {
         srv.child.kill('SIGKILL');
       } catch {}
+      cleanup();
+    }
+  });
+});
+
+describe('procMountsReader', () => {
+  it('liefert ohne SSM_PROC_MOUNTS undefined', () => {
+    assert.equal(procMountsReader({}), undefined);
+  });
+
+  it('liest die Datei bei jedem Aufruf neu', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const f = path.join(home, 'proc');
+      fs.writeFileSync(f, 'x:/ /m/x fuse.sshfs rw 0 0\n', 'utf8');
+      const read = procMountsReader({ SSM_PROC_MOUNTS: f });
+      assert.equal(read(), 'x:/ /m/x fuse.sshfs rw 0 0\n');
+      fs.writeFileSync(f, '', 'utf8');
+      assert.equal(read(), '');
+    } finally {
       cleanup();
     }
   });

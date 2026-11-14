@@ -24,6 +24,12 @@ function buildStartHtml(port, token) {
   );
 }
 
+export function procMountsReader(env = process.env) {
+  const file = env.SSM_PROC_MOUNTS;
+  if (!file) return undefined;
+  return () => fs.readFileSync(file, 'utf8');
+}
+
 export function main() {
   const home = process.env.HOME || os.homedir();
   const graceMs = Number(process.env.SSM_IDLE_GRACE_MS ?? 30000);
@@ -106,7 +112,7 @@ export function main() {
 
     appHandler = createApp({
       guard,
-      mounts: createMounts({ base: mountsBase }),
+      mounts: createMounts({ base: mountsBase, readProcMounts: procMountsReader() }),
       launcher: createLauncher(),
       loadHosts: () => parseSshConfig(sshConfigPath, { home }),
       addHost: (input) => appendHost(sshConfigPath, input, { home }),

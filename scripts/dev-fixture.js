@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createFakeBinaries } from './fixture-bin.js';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh-mounter-fixture-'));
 const sshDir = path.join(home, '.ssh');
@@ -26,7 +27,11 @@ fs.writeFileSync(
     '    Port 2222',
     '# ── Online ──',
     'Host web1',
-    '    HostName example.invalid'
+    '    HostName example.invalid',
+    '# ── Test ──',
+    'Host fehler',
+    '    HostName 192.0.2.1',
+    '    User test'
   ].join('\n') + '\n',
   { mode: 0o600 }
 );
@@ -41,10 +46,19 @@ fs.writeFileSync(
   { mode: 0o600 }
 );
 
+const procFile = path.join(home, 'proc-mounts');
+const busyFile = path.join(home, 'busy');
+const binDir = path.join(home, 'fake-bin');
+fs.writeFileSync(procFile, '', { mode: 0o600 });
+createFakeBinaries(binDir, { procFile, busyFile });
+process.stdout.write(`Simulierter Mount: busyFile anlegen → Aushängen meldet »belegt«: ${busyFile}\n`);
+
 const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
     HOME: home,
+    SSM_PROC_MOUNTS: procFile,
+    PATH: `${binDir}:${process.env.PATH}`,
     SSM_IDLE_GRACE_MS: '600000',
     SSM_STARTUP_MS: '600000'
   },
