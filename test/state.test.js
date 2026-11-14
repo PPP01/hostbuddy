@@ -15,7 +15,10 @@ import {
   moveGroup,
   setHostGroup,
   setDefaultPath,
-  buildView
+  buildView,
+  DEFAULT_SETTINGS,
+  setSettings,
+  setGroupCollapsed
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -37,20 +40,22 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/ssh-mounter/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, defaultPath: {} });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, defaultPath: {}, settings: DEFAULT_SETTINGS, collapsed: [] });
 
       const sample = {
         seeded: true,
         groups: ['Home', 'Docker'],
         hostGroup: { wrt: 'Home', docker1: 'Docker' },
-        defaultPath: { docker1: '/docker-data' }
+        defaultPath: { docker1: '/docker-data' },
+        settings: { view: 'list', buttons: 'icon', theme: 'dark' },
+        collapsed: ['Home']
       };
       saveState(statePath, sample);
       assert.deepEqual(loadState(statePath), sample);
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, defaultPath: {} });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, defaultPath: {}, settings: DEFAULT_SETTINGS, collapsed: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -134,5 +139,112 @@ describe('buildView', () => {
     assert.equal(view.groups[1].hosts[0].mountpoint, '/mnt/ha');
     assert.equal(view.groups[1].hosts[0].defaultPath, '/config');
     assert.deepEqual(view.groups[2].hosts.map((h) => h.alias), ['alpha', 'zeta']);
+  });
+});
+
+describe('Einstellungen und Zuklappen', () => {
+  const base = {
+    seeded: true,
+    groups: ['Home', 'Docker'],
+    hostGroup: {},
+    defaultPath: {},
+    settings: { ...DEFAULT_SETTINGS },
+    collapsed: []
+  };
+
+  function withState(content, fn) {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const p = path.join(home, '.config/ssh-mounter/state.json');
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, JSON.stringify(content), 'utf8');
+      fn(p);
+    } finally {
+      cleanup();
+    }
+  }
+
+  it('lädt 0.1-Zustand mit Voreinstellungen und verwirft nur ungültige Teile', () => {
+    withState({
+      seeded: true, groups: ['Home'], hostGroup: { ha: 'Home' }, defaultPath: {},
+      settings: { view: 'list', theme: 'blau', extra: 1 }, collapsed: [1, 'Home', 'Home']
+    }, (p) => {
+      const s = loadState(p);
+      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system' });
+      assert.deepEqual(s.collapsed, ['Home']);
+      assert.deepEqual(s.hostGroup, { ha: 'Home' });
+    });
+    withState({ seeded: true, groups: ['Home'], hostGroup: {}, defaultPath: {} }, (p01) => {
+      assert.deepEqual(loadState(p01).settings, DEFAULT_SETTINGS);
+      assert.deepEqual(loadState(p01).collapsed, []);
+    });
+  });
+
+  it('seedFromHints und pruneState behalten settings und collapsed', () => {
+    const s0 = { seeded: false, groups: [], hostGroup: {}, defaultPath: {},
+      settings: { view: 'list', buttons: 'icon', theme: 'dark' }, collapsed: [''] };
+    const s1 = pruneState(seedFromHints(s0, { a: 'G' }, ['a']), ['a']);
+    assert.deepEqual(s1.settings, s0.settings);
+    assert.deepEqual(s1.collapsed, ['']);
+  });
+
+  it('setSettings prüft Schlüssel und Werte', () => {
+    const s = setSettings(base, { theme: 'dark' });
+    assert.equal(s.settings.theme, 'dark');
+    assert.equal(s.settings.view, base.settings.view);
+    assert.throws(() => setSettings(base, { theme: 'blau' }), { code: 'INVALID' });
+    assert.throws(() => setSettings(base, { farbe: 'dark' }), { code: 'INVALID' });
+    for (const bad of [null, [], 5, 'dark']) {
+      assert.throws(() => setSettings(base, bad), { code: 'INVALID' });
+    }
+  });
+
+  it('lädt ungültige Typen einzeln und behält den Rest', () => {
+    withState({
+      seeded: true, groups: ['Home'], hostGroup: { ha: 'Home' }, defaultPath: {},
+      settings: null, collapsed: 'Home'
+    }, (pBadTypes) => {
+      const s = loadState(pBadTypes);
+      assert.deepEqual(s.settings, DEFAULT_SETTINGS);
+      assert.deepEqual(s.collapsed, []);
+      assert.deepEqual(s.hostGroup, { ha: 'Home' });
+      assert.equal(fs.readdirSync(path.dirname(pBadTypes)).some((f) => f.includes('.corrupt-')), false);
+    });
+  });
+
+  it('buildView und die Schreibfunktionen vertragen Zustände ohne settings/collapsed', () => {
+    const raw = { seeded: true, groups: ['Home'], hostGroup: { a: 'Home' }, defaultPath: {} };
+    const v = buildView([{ alias: 'a' }], raw, []);
+    assert.deepEqual(v.settings, DEFAULT_SETTINGS);
+    assert.equal(v.groups[0].collapsed, false);
+    assert.equal(setSettings(raw, { view: 'list' }).settings.view, 'list');
+    assert.deepEqual(setGroupCollapsed(raw, 'Home', true).collapsed, ['Home']);
+  });
+
+  it('pruneState entfernt verwaiste Gruppennamen aus collapsed', () => {
+    const s = pruneState({ ...base, collapsed: ['Home', '', 'Weg'] }, []);
+    assert.deepEqual(s.collapsed.sort(), ['', 'Home']);
+  });
+
+  it('setGroupCollapsed, Umbenennen und Löschen halten collapsed stimmig', () => {
+    let s = setGroupCollapsed(base, 'Home', true);
+    s = setGroupCollapsed(s, 'Home', true);
+    assert.deepEqual(s.collapsed, ['Home']);
+    s = setGroupCollapsed(s, '', true);
+    assert.deepEqual(renameGroup(s, 'Home', 'Haus').collapsed.sort(), ['', 'Haus']);
+    assert.deepEqual(deleteGroup(s, 'Home').collapsed, ['']);
+    assert.deepEqual(setGroupCollapsed(s, 'Home', false).collapsed, ['']);
+    assert.throws(() => setGroupCollapsed(s, 'Gibtsnicht', true), { code: 'UNKNOWN_GROUP' });
+    assert.throws(() => setGroupCollapsed(s, 5, true), { code: 'INVALID' });
+    assert.throws(() => setGroupCollapsed(s, 'Home', 'ja'), { code: 'INVALID' });
+  });
+
+  it('buildView liefert settings, collapsed je Gruppe und group je Host', () => {
+    const v = buildView([{ alias: 'a' }, { alias: 'b' }], { ...base, hostGroup: { a: 'Home' }, collapsed: ['Home'] }, []);
+    assert.deepEqual(v.settings, base.settings);
+    assert.equal(v.groups.find((g) => g.name === 'Home').collapsed, true);
+    assert.equal(v.groups.find((g) => g.name === '').collapsed, false);
+    assert.equal(v.groups.find((g) => g.name === 'Home').hosts[0].group, 'Home');
+    assert.equal(v.groups.find((g) => g.name === '').hosts[0].group, '');
   });
 });

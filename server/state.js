@@ -4,8 +4,45 @@ import path from 'node:path';
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
+export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system' });
+
+const SETTING_VALUES = {
+  view: ['columns', 'list'],
+  buttons: ['both', 'icon', 'text'],
+  theme: ['system', 'light', 'dark']
+};
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Normalisiert Einstellungen: jeder Schlüssel einzeln, ungültig oder fehlend ergibt die Voreinstellung.
+ */
+export function normalizeSettings(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const out = {};
+  for (const [key, allowed] of Object.entries(SETTING_VALUES)) {
+    out[key] = allowed.includes(src[key]) ? src[key] : DEFAULT_SETTINGS[key];
+  }
+  return out;
+}
+
+function normalizeCollapsed(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((n) => typeof n === 'string'))];
+}
+
+// Einstellungen und Klappzustand als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
+function carry(state) {
+  return {
+    settings: normalizeSettings(state.settings),
+    collapsed: normalizeCollapsed(state.collapsed)
+  };
+}
+
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, defaultPath: {} };
+  return { seeded: false, groups: [], hostGroup: {}, defaultPath: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [] };
 }
 
 function makeStateError(code, message) {
@@ -59,7 +96,9 @@ export function loadState(statePath, now = () => new Date()) {
       seeded: Boolean(parsed.seeded),
       groups: Array.isArray(parsed.groups) ? parsed.groups.filter((g) => typeof g === 'string') : [],
       hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
-      defaultPath: parsed.defaultPath && typeof parsed.defaultPath === 'object' ? { ...parsed.defaultPath } : {}
+      defaultPath: parsed.defaultPath && typeof parsed.defaultPath === 'object' ? { ...parsed.defaultPath } : {},
+      settings: normalizeSettings(parsed.settings),
+      collapsed: normalizeCollapsed(parsed.collapsed)
     };
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
@@ -106,7 +145,8 @@ export function seedFromHints(state, hints, aliases) {
     seeded: true,
     groups,
     hostGroup,
-    defaultPath: { ...state.defaultPath }
+    defaultPath: { ...state.defaultPath },
+    ...carry(state)
   };
 }
 
@@ -127,7 +167,9 @@ export function pruneState(state, aliases) {
     seeded: state.seeded,
     groups: [...state.groups],
     hostGroup,
-    defaultPath
+    defaultPath,
+    settings: carry(state).settings,
+    collapsed: carry(state).collapsed.filter((n) => n === '' || state.groups.includes(n))
   };
 }
 
@@ -140,7 +182,8 @@ export function createGroup(state, name) {
     ...state,
     groups: [...state.groups, name],
     hostGroup: { ...state.hostGroup },
-    defaultPath: { ...state.defaultPath }
+    defaultPath: { ...state.defaultPath },
+    ...carry(state)
   };
 }
 
@@ -161,7 +204,9 @@ export function renameGroup(state, oldName, newName) {
     ...state,
     groups,
     hostGroup,
-    defaultPath: { ...state.defaultPath }
+    defaultPath: { ...state.defaultPath },
+    ...carry(state),
+    collapsed: normalizeCollapsed(state.collapsed).map((n) => (n === oldName ? newName : n))
   };
 }
 
@@ -178,7 +223,9 @@ export function deleteGroup(state, name) {
     ...state,
     groups,
     hostGroup,
-    defaultPath: { ...state.defaultPath }
+    defaultPath: { ...state.defaultPath },
+    ...carry(state),
+    collapsed: normalizeCollapsed(state.collapsed).filter((n) => n !== name)
   };
 }
 
@@ -193,7 +240,8 @@ export function moveGroup(state, name, delta) {
       ...state,
       groups: [...state.groups],
       hostGroup: { ...state.hostGroup },
-      defaultPath: { ...state.defaultPath }
+      defaultPath: { ...state.defaultPath },
+      ...carry(state)
     };
   }
   const groups = [...state.groups];
@@ -202,7 +250,8 @@ export function moveGroup(state, name, delta) {
     ...state,
     groups,
     hostGroup: { ...state.hostGroup },
-    defaultPath: { ...state.defaultPath }
+    defaultPath: { ...state.defaultPath },
+    ...carry(state)
   };
 }
 
@@ -222,7 +271,8 @@ export function setHostGroup(state, alias, group) {
     ...state,
     groups: [...state.groups],
     hostGroup,
-    defaultPath: { ...state.defaultPath }
+    defaultPath: { ...state.defaultPath },
+    ...carry(state)
   };
 }
 
@@ -243,7 +293,50 @@ export function setDefaultPath(state, alias, rawPath) {
     ...state,
     groups: [...state.groups],
     hostGroup: { ...state.hostGroup },
-    defaultPath
+    defaultPath,
+    ...carry(state)
+  };
+}
+
+export function setSettings(state, patch) {
+  if (!isPlainObject(patch)) {
+    throw makeStateError('INVALID', 'Ungültige Einstellungen.');
+  }
+  const settings = normalizeSettings(state.settings);
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(SETTING_VALUES, key) || !SETTING_VALUES[key].includes(value)) {
+      throw makeStateError('INVALID', `Ungültige Einstellung "${key}".`);
+    }
+    settings[key] = value;
+  }
+  return {
+    ...state,
+    groups: [...state.groups],
+    hostGroup: { ...state.hostGroup },
+    defaultPath: { ...state.defaultPath },
+    settings,
+    collapsed: normalizeCollapsed(state.collapsed)
+  };
+}
+
+export function setGroupCollapsed(state, name, collapsed) {
+  if (typeof name !== 'string') {
+    throw makeStateError('INVALID', 'Ungültiger Gruppenname.');
+  }
+  if (name !== '' && !state.groups.includes(name)) {
+    throw makeStateError('UNKNOWN_GROUP', `Unbekannte Gruppe "${name}".`);
+  }
+  if (typeof collapsed !== 'boolean') {
+    throw makeStateError('INVALID', 'Ungültiger Klappzustand.');
+  }
+  const rest = normalizeCollapsed(state.collapsed).filter((n) => n !== name);
+  return {
+    ...state,
+    groups: [...state.groups],
+    hostGroup: { ...state.hostGroup },
+    defaultPath: { ...state.defaultPath },
+    settings: normalizeSettings(state.settings),
+    collapsed: collapsed ? [...rest, name] : rest
   };
 }
 
@@ -270,14 +363,16 @@ export function buildView(hosts, state, mounted) {
     const defPath = pathKey !== undefined ? state.defaultPath[pathKey] : '';
     const mount = mountMap.get(host.alias.toLowerCase());
 
+    const inGroup = Boolean(groupName) && groupSet.has(groupName);
     const viewEntry = {
       ...host,
+      group: inGroup ? groupName : '',
       mounted: Boolean(mount),
       ...(mount ? { mountpoint: mount.mountpoint } : {}),
       defaultPath: defPath
     };
 
-    if (groupName && groupSet.has(groupName)) {
+    if (inGroup) {
       buckets.get(groupName).push(viewEntry);
     } else {
       ungrouped.push(viewEntry);
@@ -285,17 +380,20 @@ export function buildView(hosts, state, mounted) {
   }
 
   const sortHosts = (arr) => arr.sort((a, b) => a.alias.localeCompare(b.alias, 'de'));
+  const collapsedSet = new Set(normalizeCollapsed(state.collapsed));
   const groups = state.groups.map((name) => ({
     name,
+    collapsed: collapsedSet.has(name),
     hosts: sortHosts(buckets.get(name))
   }));
 
   if (ungrouped.length > 0) {
     groups.push({
       name: '',
+      collapsed: collapsedSet.has(''),
       hosts: sortHosts(ungrouped)
     });
   }
 
-  return { groups };
+  return { groups, settings: normalizeSettings(state.settings) };
 }
