@@ -1,0 +1,127 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createApp } from './api.js';
+import { createLauncher } from './launch.js';
+import { acquireLock, createIdleWatcher } from './lifecycle.js';
+import { createMounts } from './mounts.js';
+import { createGuard } from './security.js';
+import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
+import { loadState, saveState } from './state.js';
+
+export const pathExists = (p) => fs.promises.access(p).then(() => true, () => false);
+
+function buildStartHtml(port, token) {
+  return (
+    '<!doctype html><html><head><meta charset="utf-8"><title>ssh-mounter</title></head><body>' +
+    `<form id="auth" method="post" action="http://127.0.0.1:${port}/auth">` +
+    `<input type="hidden" name="t" value="${token}">` +
+    '<noscript><button type="submit">ssh-mounter öffnen</button></noscript>' +
+    '</form><script>document.getElementById("auth").submit();</script></body></html>'
+  );
+}
+
+export function main() {
+  const home = process.env.HOME || os.homedir();
+  const graceMs = Number(process.env.SSM_IDLE_GRACE_MS ?? 30000);
+  const startupMs = Number(process.env.SSM_STARTUP_MS ?? 30000);
+
+  process.umask(0o077);
+
+  const cacheDir = path.join(home, '.cache', 'ssh-mounter');
+  fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(cacheDir, 0o700);
+
+  const lockPath = path.join(cacheDir, 'lock');
+  const lock = acquireLock(lockPath);
+  if (!lock) {
+    process.stderr.write('ssh-mounter läuft bereits.\n');
+    process.exit(1);
+  }
+
+  const startHtmlPath = path.join(cacheDir, 'start.html');
+  const sshDir = path.join(home, '.ssh');
+  const sshConfigPath = path.join(sshDir, 'config');
+  const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
+  const mountsBase = path.join(home, 'mnt');
+  const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
+
+  const bootstrapToken = crypto.randomBytes(32).toString('hex');
+
+  function removeStartHtml() {
+    try {
+      fs.unlinkSync(startHtmlPath);
+    } catch {
+      // Ignorieren
+    }
+  }
+
+  let server;
+  let watcher;
+  let shuttingDown = false;
+
+  function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    watcher?.stop();
+    removeStartHtml();
+    lock.release();
+    if (server) {
+      server.closeAllConnections?.();
+      server.close(() => process.exit(0));
+    } else {
+      process.exit(0);
+    }
+  }
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  watcher = createIdleWatcher({ graceMs, startupMs, onIdle: shutdown });
+
+  let appHandler = null;
+  server = http.createServer((req, res) => appHandler(req, res));
+
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    const guard = createGuard({
+      bootstrapToken,
+      hostHeader: `127.0.0.1:${port}`,
+      onExchanged: removeStartHtml
+    });
+
+    appHandler = createApp({
+      guard,
+      mounts: createMounts({ base: mountsBase }),
+      launcher: createLauncher(),
+      loadHosts: () => parseSshConfig(sshConfigPath, { home }),
+      addHost: (input) => appendHost(sshConfigPath, input, { home }),
+      stateStore: {
+        load: () => loadState(statePath),
+        save: (state) => saveState(statePath, state)
+      },
+      listKeys: () => listKeys(sshDir),
+      exists: pathExists,
+      uiDir,
+      onClientConnected: () => watcher.connected(),
+      onClientDisconnected: () => watcher.disconnected()
+    });
+
+    fs.writeFileSync(startHtmlPath, buildStartHtml(port, bootstrapToken), { encoding: 'utf8', mode: 0o600 });
+    fs.chmodSync(startHtmlPath, 0o600);
+    process.stdout.write(`READY file://${startHtmlPath}\n`);
+  });
+}
+
+if (process.argv[1]) {
+  try {
+    if (import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+      main();
+    }
+  } catch {
+    // Nicht direkt ausgeführt
+  }
+}

@@ -1,0 +1,130 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeTempHome } from './helpers.js';
+import { pathExists } from '../server/index.js';
+
+function startServer(home, extraEnv = {}) {
+  const child = spawn('node', [path.resolve('server/index.js')], {
+    env: {
+      ...process.env,
+      HOME: home,
+      SSM_IDLE_GRACE_MS: '200',
+      SSM_STARTUP_MS: '30000',
+      ...extraEnv
+    }
+  });
+
+  let stdout = '';
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  const ready = new Promise((resolve, reject) => {
+    child.stdout.on('data', (d) => {
+      stdout += d.toString();
+      const idx = stdout.indexOf('\n');
+      if (idx !== -1) {
+        resolve(stdout.slice(0, idx));
+      }
+    });
+    child.once('exit', (code) => {
+      reject(new Error(`Frühes Ende (${code}): ${stderr}`));
+    });
+  });
+
+  const exited = new Promise((resolve) => {
+    child.once('exit', (code, signal) => resolve({ code, signal, stdout, stderr }));
+  });
+
+  return { child, ready, exited, getStdout: () => stdout, getStderr: () => stderr };
+}
+
+describe('pathExists', () => {
+  it('liefert true/false für echte Pfade und wirft nie', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const f = path.join(home, 'da.txt');
+      fs.writeFileSync(f, 'x', 'utf8');
+      assert.equal(await pathExists(f), true);
+      assert.equal(await pathExists(path.join(home, 'fehlt.txt')), false);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('server/index.js', () => {
+  it('startet mit start.html, tauscht Token, verhindert Zweitstart und beendet bei Leerlauf', async () => {
+    const { home, cleanup } = makeTempHome();
+    const srv = startServer(home);
+    try {
+      const readyLine = await srv.ready;
+      assert.match(readyLine, /^READY file:\/\/.+\/\.cache\/ssh-mounter\/start\.html$/);
+
+      const cacheDir = path.join(home, '.cache/ssh-mounter');
+      const startHtml = path.join(cacheDir, 'start.html');
+      assert.equal(fs.statSync(cacheDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(startHtml).mode & 0o777, 0o600);
+
+      const html = fs.readFileSync(startHtml, 'utf8');
+      const actionMatch = /action="(http:\/\/127\.0\.0\.1:\d+\/auth)"/.exec(html);
+      const tokenMatch = /name="t"\s+value="([0-9a-f]{32,})"/.exec(html);
+      assert.ok(actionMatch);
+      assert.ok(tokenMatch);
+      const authUrl = actionMatch[1];
+      const baseUrl = authUrl.replace(/\/auth$/, '');
+      const token = tokenMatch[1];
+
+      assert.equal(srv.getStdout().includes(token), false);
+
+      // Zweiter Start -> Exit 1
+      const srv2 = startServer(home);
+      srv2.ready.catch(() => {});
+      const res2 = await srv2.exited;
+      assert.equal(res2.code, 1);
+      assert.ok(res2.stderr.includes('ssh-mounter läuft bereits.'));
+
+      // POST /auth -> 200 + Cookie, start.html gelöscht
+      const authRes = await fetch(authUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `t=${token}`
+      });
+      assert.equal(authRes.status, 200);
+      const cookie = authRes.headers.get('set-cookie').split(';')[0];
+      assert.equal(fs.existsSync(startHtml), false);
+
+      // Zweiter Tausch -> 403
+      const replay = await fetch(authUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `t=${token}`
+      });
+      assert.equal(replay.status, 403);
+
+      // Neuladen: zweite SSE-Verbindung öffnen, erste schließen -> Server bleibt am Leben
+      const ac1 = new AbortController();
+      await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookie }, signal: ac1.signal });
+      const ac2 = new AbortController();
+      await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookie }, signal: ac2.signal });
+      ac1.abort();
+      await new Promise((r) => setTimeout(r, 350));
+      assert.equal(srv.child.exitCode, null);
+
+      // Letzte Verbindung schließen -> beendet innerhalb von 2s mit Code 0
+      ac2.abort();
+      const exitResult = await Promise.race([
+        srv.exited,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Server nicht beendet')), 2000))
+      ]);
+      assert.equal(exitResult.code, 0);
+    } finally {
+      try {
+        srv.child.kill('SIGKILL');
+      } catch {}
+      cleanup();
+    }
+  });
+});

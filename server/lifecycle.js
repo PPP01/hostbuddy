@@ -1,0 +1,146 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function defaultIsOurProcess(pid) {
+  try {
+    const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+    return cmdline.includes('ssh-mounter');
+  } catch {
+    return false;
+  }
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/**
+ * Erwirbt eine atomare Sperrdatei, die nie leer sichtbar wird.
+ */
+export function acquireLock(lockPath, opts = {}) {
+  const isOurProcess = opts.isOurProcess ?? defaultIsOurProcess;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+
+  function tryLink() {
+    const tmp = `${lockPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    fs.writeFileSync(tmp, `${process.pid}\n`, { encoding: 'utf8', mode: 0o600 });
+    try {
+      fs.linkSync(tmp, lockPath);
+      return true;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') return false;
+      throw err;
+    } finally {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // Ignorieren
+      }
+    }
+  }
+
+  function makeHandle() {
+    return {
+      release() {
+        try {
+          const content = fs.readFileSync(lockPath, 'utf8').trim();
+          if (content === String(process.pid)) {
+            fs.unlinkSync(lockPath);
+          }
+        } catch {
+          // Ignorieren
+        }
+      }
+    };
+  }
+
+  if (tryLink()) {
+    return makeHandle();
+  }
+
+  let raw = '';
+  try {
+    raw = fs.readFileSync(lockPath, 'utf8');
+  } catch {
+    raw = '';
+  }
+
+  const trimmed = raw.trim();
+  const pid = Number.parseInt(trimmed, 10);
+  if (trimmed !== '' && String(pid) === trimmed && pid > 0) {
+    if (isPidAlive(pid) && isOurProcess(pid)) {
+      return null;
+    }
+  } else {
+    try {
+      const stat = fs.statSync(lockPath);
+      if (Date.now() - stat.mtimeMs <= 2000) {
+        return null;
+      }
+    } catch {
+      // Datei verschwunden -> Neuversuch erlauben
+    }
+  }
+
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    // Ignorieren
+  }
+
+  if (tryLink()) {
+    return makeHandle();
+  }
+  return null;
+}
+
+/**
+ * Überwacht offene Client-Verbindungen und meldet Leerlauf nach graceMs bzw. startupMs.
+ */
+export function createIdleWatcher(opts) {
+  const { graceMs, startupMs, onIdle } = opts;
+  let openCount = 0;
+  let timer = null;
+  let stopped = false;
+
+  function clearTimer() {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }
+
+  function arm(ms) {
+    clearTimer();
+    if (stopped) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!stopped) onIdle();
+    }, ms);
+  }
+
+  arm(startupMs);
+
+  return {
+    connected() {
+      openCount += 1;
+      clearTimer();
+    },
+    disconnected() {
+      openCount = Math.max(0, openCount - 1);
+      if (openCount === 0) {
+        arm(graceMs);
+      }
+    },
+    stop() {
+      stopped = true;
+      clearTimer();
+    }
+  };
+}
