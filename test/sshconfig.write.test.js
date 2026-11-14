@@ -86,6 +86,25 @@ describe('appendHost', () => {
     }
   });
 
+  it('erhält die Dateirechte der Konfiguration auch unter umask 077', async () => {
+    const { home, cleanup } = makeTempHome();
+    const oldUmask = process.umask(0o077);
+    try {
+      const sshDir = path.join(home, '.ssh');
+      fs.mkdirSync(sshDir, { mode: 0o700 });
+      const cfg = path.join(sshDir, 'config');
+      fs.writeFileSync(cfg, 'Host old\n    HostName 10.0.0.1\n');
+      fs.chmodSync(cfg, 0o644);
+
+      const host = { alias: 'perm1', hostName: '10.0.0.7' };
+      await appendHost(cfg, host, { home, run: fakeSshG(host) });
+      assert.equal(fs.statSync(cfg).mode & 0o777, 0o644);
+    } finally {
+      process.umask(oldUmask);
+      cleanup();
+    }
+  });
+
   it('lässt optionale Zeilen weg, wenn sie fehlen', async () => {
     const { home, cleanup } = makeTempHome();
     try {

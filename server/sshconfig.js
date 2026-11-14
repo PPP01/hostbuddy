@@ -342,6 +342,8 @@ export function appendHost(configPath, host, opts = {}) {
     const tempPath = path.join(targetDir, `.${path.basename(targetPath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
     const fd = fs.openSync(tempPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode);
     try {
+      // Die umask des Prozesses darf den Modus der bestehenden Datei nicht verändern.
+      fs.fchmodSync(fd, mode);
       fs.writeFileSync(fd, candidate, 'utf8');
     } finally {
       fs.closeSync(fd);
