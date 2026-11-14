@@ -51,6 +51,26 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     }
   });
 
+  it('findet node über ~/.nvm, wenn der PATH es nicht enthält (Start aus dem Menü)', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const binDir = path.join(home, '.nvm/versions/node/v1.0.0/bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      fs.symlinkSync(process.execPath, path.join(binDir, 'node'));
+      const marker = path.join(home, 'browser-started');
+      const fake = makeFakeBrowser(home, 'fake-browser', `touch "${marker}"\nsleep 1`);
+
+      const res = await run(SCRIPT_PATH, [], {
+        timeoutMs: 10000,
+        env: { HOME: home, PATH: '/usr/bin:/bin', SSH_MOUNTER_BROWSER: fake }
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(fs.existsSync(marker), true);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('beendet Browser und Server bei SIGINT innerhalb von 3 Sekunden (Test 2)', async () => {
     const { home, cleanup } = makeTempHome();
     try {
