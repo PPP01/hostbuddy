@@ -50,10 +50,13 @@
         refresh();
       }
     };
+    // Ein Fensterwechsel (Alt+Tab) löst nicht immer visibilitychange aus, focus schon.
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onVisibility);
     return () => {
       es.close();
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onVisibility);
     };
   });
 </script>
