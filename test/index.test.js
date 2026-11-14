@@ -56,6 +56,20 @@ describe('pathExists', () => {
 });
 
 describe('server/index.js', () => {
+  it('meldet Startfehler auf stderr und beendet mit Code ungleich 0', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      fs.writeFileSync(path.join(home, '.cache'), 'blockiert', 'utf8');
+      const srv = startServer(home);
+      srv.ready.catch(() => {});
+      const res = await srv.exited;
+      assert.notEqual(res.code, 0);
+      assert.ok(res.stderr.length > 0);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('startet mit start.html, tauscht Token, verhindert Zweitstart und beendet bei Leerlauf', async () => {
     const { home, cleanup } = makeTempHome();
     const srv = startServer(home);

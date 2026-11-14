@@ -127,12 +127,20 @@ export function main() {
   });
 }
 
-if (process.argv[1]) {
+function isDirectRun() {
+  if (!process.argv[1]) return false;
   try {
-    if (import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
-      main();
-    }
+    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
   } catch {
-    // Nicht direkt ausgeführt
+    return false;
+  }
+}
+
+if (isDirectRun()) {
+  try {
+    main();
+  } catch (err) {
+    process.stderr.write(`ssh-mounter konnte nicht starten: ${err?.message ?? err}\n`);
+    process.exit(1);
   }
 }
