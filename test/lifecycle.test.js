@@ -4,7 +4,41 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { acquireLock, createIdleWatcher } from '../server/lifecycle.js';
+import { acquireLock, createIdleWatcher, isServerProcess } from '../server/lifecycle.js';
+
+describe('isServerProcess', () => {
+  it('erkennt das Server-Skript am Pfad, unabhängig vom Ordnernamen', async () => {
+    const { home, cleanup } = makeTempHome();
+    const children = [];
+    try {
+      const mk = (dir) => {
+        fs.mkdirSync(path.join(home, dir, 'server'), { recursive: true });
+        const f = path.join(home, dir, 'server', 'index.js');
+        fs.writeFileSync(f, 'setTimeout(() => {}, 30000);\n', 'utf8');
+        return f;
+      };
+      const ours = mk('anderer-ordner');
+      const other = mk('fremd');
+      const spawnNode = (args, cwd) => {
+        const c = spawn('node', args, { cwd, stdio: 'ignore' });
+        children.push(c);
+        return c;
+      };
+      const a = spawnNode([ours], home);
+      const b = spawnNode([other], home);
+      const c = spawnNode(['server/index.js'], path.join(home, 'anderer-ordner'));
+      await new Promise((r) => setTimeout(r, 300));
+
+      assert.equal(isServerProcess(a.pid, ours), true);
+      assert.equal(isServerProcess(b.pid, ours), false);
+      assert.equal(isServerProcess(c.pid, ours), true, 'relativer Pfad wird über cwd aufgelöst');
+      assert.equal(isServerProcess(999999, ours), false);
+    } finally {
+      for (const ch of children) ch.kill('SIGKILL');
+      cleanup();
+    }
+  });
+});
 
 describe('acquireLock', () => {
   it('verhindert zweite Sperre und gibt nach release wieder frei', () => {

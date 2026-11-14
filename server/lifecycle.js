@@ -1,14 +1,36 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-function defaultIsOurProcess(pid) {
+const SERVER_ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.js');
+
+function realpathOrNull(p) {
   try {
-    const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
-    return cmdline.includes('ssh-mounter');
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prüft anhand der Kommandozeile, ob die PID unser Server-Skript ausführt.
+ * Verglichen wird der aufgelöste Pfad der Skript-Argumente, nicht der Ordnername.
+ */
+export function isServerProcess(pid, serverEntry = SERVER_ENTRY, procRoot = '/proc') {
+  try {
+    const target = realpathOrNull(serverEntry);
+    if (!target) return false;
+    const args = fs.readFileSync(`${procRoot}/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+    const cwd = realpathOrNull(`${procRoot}/${pid}/cwd`) ?? process.cwd();
+    return args.slice(1).some((arg) => realpathOrNull(path.resolve(cwd, arg)) === target);
   } catch {
     return false;
   }
+}
+
+function defaultIsOurProcess(pid) {
+  return isServerProcess(pid);
 }
 
 function isPidAlive(pid) {
@@ -88,10 +110,13 @@ export function acquireLock(lockPath, opts = {}) {
     }
   }
 
+  // Nur löschen, wenn die als veraltet bewertete Sperre unverändert ist; hat ein
+  // paralleler Start sie inzwischen ersetzt, gehört sie ihm.
   try {
+    if (fs.readFileSync(lockPath, 'utf8') !== raw) return null;
     fs.unlinkSync(lockPath);
   } catch {
-    // Ignorieren
+    // Datei verschwunden -> Neuversuch erlauben
   }
 
   if (tryLink()) {
