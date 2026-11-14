@@ -1,7 +1,8 @@
 <script>
   import { createApi } from './lib/api.js';
   import { resolveTheme } from './lib/viewModel.js';
-  import GroupSection from './lib/GroupSection.svelte';
+  import ListView from './lib/ListView.svelte';
+  import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
@@ -18,6 +19,8 @@
   let showNewServer = $state(false);
   let showSettings = $state(false);
   let showGroupInput = $state(false);
+
+  const actions = createHostActions(api, () => refresh());
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -127,20 +130,15 @@
   {:else if view.groups.length === 0}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
-    <div class="groups">
-      {#each view.groups as group, i (group.name)}
-        <GroupSection
-          {group}
-          groups={namedGroups}
-          index={i}
-          totalNamed={namedGroups.length}
-          disabled={!view.complete}
-          {api}
-          onRefresh={refresh}
-          onError={(msg) => (globalError = msg)}
-        />
-      {/each}
-    </div>
+    <ListView
+      {view}
+      {actions}
+      buttonStyle={view.settings.buttons}
+      disabled={!view.complete}
+      {api}
+      onRefresh={refresh}
+      onError={(msg) => (globalError = msg)}
+    />
   {/if}
 
   <SettingsDialog
@@ -244,12 +242,6 @@
     border-radius: 6px;
     background: var(--err-bg);
     color: var(--err-fg);
-  }
-
-  .groups {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
   }
 
   .status {
