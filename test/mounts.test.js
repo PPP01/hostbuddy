@@ -86,6 +86,24 @@ describe('createMounts', () => {
     assert.equal(calls.length, 1);
   });
 
+  it('lehnt unzulässige Aliase ab, ohne etwas anzulegen oder zu starten', async () => {
+    const calls = [];
+    const dirs = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async (p) => { dirs.push(p); },
+      rmdir: async () => {},
+      run: async (cmd, args) => { calls.push({ cmd, args }); return { code: 0, stdout: '', stderr: '', timedOut: false }; }
+    });
+    for (const bad of ['a/b', '../x', '..', '-oProxyCommand=x', '', 'a b']) {
+      await assert.rejects(() => mounts.mount(bad), { code: 'INVALID_ALIAS' }, bad);
+      await assert.rejects(() => mounts.unmount(bad), { code: 'INVALID_ALIAS' }, bad);
+    }
+    assert.equal(calls.length, 0);
+    assert.equal(dirs.length, 0);
+  });
+
   it('räumt bei Fehler und Timeout auf, erkennt nachträglichen Timeout-Mount', async () => {
     const rmdirs = [];
     const mountsFail = createMounts({

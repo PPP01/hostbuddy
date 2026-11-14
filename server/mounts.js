@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { run as defaultRun } from './run.js';
+import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath } from './state.js';
 
 function decodeOctalEscapes(str) {
@@ -93,7 +94,15 @@ export function createMounts(deps) {
     return toSshfsMounts(parseProcMounts(readProcMounts(), base));
   }
 
+  function invalidAlias(alias) {
+    return typeof alias !== 'string' || !ALIAS_RE.test(alias)
+      ? Promise.reject(makeMountError('INVALID_ALIAS', 'Ungültiger Host-Alias.'))
+      : null;
+  }
+
   function mount(alias) {
+    const invalid = invalidAlias(alias);
+    if (invalid) return invalid;
     return enqueue(alias, async () => {
       const lower = alias.toLowerCase();
       const entries = parseProcMounts(readProcMounts(), base);
@@ -136,6 +145,8 @@ export function createMounts(deps) {
   }
 
   function unmount(alias, opts = {}) {
+    const invalid = invalidAlias(alias);
+    if (invalid) return invalid;
     return enqueue(alias, async () => {
       const lower = alias.toLowerCase();
       const current = list().find((m) => m.alias.toLowerCase() === lower);

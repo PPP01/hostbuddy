@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { run as defaultRun } from './run.js';
 
-const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FORBIDDEN_VALUE_RE = /[\s\x00-\x1f\x7f#"=]/;
 const GROUP_HINT_RE = /^#\s*[─-]{2,}\s*(.+?)\s*[─-]{2,}\s*$/;
 const MAX_INCLUDE_DEPTH = 16;

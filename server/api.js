@@ -81,6 +81,7 @@ function findDefaultPath(state, alias) {
 }
 
 function mapMountErrorStatus(code) {
+  if (code === 'INVALID_ALIAS') return 400;
   if (code === 'BUSY' || code === 'NOT_MOUNTED') return 409;
   if (code === 'TIMEOUT') return 504;
   return 502;
