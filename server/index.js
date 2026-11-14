@@ -83,7 +83,18 @@ export function main() {
   watcher = createIdleWatcher({ graceMs, startupMs, onIdle: shutdown });
 
   let appHandler = null;
-  server = http.createServer((req, res) => appHandler(req, res));
+  server = http.createServer((req, res) => {
+    Promise.resolve()
+      .then(() => appHandler(req, res))
+      .catch(() => {
+        if (res.headersSent) {
+          res.destroy();
+        } else {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Interner Fehler');
+        }
+      });
+  });
 
   server.listen(0, '127.0.0.1', () => {
     const { port } = server.address();

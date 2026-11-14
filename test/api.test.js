@@ -313,6 +313,21 @@ describe('HTTP-Schnittstelle', () => {
     }
   });
 
+  it('fängt Ausnahmen in Handlern ab und antwortet mit 500 statt abzustürzen', async () => {
+    const h = makeHarness({ deps: { loadHosts: () => { throw new Error('kaputt'); } } });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const res = await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } });
+      assert.equal(res.status, 500);
+      assert.equal((await res.json()).code, 'INTERNAL');
+      const again = await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } });
+      assert.equal(again.status, 500);
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('steuert Mount, Unmount, Open und SSE-Events', async () => {
     const busyErr = new Error('busy');
     busyErr.code = 'BUSY';

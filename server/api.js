@@ -420,7 +420,15 @@ export function createApp(deps) {
           return;
         }
       }
-      await handler(req, res, body);
+      try {
+        await handler(req, res, body);
+      } catch (err) {
+        if (res.headersSent) {
+          res.destroy();
+        } else {
+          sendJson(res, 500, { error: err?.message || 'Interner Fehler.', code: 'INTERNAL' });
+        }
+      }
       return;
     }
 
