@@ -1,7 +1,8 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { resolveTheme } from './lib/viewModel.js';
+  import { resolveTheme, effectiveView, findHostInGroups, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
+  import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
@@ -19,6 +20,8 @@
   let showNewServer = $state(false);
   let showSettings = $state(false);
   let showGroupInput = $state(false);
+  let selectedAlias = $state('');
+  let narrow = $state(false);
 
   const actions = createHostActions(api, () => refresh());
 
@@ -31,6 +34,7 @@
       const [hostsData, keysData] = await Promise.all([api.hosts(), api.keys()]);
       view = { ...hostsData, settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) } };
       keys = keysData;
+      if (selectedAlias && !findHostInGroups(view.groups, selectedAlias)) selectedAlias = '';
       globalError = '';
     } catch (err) {
       globalError = err.message || 'Daten konnten nicht geladen werden.';
@@ -58,6 +62,14 @@
     const apply = () => {
       document.documentElement.dataset.theme = resolveTheme(view.settings.theme, mql.matches);
     };
+    apply();
+    mql.addEventListener('change', apply);
+    return () => mql.removeEventListener('change', apply);
+  });
+
+  $effect(() => {
+    const mql = window.matchMedia(NARROW_QUERY);
+    const apply = () => (narrow = mql.matches);
     apply();
     mql.addEventListener('change', apply);
     return () => mql.removeEventListener('change', apply);
@@ -130,15 +142,28 @@
   {:else if view.groups.length === 0}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
-    <ListView
-      {view}
-      {actions}
-      buttonStyle={view.settings.buttons}
-      disabled={!view.complete}
-      {api}
-      onRefresh={refresh}
-      onError={(msg) => (globalError = msg)}
-    />
+    {#if effectiveView(view.settings.view, narrow) === 'columns'}
+      <ColumnsView
+        {view}
+        {actions}
+        buttonStyle={view.settings.buttons}
+        disabled={!view.complete}
+        {api}
+        onRefresh={refresh}
+        onError={(msg) => (globalError = msg)}
+        bind:selectedAlias
+      />
+    {:else}
+      <ListView
+        {view}
+        {actions}
+        buttonStyle={view.settings.buttons}
+        disabled={!view.complete}
+        {api}
+        onRefresh={refresh}
+        onError={(msg) => (globalError = msg)}
+      />
+    {/if}
   {/if}
 
   <SettingsDialog

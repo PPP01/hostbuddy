@@ -1,0 +1,109 @@
+<script>
+  import { ACTIONS } from './viewModel.js';
+
+  let { host, selected = false, actions, onSelect } = $props();
+
+  const st = $derived(actions.stateFor(host.alias));
+  const hasError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
+  const toggleAction = $derived(host.mounted ? 'unmount' : 'mount');
+  const toggleDef = $derived(ACTIONS[toggleAction]);
+
+  function toggle() {
+    onSelect(host.alias);
+    actions.run(host.alias, toggleAction);
+  }
+</script>
+
+<div class="item" class:selected>
+  <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
+    <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+    <span class="alias">{host.alias}</span>
+    {#if hasError}
+      <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
+    {/if}
+  </button>
+  <button
+    type="button"
+    class="toggle"
+    title={`${host.alias}: ${toggleDef.title}`}
+    aria-label={`${host.alias}: ${toggleDef.title}`}
+    disabled={st.busy}
+    onclick={toggle}
+  >
+    <span aria-hidden="true">{toggleDef.icon}</span>
+  </button>
+</div>
+
+<style>
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+    padding-right: 0.3rem;
+  }
+
+  .item.selected {
+    border-color: var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .select {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+  }
+
+  .alias {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .dot.mounted {
+    background: var(--ok);
+  }
+
+  .err-mark {
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-weight: 700;
+    font-size: 0.8rem;
+  }
+
+  .toggle {
+    padding: 0.2rem 0.45rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 4px;
+    background: var(--btn);
+    color: var(--fg);
+    cursor: pointer;
+  }
+
+  .toggle:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+</style>
