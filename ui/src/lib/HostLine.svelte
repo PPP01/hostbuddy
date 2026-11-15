@@ -56,7 +56,7 @@
       </button>
       {#if browserOpen}
         {#key host.alias}
-          <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
+          <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} startOpen />
         {/key}
       {/if}
     </div>
@@ -114,7 +114,6 @@
   }
 
   .details-area {
-    align-items: flex-start;
   }
 
   .fav-toggle,

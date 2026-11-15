@@ -9,7 +9,7 @@
 
 <div class="path-actions">
   {#each pathActions(host) as action (action)}
-    <ActionButton {action} {buttonStyle} disabled={busy} onclick={() => actions.run(host.alias, action, { path })} />
+    <ActionButton {action} {buttonStyle} detail={path} disabled={busy} onclick={() => actions.run(host.alias, action, { path })} />
   {/each}
 </div>
 

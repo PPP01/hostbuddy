@@ -6,7 +6,6 @@
   let { host, actions, buttonStyle = 'both', disabled = false } = $props();
 
   const favorites = $derived(host.favorites ?? []);
-  const busy = $derived(actions.stateFor(host.alias).busy);
 
   function menu(event, path) {
     openContextMenu(
@@ -35,7 +34,7 @@
           class="star"
           title="Favorit entfernen"
           aria-label={`Favorit entfernen: ${path}`}
-          disabled={disabled || busy}
+          {disabled}
           onclick={() => actions.run(host.alias, 'favorite', { path, favorite: false })}
         >
           ★

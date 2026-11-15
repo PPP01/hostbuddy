@@ -1,17 +1,19 @@
 <script>
   import { ACTIONS } from './viewModel.js';
 
-  let { action, buttonStyle = 'both', onclick, disabled = false, primary = false } = $props();
+  let { action, buttonStyle = 'both', onclick, disabled = false, primary = false, detail = '' } = $props();
 
   const def = $derived(ACTIONS[action]);
+  const title = $derived(detail ? `${def.title} – ${detail}` : def.title);
+  const ariaLabel = $derived(detail ? `${def.label} – ${detail}` : def.title);
 </script>
 
 <button
   type="button"
   class:primary
   class:icon-only={buttonStyle === 'icon'}
-  title={def.title}
-  aria-label={def.title}
+  {title}
+  aria-label={ariaLabel}
   {disabled}
   {onclick}
 >

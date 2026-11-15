@@ -2,14 +2,12 @@
   import { folderMenuItems, isFavoritePath } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
 
-  let { host, api, actions, buttonStyle = 'both', disabled = false } = $props();
+  let { host, api, actions, buttonStyle = 'both', disabled = false, startOpen = false } = $props();
 
   // Je Pfad: { open, loading, error, dirs, truncated, loaded }. Der Baum gehört zu einem Server
   // (der Elternteil setzt {#key host.alias}); Laden passiert erst auf Klick.
   let expanded = $state(false);
   let nodes = $state({});
-
-  const busy = $derived(actions.stateFor(host.alias).busy);
 
   async function load(path) {
     const cur = nodes[path];
@@ -36,6 +34,9 @@
       };
     }
   }
+
+  // Nur der Anfangszustand: bei startOpen sofort aufklappen und `/` laden.
+  if (startOpen) toggleBrowser();
 
   function toggleBrowser() {
     expanded = !expanded;
@@ -110,7 +111,7 @@
                 title={fav ? 'Favorit entfernen' : 'Als Favorit setzen'}
                 aria-label={`${fav ? 'Favorit entfernen' : 'Als Favorit setzen'}: ${dir.path}`}
                 aria-pressed={fav}
-                disabled={disabled || busy}
+                {disabled}
                 onclick={() => toggleFavorite(dir.path)}
               >
                 {fav ? '★' : '☆'}
@@ -121,7 +122,7 @@
                 title="Weitere Aktionen"
                 aria-label={`Weitere Aktionen: ${dir.path}`}
                 aria-haspopup="menu"
-                disabled={disabled || busy}
+                {disabled}
                 onclick={(e) => menu(e, dir.path)}
               >
                 ⋯
