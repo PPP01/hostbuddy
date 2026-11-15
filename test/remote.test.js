@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { buildListCommand, createRemote, MAX_ENTRIES } from '../server/remote.js';
+import { shellQuote } from '../server/shell.js';
 import { makeTempHome } from './helpers.js';
 
 const SSH_OPTS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new'];
@@ -85,7 +86,7 @@ test('listDirs: genauer Argumentvektor', async () => {
   await remote.listDirs('web1', '/srv/app/');
   assert.equal(run.calls.length, 1);
   assert.equal(run.calls[0].cmd, 'ssh');
-  assert.deepEqual(run.calls[0].args, [...SSH_OPTS, '--', 'web1', buildListCommand('/srv/app')]);
+  assert.deepEqual(run.calls[0].args, [...SSH_OPTS, '--', 'web1', `sh -c ${shellQuote(buildListCommand('/srv/app'))}`]);
   assert.equal(run.calls[0].opts.timeoutMs, 1234);
 });
 
@@ -192,6 +193,31 @@ test('listDirs: Puffergrenze direkt nach einem NUL behält den vollständigen le
   const res = await createRemote({ run }).listDirs('web1', '/srv');
   assert.equal(res.truncated, true);
   assert.deepEqual(res.dirs.map((d) => d.name), ['a', 'b']);
+});
+
+test('listDirs: abgeschnittenes letztes Stück fällt weg', async () => {
+  const run = fakeRun({ code: null, signal: null, stdout: 'a\0b\0cd', stderr: '', timedOut: false, spawnError: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+  const res = await createRemote({ run }).listDirs('web1', '/srv');
+  assert.equal(res.truncated, true);
+  assert.deepEqual(res.dirs.map((d) => d.name), ['a', 'b']);
+});
+
+test('listDirs: der verpackte Befehl läuft in einer echten sh', async () => {
+  const { home, cleanup } = makeTempHome();
+  try {
+    const dir = path.join(home, "it's $x mit leer");
+    fs.mkdirSync(path.join(dir, 'kind eins'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.versteckt'));
+    fs.writeFileSync(path.join(dir, 'datei'), 'x');
+    const run = fakeRun(async (cmd, args) => {
+      const out = execFileSync('sh', ['-c', args[args.length - 1]], { encoding: 'utf8' });
+      return { code: 0, signal: null, stdout: out, stderr: '', timedOut: false };
+    });
+    const res = await createRemote({ run }).listDirs('web1', dir);
+    assert.deepEqual(res.dirs.map((d) => d.name), ['kind eins', '.versteckt']);
+  } finally {
+    cleanup();
+  }
 });
 
 function trackingRun() {

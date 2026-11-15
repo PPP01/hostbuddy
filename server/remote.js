@@ -62,7 +62,8 @@ export function createRemote({ run = defaultRun, timeoutMs = 10000 } = {}) {
   const tails = new Map();
 
   async function listOnce(alias, parent) {
-    const res = await run('ssh', [...SSH_OPTIONS, '--', alias, buildListCommand(parent)], { timeoutMs });
+    // Als ein Argument mit »sh -c«, damit auch zsh, fish oder csh als Login-Shell den Befehl nicht selbst auslegen.
+    const res = await run('ssh', [...SSH_OPTIONS, '--', alias, `sh -c ${shellQuote(buildListCommand(parent))}`], { timeoutMs });
     let bufferHit = false;
     if (res.spawnError === BUFFER_LIMIT_CODE && !res.timedOut) {
       bufferHit = true;
