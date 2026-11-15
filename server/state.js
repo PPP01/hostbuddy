@@ -4,12 +4,13 @@ import path from 'node:path';
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
-export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system' });
+export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace' });
 
 const SETTING_VALUES = {
   view: ['columns', 'list'],
   buttons: ['both', 'icon', 'text'],
-  theme: ['system', 'light', 'dark']
+  theme: ['system', 'light', 'dark'],
+  codeOpen: ['replace', 'add', 'new']
 };
 
 function isPlainObject(v) {
@@ -33,16 +34,35 @@ function normalizeCollapsed(raw) {
   return [...new Set(raw.filter((n) => typeof n === 'string'))];
 }
 
-// Einstellungen und Klappzustand als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
+/**
+ * Normalisiert Favoriten: je Alias nur gültige, nicht leere, absolute Pfade, ohne Doppelte, sortiert.
+ */
+export function normalizeFavorites(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [alias, list] of Object.entries(raw)) {
+    if (alias === '__proto__' || !Array.isArray(list)) continue;
+    const paths = new Set();
+    for (const entry of list) {
+      const normalized = normalizeRemotePath(entry);
+      if (typeof normalized === 'string' && normalized !== '') paths.add(normalized);
+    }
+    if (paths.size > 0) out[alias] = [...paths].sort((a, b) => a.localeCompare(b, 'de'));
+  }
+  return out;
+}
+
+// Einstellungen, Favoriten und Klappzustand als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
   return {
+    favorites: normalizeFavorites(state.favorites),
     settings: normalizeSettings(state.settings),
     collapsed: normalizeCollapsed(state.collapsed)
   };
 }
 
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, defaultPath: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [] };
+  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [] };
 }
 
 function makeStateError(code, message) {
@@ -79,6 +99,21 @@ export function normalizeRemotePath(p) {
   return normalized;
 }
 
+// Übernimmt gültige, nicht leere defaultPath-Einträge (Alt-Format) als Favoriten.
+function mergeLegacyDefaultPaths(rawFavorites, rawDefaultPath) {
+  const merged = normalizeFavorites(rawFavorites);
+  if (isPlainObject(rawDefaultPath)) {
+    for (const [alias, p] of Object.entries(rawDefaultPath)) {
+      if (alias === '__proto__') continue;
+      const normalized = normalizeRemotePath(p);
+      if (typeof normalized !== 'string' || normalized === '') continue;
+      const key = findKeyInsensitive(merged, alias) ?? alias;
+      merged[key] = [...(merged[key] ?? []), normalized];
+    }
+  }
+  return normalizeFavorites(merged);
+}
+
 /**
  * Lädt state.json oder benennt eine ungültige Datei um und startet leer.
  */
@@ -96,7 +131,7 @@ export function loadState(statePath, now = () => new Date()) {
       seeded: Boolean(parsed.seeded),
       groups: Array.isArray(parsed.groups) ? parsed.groups.filter((g) => typeof g === 'string') : [],
       hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
-      defaultPath: parsed.defaultPath && typeof parsed.defaultPath === 'object' ? { ...parsed.defaultPath } : {},
+      favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
       settings: normalizeSettings(parsed.settings),
       collapsed: normalizeCollapsed(parsed.collapsed)
     };
@@ -145,7 +180,6 @@ export function seedFromHints(state, hints, aliases) {
     seeded: true,
     groups,
     hostGroup,
-    defaultPath: { ...state.defaultPath },
     ...carry(state)
   };
 }
@@ -159,17 +193,18 @@ export function pruneState(state, aliases) {
   for (const [k, v] of Object.entries(state.hostGroup)) {
     if (allowed.has(k.toLowerCase())) hostGroup[k] = v;
   }
-  const defaultPath = {};
-  for (const [k, v] of Object.entries(state.defaultPath)) {
-    if (allowed.has(k.toLowerCase())) defaultPath[k] = v;
+  const carried = carry(state);
+  const favorites = {};
+  for (const [k, v] of Object.entries(carried.favorites)) {
+    if (allowed.has(k.toLowerCase())) favorites[k] = v;
   }
   return {
     seeded: state.seeded,
     groups: [...state.groups],
     hostGroup,
-    defaultPath,
-    settings: carry(state).settings,
-    collapsed: carry(state).collapsed.filter((n) => n === '' || state.groups.includes(n))
+    favorites,
+    settings: carried.settings,
+    collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n))
   };
 }
 
@@ -182,7 +217,6 @@ export function createGroup(state, name) {
     ...state,
     groups: [...state.groups, name],
     hostGroup: { ...state.hostGroup },
-    defaultPath: { ...state.defaultPath },
     ...carry(state)
   };
 }
@@ -204,7 +238,6 @@ export function renameGroup(state, oldName, newName) {
     ...state,
     groups,
     hostGroup,
-    defaultPath: { ...state.defaultPath },
     ...carry(state),
     collapsed: normalizeCollapsed(state.collapsed).map((n) => (n === oldName ? newName : n))
   };
@@ -223,7 +256,6 @@ export function deleteGroup(state, name) {
     ...state,
     groups,
     hostGroup,
-    defaultPath: { ...state.defaultPath },
     ...carry(state),
     collapsed: normalizeCollapsed(state.collapsed).filter((n) => n !== name)
   };
@@ -240,7 +272,6 @@ export function moveGroup(state, name, delta) {
       ...state,
       groups: [...state.groups],
       hostGroup: { ...state.hostGroup },
-      defaultPath: { ...state.defaultPath },
       ...carry(state)
     };
   }
@@ -250,7 +281,6 @@ export function moveGroup(state, name, delta) {
     ...state,
     groups,
     hostGroup: { ...state.hostGroup },
-    defaultPath: { ...state.defaultPath },
     ...carry(state)
   };
 }
@@ -271,30 +301,33 @@ export function setHostGroup(state, alias, group) {
     ...state,
     groups: [...state.groups],
     hostGroup,
-    defaultPath: { ...state.defaultPath },
     ...carry(state)
   };
 }
 
-export function setDefaultPath(state, alias, rawPath) {
+export function setFavorite(state, alias, rawPath, favorite) {
+  if (typeof alias !== 'string' || alias === '' || alias === '__proto__') {
+    throw makeStateError('INVALID', 'Ungültiger Alias.');
+  }
   const normalized = normalizeRemotePath(rawPath);
-  if (normalized === null) {
-    throw makeStateError('INVALID', 'Ungültiger Standardpfad.');
+  if (typeof normalized !== 'string' || normalized === '') {
+    throw makeStateError('INVALID', 'Ungültiger Favoritenpfad.');
   }
-  const defaultPath = { ...state.defaultPath };
-  const oldKey = findKeyInsensitive(defaultPath, alias);
-  if (oldKey !== undefined) {
-    delete defaultPath[oldKey];
+  if (typeof favorite !== 'boolean') {
+    throw makeStateError('INVALID', 'Ungültiger Favoritenwert.');
   }
-  if (normalized !== '') {
-    defaultPath[alias] = normalized;
-  }
+  const favorites = normalizeFavorites(state.favorites);
+  const key = findKeyInsensitive(favorites, alias) ?? alias;
+  const list = new Set(favorites[key] ?? []);
+  if (favorite) list.add(normalized);
+  else list.delete(normalized);
+  delete favorites[key];
+  if (list.size > 0) favorites[key] = [...list];
   return {
     ...state,
     groups: [...state.groups],
     hostGroup: { ...state.hostGroup },
-    defaultPath,
-    ...carry(state)
+    ...carry({ ...state, favorites })
   };
 }
 
@@ -313,7 +346,7 @@ export function setSettings(state, patch) {
     ...state,
     groups: [...state.groups],
     hostGroup: { ...state.hostGroup },
-    defaultPath: { ...state.defaultPath },
+    favorites: normalizeFavorites(state.favorites),
     settings,
     collapsed: normalizeCollapsed(state.collapsed)
   };
@@ -334,8 +367,7 @@ export function setGroupCollapsed(state, name, collapsed) {
     ...state,
     groups: [...state.groups],
     hostGroup: { ...state.hostGroup },
-    defaultPath: { ...state.defaultPath },
-    settings: normalizeSettings(state.settings),
+    ...carry(state),
     collapsed: collapsed ? [...rest, name] : rest
   };
 }
@@ -349,6 +381,7 @@ export function buildView(hosts, state, mounted) {
     mountMap.set(m.alias.toLowerCase(), m);
   }
 
+  const favorites = normalizeFavorites(state.favorites);
   const groupSet = new Set(state.groups);
   const buckets = new Map();
   for (const g of state.groups) {
@@ -359,8 +392,7 @@ export function buildView(hosts, state, mounted) {
   for (const host of hosts) {
     const groupKey = findKeyInsensitive(state.hostGroup, host.alias);
     const groupName = groupKey !== undefined ? state.hostGroup[groupKey] : '';
-    const pathKey = findKeyInsensitive(state.defaultPath, host.alias);
-    const defPath = pathKey !== undefined ? state.defaultPath[pathKey] : '';
+    const favKey = findKeyInsensitive(favorites, host.alias);
     const mount = mountMap.get(host.alias.toLowerCase());
 
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
@@ -369,7 +401,7 @@ export function buildView(hosts, state, mounted) {
       group: inGroup ? groupName : '',
       mounted: Boolean(mount),
       ...(mount ? { mountpoint: mount.mountpoint } : {}),
-      defaultPath: defPath
+      favorites: favKey !== undefined ? [...favorites[favKey]] : []
     };
 
     if (inGroup) {
@@ -396,4 +428,26 @@ export function buildView(hosts, state, mounted) {
   }
 
   return { groups, settings: normalizeSettings(state.settings) };
+}
+
+/**
+ * Schreibt eine Zustandsdatei im Alt-Format (defaultPath, ohne favorites/codeOpen) einmalig neu.
+ * Fehlende oder ungültige Dateien bleiben unberührt (loadState behandelt ungültige weiterhin).
+ */
+export function migrateStateFile(statePath) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(parsed)) return false;
+  const needsMigration =
+    Object.hasOwn(parsed, 'defaultPath') ||
+    !Object.hasOwn(parsed, 'favorites') ||
+    !isPlainObject(parsed.settings) ||
+    !Object.hasOwn(parsed.settings, 'codeOpen');
+  if (!needsMigration) return false;
+  saveState(statePath, loadState(statePath));
+  return true;
 }
