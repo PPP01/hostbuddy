@@ -31,6 +31,9 @@ fs.writeFileSync(
     '# ── Test ──',
     'Host fehler',
     '    HostName 192.0.2.1',
+    '    User test',
+    'Host schluessel',
+    '    HostName 192.0.2.2',
     '    User test'
   ].join('\n') + '\n',
   { mode: 0o600 }
@@ -48,10 +51,12 @@ fs.writeFileSync(
 
 const procFile = path.join(home, 'proc-mounts');
 const busyFile = path.join(home, 'busy');
+const launchLog = path.join(home, 'launch.log');
 const binDir = path.join(home, 'fake-bin');
 fs.writeFileSync(procFile, '', { mode: 0o600 });
-createFakeBinaries(binDir, { procFile, busyFile });
+createFakeBinaries(binDir, { procFile, busyFile, launchLog });
 process.stdout.write(`Simulierter Mount: busyFile anlegen → Aushängen meldet »belegt«: ${busyFile}\n`);
+process.stdout.write(`Gestartete Programme (wezterm, code, xdg-open) werden protokolliert: ${launchLog}\n`);
 
 const child = spawn('node', [path.resolve('server/index.js')], {
   env: {

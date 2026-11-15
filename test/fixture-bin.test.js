@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
@@ -81,6 +82,97 @@ describe('createFakeBinaries', () => {
       const lazy = await run('fusermount3', ['-uz', '/m/docker1'], { env: t.env });
       assert.equal(lazy.code, 0);
       assert.equal(t.read(), 'docker2:/ /m/docker2 fuse.sshfs rw 0 0\n');
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+describe('Fake-Starter und Fake-ssh', () => {
+  function setupLaunch() {
+    const t = setup();
+    const launchLog = path.join(t.home, 'launch.log');
+    createFakeBinaries(t.bin, { procFile: t.procFile, busyFile: t.busyFile, launchLog });
+    return { ...t, launchLog, env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}` } };
+  }
+  const exec = (t, cmd, args) => execFileSync(cmd, args, { env: t.env, encoding: 'utf8' });
+
+  it('wezterm protokolliert Aufruf und je ein Argument pro Zeile', () => {
+    const t = setupLaunch();
+    try {
+      exec(t, 'wezterm', ['start', '--', 'ssh', 'a']);
+      exec(t, 'code', ['-n', 'mit Leerzeichen']);
+      exec(t, 'xdg-open', ['/x']);
+      assert.equal(
+        fs.readFileSync(t.launchLog, 'utf8'),
+        'CALL wezterm\nARG start\nARG --\nARG ssh\nARG a\nCALL code\nARG -n\nARG mit Leerzeichen\nCALL xdg-open\nARG /x\n'
+      );
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Starter laufen ohne launchLog und schreiben nichts', () => {
+    const t = setup();
+    try {
+      execFileSync('wezterm', ['start'], { env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}` } });
+      assert.equal(fs.existsSync(path.join(t.home, 'launch.log')), false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('sshfs legt den Ordner srv unter dem Mountpunkt an', () => {
+    const t = setupLaunch();
+    try {
+      const mp = path.join(t.home, 'mnt', 'docker1');
+      fs.mkdirSync(mp, { recursive: true });
+      exec(t, 'sshfs', ['docker1:/', mp, '-o', 'reconnect']);
+      assert.equal(fs.statSync(path.join(mp, 'srv')).isDirectory(), true);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssh -G wird an das echte ssh weitergereicht', () => {
+    const t = setupLaunch();
+    try {
+      const cfg = path.join(t.home, 'cfg');
+      fs.writeFileSync(cfg, 'Host web1\n    HostName example.invalid\n');
+      assert.match(exec(t, 'ssh', ['-G', '-F', cfg, 'web1']), /^hostname example\.invalid$/m);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssh führt den Befehl hinter dem Ziel lokal aus', () => {
+    const t = setupLaunch();
+    try {
+      const out = exec(t, 'ssh', ['-o', 'X', '--', 'web1', "printf '%s\\0' a"]);
+      assert.equal(out, 'a\0');
+      assert.equal(exec(t, 'ssh', ['--', 'web1', "sh -c 'printf %s\\\\0 b'"]), 'b\0');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssh scheitert für fehler und schluessel mit Exit 255', () => {
+    const t = setupLaunch();
+    try {
+      const fail = (alias) => {
+        try {
+          exec(t, 'ssh', ['--', alias, 'true']);
+        } catch (err) {
+          return err;
+        }
+        return null;
+      };
+      const a = fail('fehler');
+      assert.equal(a.status, 255);
+      assert.match(a.stderr, /ssh: connect to host fehler port 22: Connection refused/);
+      const b = fail('schluessel');
+      assert.equal(b.status, 255);
+      assert.match(b.stderr, /REMOTE HOST IDENTIFICATION HAS CHANGED/);
     } finally {
       t.cleanup();
     }

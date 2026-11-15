@@ -6,9 +6,11 @@ const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
 /**
  * Legt gefälschte sshfs/fusermount3 an, die statt eines echten Mounts nur
- * die Datei procFile (Ersatz für /proc/mounts) verändern.
+ * die Datei procFile (Ersatz für /proc/mounts) verändern, dazu ssh (Ordnerbrowser
+ * lokal, ssh -G echt) sowie wezterm/code/xdg-open, die ihre Aufrufe in
+ * launchLog protokollieren (ohne launchLog nichts).
  */
-export function createFakeBinaries(dir, { procFile, busyFile }) {
+export function createFakeBinaries(dir, { procFile, busyFile, launchLog }) {
   fs.mkdirSync(dir, { recursive: true });
 
   const sshfs = [
@@ -22,6 +24,7 @@ export function createFakeBinaries(dir, { procFile, busyFile }) {
     '  exit 1',
     'fi',
     'printf \'%s %s fuse.sshfs rw 0 0\\n\' "$src" "$mp" >> "$PROC"',
+    '[ -d "$mp" ] && mkdir -p "$mp/srv"',
     'exit 0',
     ''
   ].join('\n');
@@ -43,7 +46,53 @@ export function createFakeBinaries(dir, { procFile, busyFile }) {
     ''
   ].join('\n');
 
-  for (const [name, text] of [['sshfs', sshfs], ['fusermount3', fusermount3]]) {
+  const ssh = [
+    '#!/usr/bin/env bash',
+    'self="$(cd "$(dirname "$0")" && pwd)"',
+    'for a in "$@"; do',
+    '  if [ "$a" = "--" ]; then break; fi',
+    '  if [ "$a" = "-G" ]; then',
+    '    clean=""',
+    '    IFS=: read -ra parts <<< "$PATH"',
+    '    for p in "${parts[@]}"; do',
+    '      [ "$p" = "$self" ] || clean="${clean:+$clean:}$p"',
+    '    done',
+    '    PATH="$clean" exec ssh "$@"',
+    '  fi',
+    'done',
+    'while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+    'shift',
+    'target="$1"',
+    'shift',
+    'case "$target" in',
+    '  fehler)',
+    '    echo "ssh: connect to host fehler port 22: Connection refused" >&2',
+    '    exit 255 ;;',
+    '  schluessel)',
+    '    echo "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@" >&2',
+    '    echo "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @" >&2',
+    '    echo "Host key verification failed." >&2',
+    '    exit 255 ;;',
+    'esac',
+    'cmd="$*"',
+    'exec sh -c "$cmd"',
+    ''
+  ].join('\n');
+
+  const starter = (name) => [
+    '#!/usr/bin/env bash',
+    launchLog ? `LOG=${q(launchLog)}` : 'LOG=""',
+    'if [ -n "$LOG" ]; then',
+    `  { echo "CALL ${name}"; for a in "$@"; do printf 'ARG %s\\n' "$a"; done; } >> "$LOG"`,
+    'fi',
+    'exit 0',
+    ''
+  ].join('\n');
+
+  const scripts = [['sshfs', sshfs], ['fusermount3', fusermount3], ['ssh', ssh]];
+  for (const name of ['wezterm', 'code', 'xdg-open']) scripts.push([name, starter(name)]);
+
+  for (const [name, text] of scripts) {
     const file = path.join(dir, name);
     fs.writeFileSync(file, text, { mode: 0o755 });
     fs.chmodSync(file, 0o755);
