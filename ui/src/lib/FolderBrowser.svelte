@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from 'svelte';
   import { folderMenuItems, isFavoritePath } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
 
@@ -36,7 +37,9 @@
   }
 
   // Nur der Anfangszustand: bei startOpen sofort aufklappen und `/` laden.
-  if (startOpen) toggleBrowser();
+  onMount(() => {
+    if (startOpen) toggleBrowser();
+  });
 
   function toggleBrowser() {
     expanded = !expanded;

@@ -113,9 +113,6 @@
     padding: 0.3rem 0.75rem 0.5rem;
   }
 
-  .details-area {
-  }
-
   .fav-toggle,
   .edit-fav {
     align-self: flex-start;
