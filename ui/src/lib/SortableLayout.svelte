@@ -35,7 +35,7 @@
     SHADOW_ITEM_MARKER_PROPERTY_NAME,
     SHADOW_PLACEHOLDER_ITEM_ID
   } from 'svelte-dnd-action';
-  import { HOST_ZONE, layoutFromGroups, layoutRequest, sameLayout } from './viewModel.js';
+  import { GROUP_ZONE, HOST_ZONE, UNGROUPED_ID, layoutFromGroups, layoutRequest, sameLayout } from './viewModel.js';
   import GroupBlock from './GroupBlock.svelte';
 
   let { view, editMode = false, disabled = false, api, onRefresh, onError, row } = $props();
@@ -47,6 +47,12 @@
   let dragging = $state(false);
   // Ausstehende Speicherungen; sinkt erst nach dem abschließenden Neuladen.
   let pending = $state(0);
+  // Höhe der gezogenen Gruppe: Der Platzhalter in der Gruppenliste behält sie, damit nichts springt.
+  let placeholderHeight = $state(0);
+
+  // Im Bearbeiten-Modus bilden die benannten Gruppen eine eigene Zone; »Ohne Gruppe« steht danach, außerhalb.
+  const namedGroups = $derived(layout.filter((g) => g.id !== UNGROUPED_ID));
+  const ungrouped = $derived(layout.find((g) => g.id === UNGROUPED_ID));
 
   // Zuletzt eingereihte Anordnung (nur IDs). Verglichen wird gegen sie, nicht gegen die bestätigte:
   // A→B und sofort B→A geht so nicht verloren, solange die erste Speicherung noch läuft.
@@ -58,7 +64,7 @@
   // Zustand eines Ziehvorgangs (nicht reaktiv).
   let dragStart = null; // Anordnung vor dem Aufnehmen, für Escape
   let keyboardDrag = false;
-  let dropKey = false; // Tastatur: Leertaste/Enter auf dem Server legt ab, alles andere bricht ab
+  let dropKey = false; // Tastatur: Leertaste/Enter auf Server oder Gruppe (bzw. Griff) legt ab, alles andere bricht ab
   let cancelledByEscape = false;
   let cancelled = false;
   let endScheduled = false;
@@ -77,9 +83,9 @@
     return item.id === SHADOW_PLACEHOLDER_ITEM_ID || Boolean(item[SHADOW_ITEM_MARKER_PROPERTY_NAME]);
   }
 
-  // Reine ID-Kopie ohne Platzhalter: Grundlage für Vergleich und Anfrage.
+  // Reine ID-Kopie ohne Platzhalter (weder Gruppe noch Server): Grundlage für Vergleich und Anfrage.
   function idsOf(groups) {
-    return groups.map((g) => ({
+    return groups.filter((g) => !isPlaceholder(g)).map((g) => ({
       id: g.id,
       name: g.name,
       hosts: g.hosts.filter((h) => !isPlaceholder(h)).map((h) => ({ id: h.id }))
@@ -96,9 +102,14 @@
     focusGripId = null;
   }
 
-  function setItems(groupId, items) {
+  // Übernahme der Items einer Zone in die gemeinsame Anordnung: Serverliste einer Gruppe bzw. Gruppenliste.
+  function setHostItems(groupId, items) {
     const entry = layout.find((g) => g.id === groupId);
     if (entry) entry.hosts = items;
+  }
+
+  function setGroupItems(items) {
+    layout = [...items, ...layout.filter((g) => g.id === UNGROUPED_ID)];
   }
 
   function startDrag(source) {
@@ -114,10 +125,14 @@
     }
   }
 
-  function onConsider(groupId, e) {
+  // Gemeinsame Ereignisbehandlung für Server- und Gruppenzonen: `apply` übernimmt die Items der jeweiligen Zone,
+  // Warteschlange, Gleichheitsprüfung und Abbruch gelten für beide gleich.
+  function onConsider(apply, e) {
     const { items, info } = e.detail;
     if (info.trigger === TRIGGERS.DRAG_STARTED) startDrag(info.source);
-    setItems(groupId, items);
+    // Nach Ende oder Zurücksetzen des Ziehens (z. B. beim Abbau einer Zone) nichts mehr übernehmen.
+    else if (!dragging) return;
+    apply(items);
     // Tastatur: Ende des Ziehens (Leertaste/Enter, Escape, Klick daneben) kommt als consider mit DRAG_STOPPED.
     if (info.source === SOURCES.KEYBOARD && info.trigger === TRIGGERS.DRAG_STOPPED && keyboardDrag) {
       keyboardDrag = false;
@@ -129,13 +144,30 @@
     }
   }
 
-  function onFinalize(groupId, e) {
+  function onFinalize(apply, e) {
     const { items, info } = e.detail;
-    setItems(groupId, items);
+    if (!dragging) return;
+    apply(items);
     // Maus/Touch: ein Ablegen zwischen zwei Zonen löst zwei finalize aus (Ziel- und Quellzone),
     // beide synchron nacheinander. Gespeichert wird einmal danach.
     // Tastatur: finalize ist ein Zwischenschritt (Pfeiltaste, Tab) und speichert nichts.
     if (info.source === SOURCES.POINTER) scheduleEnd();
+  }
+
+  function onGroupConsider(e) {
+    const { items, info } = e.detail;
+    // Maus/Touch: Die Bibliothek ersetzt die Gruppe durch einen Platzhalter. Dessen Höhe wird gemessen, solange
+    // das Original noch an derselben Stelle der Zone steht (gerendert wird erst nach diesem Handler).
+    if (info.trigger === TRIGGERS.DRAG_STARTED && info.source === SOURCES.POINTER) {
+      const idx = items.findIndex(isPlaceholder);
+      const el = idx >= 0 && e.currentTarget instanceof HTMLElement ? e.currentTarget.children[idx] : null;
+      placeholderHeight = el ? el.getBoundingClientRect().height : 0;
+    }
+    onConsider(setGroupItems, e);
+  }
+
+  function onGroupFinalize(e) {
+    onFinalize(setGroupItems, e);
   }
 
   function scheduleEnd() {
@@ -244,51 +276,111 @@
     ) {
       dropKey = true;
       cancelledByEscape = false;
+      // Gilt nur für diesen Tastendruck: Die Bibliothek beendet das Ziehen synchron im selben Ereignis. Bleibt das
+      // aus, darf ein späteres Ende (Klick daneben) nicht als Ablegen zählen. Kein queueMicrotask – Mikrotasks
+      // laufen zwischen den Listenern eines Browser-Ereignisses, also vor dem der Bibliothek.
+      setTimeout(() => {
+        dropKey = false;
+      }, 0);
     }
   }
 </script>
 
 <svelte:window onkeydowncapture={onWindowKeydown} />
 
-{#each layout as group (group.id)}
-  <GroupBlock {group} {disabled} {editMode} {api} {onRefresh} {onError}>
-    {#if editMode}
-      <div
-        class="zone"
-        aria-label={group.name || 'Ohne Gruppe'}
-        use:dragHandleZone={{
-          items: group.hosts,
-          type: HOST_ZONE,
-          flipDurationMs: FLIP_MS,
-          dragDisabled: disabled,
-          dropTargetStyle: {},
-          dropTargetClasses: ['drop-target']
-        }}
-        onconsider={(e) => onConsider(group.id, e)}
-        onfinalize={(e) => onFinalize(group.id, e)}
-      >
-        {#each group.hosts as item (item.id)}
-          <div class="sortable-item" data-sortable-item aria-label={item.host.alias} animate:flip={{ duration: FLIP_MS }}>
-            {#snippet grip()}
+{#snippet hostZone(group)}
+  <div
+    class="zone"
+    aria-label={group.name || 'Ohne Gruppe'}
+    use:dragHandleZone={{
+      items: group.hosts,
+      type: HOST_ZONE,
+      flipDurationMs: FLIP_MS,
+      dragDisabled: disabled,
+      dropTargetStyle: {},
+      dropTargetClasses: ['drop-target']
+    }}
+    onconsider={(e) => onConsider((items) => setHostItems(group.id, items), e)}
+    onfinalize={(e) => onFinalize((items) => setHostItems(group.id, items), e)}
+  >
+    {#each group.hosts as item (item.id)}
+      <div class="sortable-item" data-sortable-item aria-label={item.host.alias} animate:flip={{ duration: FLIP_MS }}>
+        {#snippet grip()}
+          <span
+            class="grip"
+            data-grip={item.id}
+            aria-label={`Server ${item.host.alias} verschieben`}
+            title={`Server ${item.host.alias} verschieben`}
+            use:dragHandle>⠿</span
+          >
+        {/snippet}
+        {@render row(item.host, grip)}
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
+{#if editMode}
+  {#if namedGroups.length > 0}
+    <!-- Unmittelbare Kinder der Zone = ihre Items (Gruppen), Schlüssel = Item-ID. -->
+    <div
+      class="group-zone"
+      aria-label="Gruppen"
+      use:dragHandleZone={{
+        items: namedGroups,
+        type: GROUP_ZONE,
+        flipDurationMs: FLIP_MS,
+        dragDisabled: disabled,
+        morphDisabled: true,
+        dropTargetStyle: {},
+        dropTargetClasses: ['drop-target']
+      }}
+      onconsider={onGroupConsider}
+      onfinalize={onGroupFinalize}
+    >
+      {#each namedGroups as group (group.id)}
+        <div
+          class="sortable-group"
+          data-sortable-item
+          aria-label={`Gruppe ${group.name}`}
+          animate:flip={{ duration: FLIP_MS }}
+        >
+          {#if isPlaceholder(group)}
+            <!-- Platzhalter der Bibliothek: ohne innere Serverzone, sonst stünden dieselben Server-IDs doppelt in aktiven Zonen. -->
+            <div class="group-placeholder" style:height={`${placeholderHeight}px`}></div>
+          {:else}
+            {#snippet groupGrip()}
               <span
                 class="grip"
-                data-grip={item.id}
-                aria-label={`Server ${item.host.alias} verschieben`}
-                title={`Server ${item.host.alias} verschieben`}
+                data-grip={group.id}
+                aria-label={`Gruppe ${group.name} verschieben`}
+                title={`Gruppe ${group.name} verschieben`}
                 use:dragHandle>⠿</span
               >
             {/snippet}
-            {@render row(item.host, grip)}
-          </div>
-        {/each}
-      </div>
-    {:else}
+            <GroupBlock {group} {disabled} {editMode} {api} {onRefresh} {onError} handle={groupGrip}>
+              {@render hostZone(group)}
+            </GroupBlock>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+  <!-- »Ohne Gruppe« steht immer am Ende, außerhalb der Gruppenzone und ohne Griff. -->
+  {#if ungrouped}
+    <GroupBlock group={ungrouped} {disabled} {editMode} {api} {onRefresh} {onError}>
+      {@render hostZone(ungrouped)}
+    </GroupBlock>
+  {/if}
+{:else}
+  {#each layout as group (group.id)}
+    <GroupBlock {group} {disabled} {editMode} {api} {onRefresh} {onError}>
       {#each group.hosts as item (item.id)}
         {@render row(item.host)}
       {/each}
-    {/if}
-  </GroupBlock>
-{/each}
+    </GroupBlock>
+  {/each}
+{/if}
 
 <style>
   .zone {
@@ -322,6 +414,28 @@
     outline-offset: 2px;
   }
 
+  .group-zone {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    border-radius: 6px;
+  }
+
+  .group-zone:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .group-zone:global(.drop-target) {
+    outline: 2px dashed var(--accent);
+    outline-offset: 4px;
+  }
+
+  .group-placeholder {
+    border-radius: 6px;
+  }
+
+  .sortable-group:focus-visible,
   .sortable-item:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;

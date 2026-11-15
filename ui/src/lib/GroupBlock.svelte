@@ -1,7 +1,7 @@
 <script>
   import PopupMenu from './PopupMenu.svelte';
 
-  let { group, disabled = false, editMode = false, api, onRefresh, onError, children } = $props();
+  let { group, disabled = false, editMode = false, api, onRefresh, onError, handle, children } = $props();
 
   let collapsed = $state(false);
   let renaming = $state(false);
@@ -90,7 +90,8 @@
 <section class="group">
   <header>
     {#if editMode}
-      <!-- Im Bearbeiten-Modus sind alle Gruppen aufgeklappt; vor dem Namen ist Platz für den Gruppen-Griff. -->
+      <!-- Im Bearbeiten-Modus sind alle Gruppen aufgeklappt; vor dem Namen steht der Gruppen-Griff (nur benannte Gruppen). -->
+      {@render handle?.()}
       <span class="title">
         <span class="name">{title}</span>
         <span class="count">({group.hosts.length})</span>
