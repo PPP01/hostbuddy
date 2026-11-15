@@ -1,14 +1,10 @@
+import { isKeyboardTriggered } from './viewModel.js';
+
 // Gemeinsamer Zustand des einen Kontextmenüs der App (gerendert von ContextMenu.svelte).
 export const contextMenu = $state({ open: false, x: 0, y: 0, items: [], id: 0 });
 
 // Element, das beim Öffnen den Fokus hatte; dorthin geht der Fokus nach Escape/Auswahl zurück.
 let trigger = null;
-
-function isKeyboardEvent(event) {
-  if (event.clientX === 0 && event.clientY === 0) return true;
-  // Aktivierung eines Knopfs per Enter/Leertaste; bei `contextmenu` ist `detail` nicht verlässlich.
-  return event.type === 'click' && event.detail === 0;
-}
 
 // Öffnet das Kontextmenü; unterdrückt in jedem Fall das Browsermenü.
 // Bei leerer Liste öffnet sich nichts (ein offenes Menü wird geschlossen).
@@ -23,7 +19,7 @@ export function openContextMenu(event, items) {
   let x = event.clientX;
   let y = event.clientY;
   const el = event.currentTarget;
-  if (isKeyboardEvent(event) && el && typeof el.getBoundingClientRect === 'function') {
+  if (isKeyboardTriggered(event) && el && typeof el.getBoundingClientRect === 'function') {
     const rect = el.getBoundingClientRect();
     x = rect.left;
     y = rect.bottom;

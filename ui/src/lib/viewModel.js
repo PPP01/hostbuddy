@@ -91,3 +91,15 @@ export function resolveTheme(setting, prefersDark) {
 export function effectiveView(setting, narrow) {
   return narrow ? 'list' : setting;
 }
+
+// Stammt ein `contextmenu`-/`click`-Ereignis von der Tastatur (Menütaste, Umschalt+F10, Enter auf »⋯«)?
+// Chromium liefert PointerEvents; tastaturerzeugte haben einen leeren `pointerType`.
+export function isKeyboardTriggered(event) {
+  if ('pointerType' in event) {
+    if (event.pointerType === '') return true;
+    if (event.type === 'contextmenu' && event.button !== 2) return true;
+    return false;
+  }
+  if (event.clientX === 0 && event.clientY === 0) return true;
+  return event.type === 'click' && event.detail === 0;
+}

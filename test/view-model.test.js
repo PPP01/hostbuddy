@@ -12,6 +12,7 @@ import {
   findHostInGroups,
   folderMenuItems,
   hostActions,
+  isKeyboardTriggered,
   mountedHosts,
   orderedCodeModes,
   pathActions,
@@ -136,5 +137,17 @@ describe('viewModel', () => {
     assert.equal(effectiveView('columns', false), 'columns');
     assert.equal(effectiveView('list', false), 'list');
     assert.equal(NARROW_QUERY, '(max-width: 799px)');
+  });
+});
+
+describe('isKeyboardTriggered', () => {
+  it('erkennt Maus und Tastatur', () => {
+    assert.equal(isKeyboardTriggered({ type: 'contextmenu', pointerType: 'mouse', button: 2, clientX: 120, clientY: 80 }), false);
+    assert.equal(isKeyboardTriggered({ type: 'contextmenu', pointerType: '', button: 0, clientX: 40, clientY: 60 }), true);
+    assert.equal(isKeyboardTriggered({ type: 'contextmenu', clientX: 0, clientY: 0 }), true);
+    assert.equal(isKeyboardTriggered({ type: 'contextmenu', clientX: 30, clientY: 9, detail: 0 }), false);
+    assert.equal(isKeyboardTriggered({ type: 'click', detail: 0, clientX: 0, clientY: 0 }), true);
+    assert.equal(isKeyboardTriggered({ type: 'click', detail: 1, pointerType: 'mouse', clientX: 5, clientY: 5 }), false);
+    assert.equal(isKeyboardTriggered({ type: 'click', pointerType: '', detail: 0, clientX: 5, clientY: 5 }), true);
   });
 });

@@ -18,7 +18,7 @@
     item.onSelect();
   }
 
-  // Klick daneben: schließen, Fokus bleibt, wo er ist.
+  // Klick oder Rechtsklick daneben (pointerdown, auch wenn ein anderes Menü übernimmt): schließen, Fokus bleibt, wo er ist.
   function onWindowClick(e) {
     if (open && root && !root.contains(e.target)) open = false;
   }
@@ -29,7 +29,7 @@
   }
 </script>
 
-<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
+<svelte:window onclick={onWindowClick} onpointerdown={onWindowClick} onkeydown={onWindowKeydown} />
 
 <div class="popup" bind:this={root}>
   <button
