@@ -1,7 +1,8 @@
 import { spawn as defaultSpawn } from 'node:child_process';
+import { shellQuote } from './shell.js';
 
 /**
- * Erstellt Starter für VS Code, Dateimanager und Remote-SSH.
+ * Erstellt Starter für VS Code, Dateimanager, Remote-SSH und Terminal.
  */
 export function createLauncher(deps = {}) {
   const spawnFn = deps.spawn ?? defaultSpawn;
@@ -35,14 +36,27 @@ export function createLauncher(deps = {}) {
   }
 
   return {
-    openInCode(p) {
-      return launch('code', [p]);
+    openWorkspace(file) {
+      return launch('code', [file]);
+    },
+    openInNewCodeWindow(folder) {
+      return launch('code', ['-n', folder]);
+    },
+    openTerminal(alias, remotePath) {
+      const args = ['start', '--', 'ssh'];
+      if (remotePath) {
+        // Der Pfad wird für die entfernte Shell maskiert, $SHELL erst dort aufgelöst.
+        args.push('-t', alias, `cd ${shellQuote(remotePath)} && exec $SHELL -l`);
+      } else {
+        args.push(alias);
+      }
+      return launch('wezterm', args);
     },
     openInFileManager(p) {
       return launch('xdg-open', [p]);
     },
     openRemoteSsh(alias, remotePath) {
-      const args = ['--remote', `ssh-remote+${alias}`];
+      const args = ['-n', '--remote', `ssh-remote+${alias}`];
       if (remotePath) {
         args.push(remotePath);
       }
