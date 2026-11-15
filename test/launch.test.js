@@ -54,6 +54,13 @@ describe('createLauncher', () => {
     assert.deepEqual(calls[3].args, ['-n', '--remote', 'ssh-remote+docker1']);
   });
 
+  it('openTerminal lehnt Pfade mit Backslash ohne Start ab', async () => {
+    const { fakeSpawn, calls } = makeFakeSpawn('spawn');
+    const launcher = createLauncher({ spawn: fakeSpawn });
+    await assert.rejects(() => launcher.openTerminal('web1', '/a\\b'), { message: 'Ungültiger Pfad.' });
+    assert.equal(calls.length, 0);
+  });
+
   it('lehnt bei ENOENT verständlich ab', async () => {
     const { fakeSpawn } = makeFakeSpawn('error');
     const launcher = createLauncher({ spawn: fakeSpawn });

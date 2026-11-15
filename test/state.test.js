@@ -33,6 +33,7 @@ describe('normalizeRemotePath', () => {
     assert.equal(normalizeRemotePath('a/b'), null);
     assert.equal(normalizeRemotePath('/a\nb'), null);
     assert.equal(normalizeRemotePath('/a\x00b'), null);
+    assert.equal(normalizeRemotePath('/a\\b'), null);
   });
 });
 
@@ -316,6 +317,16 @@ describe('Favoriten', () => {
     assert.equal(t.settings.codeOpen, 'add');
     assert.deepEqual(t.favorites, { a: ['/x'] });
     assert.throws(() => setSettings(s, { codeOpen: 'x' }), { code: 'INVALID' });
+  });
+
+  it('setFavorite lehnt Backslash ab und die Migration verwirft solche defaultPath', () => {
+    const s = { seeded: true, groups: [], hostGroup: {}, favorites: {} };
+    assert.throws(() => setFavorite(s, 'web1', '/a\\b', true), { code: 'INVALID' });
+    withDir((p) => {
+      fs.writeFileSync(p, JSON.stringify({ seeded: true, groups: [], hostGroup: {}, defaultPath: { web1: '/a\\b' } }), 'utf8');
+      assert.equal(migrateStateFile(p), true);
+      assert.deepEqual(JSON.parse(fs.readFileSync(p, 'utf8')).favorites, {});
+    });
   });
 
   it('migrateStateFile schreibt alte Dateien einmalig um', () => {

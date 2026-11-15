@@ -137,6 +137,13 @@ test('listDirs: unbrauchbare Namen fallen weg', async () => {
   ]);
 });
 
+test('listDirs: Backslash im Namen fällt weg, im Pfad ist INVALID_PATH', async () => {
+  const res = await createRemote({ run: fakeRun(ok(['gut', 'a\\b'])) }).listDirs('web1', '/');
+  assert.deepEqual(res.dirs, [{ name: 'gut', path: '/gut' }]);
+  const run = fakeRun(ok(['x']));
+  await assert.rejects(() => createRemote({ run }).listDirs('web1', '/a\\b'), { code: 'INVALID_PATH' });
+});
+
 test('listDirs: Kindpfade bei Wurzel und bei /srv', async () => {
   const root = await createRemote({ run: fakeRun(ok(['etc'])) }).listDirs('web1', '/');
   assert.equal(root.dirs[0].path, '/etc');

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { makeTempHome } from './helpers.js';
 import { createGuard } from '../server/security.js';
 import { createApp } from '../server/api.js';
+import { normalizeRemotePath } from '../server/state.js';
 
 function makeHarness(overrides = {}) {
   const { home, cleanup } = makeTempHome();
@@ -56,6 +57,7 @@ function makeHarness(overrides = {}) {
     remote: {
       listDirs: async (alias, p) => {
         browseCalls.push({ alias, p });
+        if (normalizeRemotePath(p ?? '') === null) throw Object.assign(new Error('Ungültiger Pfad.'), { code: 'INVALID_PATH' });
         if (overrides.browseError) throw overrides.browseError;
         return { path: p || '/', dirs: [{ name: 'etc', path: '/etc' }], truncated: false };
       }
@@ -480,6 +482,21 @@ describe('HTTP-Schnittstelle', () => {
         assert.equal((await r.json()).code, 'INVALID');
       }
       assert.equal((await post('/api/favorites', { alias: 'docker1', path: '/a', favorite: true }, {})).status, 403);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('lehnt Pfade mit Backslash in favorites, browse und open ab', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const bs = '/a\\b';
+      assert.equal((await postJson(baseUrl, cookie, '/api/favorites', { alias: 'docker1', path: bs, favorite: true })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/browse', { alias: 'docker1', path: bs })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal', path: bs })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'remote', path: bs })).status, 400);
     } finally {
       await h.stop();
     }

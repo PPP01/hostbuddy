@@ -7,7 +7,7 @@ export const MAX_ENTRIES = 500;
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new'];
 const BUFFER_LIMIT_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 // Steuerzeichen (C0, DEL, C1) und das Ersatzzeichen für nicht als UTF-8 lesbare Bytes.
-const BAD_NAME_RE = /[\p{Cc}�/]/u;
+const BAD_NAME_RE = /[\p{Cc}�/\\]/u;
 
 function makeRemoteError(code, message) {
   const err = new Error(message);

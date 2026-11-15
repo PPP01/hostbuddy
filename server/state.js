@@ -88,7 +88,7 @@ function findKeyInsensitive(obj, alias) {
 export function normalizeRemotePath(p) {
   if (typeof p !== 'string') return null;
   if (p === '') return '';
-  if (CONTROL_CHARS_RE.test(p)) return null;
+  if (CONTROL_CHARS_RE.test(p) || p.includes('\\')) return null;
   if (!p.startsWith('/')) return null;
   const parts = p.split('/');
   if (parts.includes('..')) return null;

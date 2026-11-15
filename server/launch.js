@@ -49,6 +49,7 @@ export function createLauncher(deps = {}) {
     },
     openTerminal(alias, remotePath) {
       if (!validAlias(alias)) return Promise.reject(new Error('Ungültiger Alias.'));
+      if (remotePath?.includes('\\')) return Promise.reject(new Error('Ungültiger Pfad.'));
       const args = ['start', '--', 'ssh'];
       if (remotePath) {
         // Der Pfad wird für die entfernte Shell maskiert, $SHELL erst dort aufgelöst.
