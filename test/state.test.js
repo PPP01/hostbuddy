@@ -286,6 +286,27 @@ describe('Favoriten', () => {
     });
   });
 
+  it('geerbte Objektschlüssel als Alias: setFavorite funktioniert', () => {
+    for (const alias of ['constructor', 'toString', 'hasOwnProperty']) {
+      const s = setFavorite(base, alias, '/x', true);
+      assert.ok(Object.hasOwn(s.favorites, alias));
+      assert.deepEqual(s.favorites[alias], ['/x']);
+      assert.deepEqual(setFavorite(s, alias, '/y', true).favorites[alias], ['/x', '/y']);
+    }
+  });
+
+  it('Alt-defaultPath mit geerbtem Schlüssel bleibt eine gültige Datei', () => {
+    withDir((p) => {
+      fs.writeFileSync(p, JSON.stringify({
+        seeded: true, groups: [], hostGroup: {}, defaultPath: { toString: '/x', constructor: '/y' }
+      }), 'utf8');
+      const s = loadState(p);
+      assert.deepEqual(s.favorites.toString, ['/x']);
+      assert.deepEqual(s.favorites.constructor, ['/y']);
+      assert.deepEqual(fs.readdirSync(path.dirname(p)).filter((f) => f.includes('corrupt')), []);
+    });
+  });
+
   it('normalizeFavorites verwirft Ungültiges, Doppelte und leere Aliase', () => {
     assert.deepEqual(normalizeFavorites({ a: [1, '', '/a/../b', '/ok', '/ok'], b: ['rel'], c: 'x' }), { a: ['/ok'] });
     for (const bad of [null, undefined, [], 5, 'x']) {

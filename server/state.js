@@ -108,7 +108,7 @@ function mergeLegacyDefaultPaths(rawFavorites, rawDefaultPath) {
       const normalized = normalizeRemotePath(p);
       if (typeof normalized !== 'string' || normalized === '') continue;
       const key = findKeyInsensitive(merged, alias) ?? alias;
-      merged[key] = [...(merged[key] ?? []), normalized];
+      merged[key] = [...(Object.hasOwn(merged, key) ? merged[key] : []), normalized];
     }
   }
   return normalizeFavorites(merged);
@@ -318,7 +318,7 @@ export function setFavorite(state, alias, rawPath, favorite) {
   }
   const favorites = normalizeFavorites(state.favorites);
   const key = findKeyInsensitive(favorites, alias) ?? alias;
-  const list = new Set(favorites[key] ?? []);
+  const list = new Set(Object.hasOwn(favorites, key) ? favorites[key] : []);
   if (favorite) list.add(normalized);
   else list.delete(normalized);
   delete favorites[key];
