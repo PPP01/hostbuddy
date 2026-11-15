@@ -745,7 +745,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace' }, collapsed: ['Docker'] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace' }, collapsed: ['Docker'], order: {} };
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();

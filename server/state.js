@@ -52,17 +52,39 @@ export function normalizeFavorites(raw) {
   return out;
 }
 
-// Einstellungen, Favoriten und Klappzustand als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
+/**
+ * Normalisiert die Reihenfolge: je Gruppe (Schlüssel '' = Ohne Gruppe) nur nicht leere Strings,
+ * ohne Doppelte (ohne Beachtung der Schreibweise); leere Gruppen und __proto__ fallen weg.
+ */
+export function normalizeOrder(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [group, list] of Object.entries(raw)) {
+    if (group === '__proto__' || !Array.isArray(list)) continue;
+    const seen = new Set();
+    const aliases = [];
+    for (const entry of list) {
+      if (typeof entry !== 'string' || entry === '' || seen.has(entry.toLowerCase())) continue;
+      seen.add(entry.toLowerCase());
+      aliases.push(entry);
+    }
+    if (aliases.length > 0) out[group] = aliases;
+  }
+  return out;
+}
+
+// Einstellungen, Favoriten, Klappzustand und Reihenfolge als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
   return {
     favorites: normalizeFavorites(state.favorites),
     settings: normalizeSettings(state.settings),
-    collapsed: normalizeCollapsed(state.collapsed)
+    collapsed: normalizeCollapsed(state.collapsed),
+    order: normalizeOrder(state.order)
   };
 }
 
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [] };
+  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {} };
 }
 
 function makeStateError(code, message) {
@@ -133,7 +155,8 @@ export function loadState(statePath, now = () => new Date()) {
       hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
       favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
       settings: normalizeSettings(parsed.settings),
-      collapsed: normalizeCollapsed(parsed.collapsed)
+      collapsed: normalizeCollapsed(parsed.collapsed),
+      order: normalizeOrder(parsed.order)
     };
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
@@ -184,6 +207,16 @@ export function seedFromHints(state, hints, aliases) {
   };
 }
 
+function pruneOrder(order, allowedLower, groups) {
+  const out = {};
+  for (const [group, list] of Object.entries(order)) {
+    if (group !== '' && !groups.includes(group)) continue;
+    const kept = list.filter((a) => allowedLower.has(a.toLowerCase()));
+    if (kept.length > 0) out[group] = kept;
+  }
+  return out;
+}
+
 /**
  * Entfernt Einträge für Aliase, die nicht mehr in der SSH-Konfiguration stehen.
  */
@@ -204,7 +237,8 @@ export function pruneState(state, aliases) {
     hostGroup,
     favorites,
     settings: carried.settings,
-    collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n))
+    collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
+    order: pruneOrder(carried.order, allowed, state.groups)
   };
 }
 
@@ -234,12 +268,18 @@ export function renameGroup(state, oldName, newName) {
   for (const [k, v] of Object.entries(state.hostGroup)) {
     hostGroup[k] = v === oldName ? newName : v;
   }
+  const order = {};
+  for (const [k, v] of Object.entries(normalizeOrder(state.order))) {
+    if (k === oldName) order[newName] = v;
+    else if (k !== newName) order[k] = v;
+  }
   return {
     ...state,
     groups,
     hostGroup,
     ...carry(state),
-    collapsed: normalizeCollapsed(state.collapsed).map((n) => (n === oldName ? newName : n))
+    collapsed: normalizeCollapsed(state.collapsed).map((n) => (n === oldName ? newName : n)),
+    order
   };
 }
 
@@ -257,7 +297,8 @@ export function deleteGroup(state, name) {
     groups,
     hostGroup,
     ...carry(state),
-    collapsed: normalizeCollapsed(state.collapsed).filter((n) => n !== name)
+    collapsed: normalizeCollapsed(state.collapsed).filter((n) => n !== name),
+    order: Object.fromEntries(Object.entries(normalizeOrder(state.order)).filter(([k]) => k !== name))
   };
 }
 
@@ -282,6 +323,86 @@ export function moveGroup(state, name, delta) {
     groups,
     hostGroup: { ...state.hostGroup },
     ...carry(state)
+  };
+}
+
+/**
+ * Übernimmt eine Anordnung (Gruppenreihenfolge, Zuordnung und Serverreihenfolge je Gruppe).
+ * layout: [{ name, hosts }], name '' = Ohne Gruppe.
+ */
+export function applyLayout(state, layout, knownAliases) {
+  const invalid = (msg) => makeStateError('INVALID', msg);
+  if (!Array.isArray(layout)) throw invalid('Ungültige Anordnung.');
+  const names = new Set();
+  const seenAliases = new Set();
+  for (const entry of layout) {
+    if (!isPlainObject(entry) || typeof entry.name !== 'string' || !Array.isArray(entry.hosts)) {
+      throw invalid('Ungültiger Eintrag in der Anordnung.');
+    }
+    if (entry.name !== '') validateGroupName(entry.name);
+    if (entry.name === '__proto__' || names.has(entry.name)) throw invalid('Ungültiger Gruppenname.');
+    names.add(entry.name);
+    for (const alias of entry.hosts) {
+      if (typeof alias !== 'string' || alias === '' || alias === '__proto__' || seenAliases.has(alias.toLowerCase())) {
+        throw invalid('Ungültiger Alias in der Anordnung.');
+      }
+      seenAliases.add(alias.toLowerCase());
+    }
+  }
+  const named = [...names].filter((n) => n !== '');
+  if (named.length !== state.groups.length || !state.groups.every((g) => names.has(g))) {
+    throw makeStateError('LAYOUT_STALE', 'Die Gruppen haben sich geändert.');
+  }
+
+  const canonical = new Map(knownAliases.map((a) => [a.toLowerCase(), a]));
+  const requested = new Set();
+  const order = {};
+  const hostGroup = {};
+  for (const [k, v] of Object.entries(state.hostGroup)) {
+    if (!seenAliases.has(k.toLowerCase())) hostGroup[k] = v;
+  }
+  for (const entry of layout) {
+    const aliases = [];
+    for (const raw of entry.hosts) {
+      const alias = canonical.get(raw.toLowerCase());
+      if (alias === undefined) continue;
+      aliases.push(alias);
+      requested.add(alias.toLowerCase());
+      if (entry.name !== '') hostGroup[alias] = entry.name;
+    }
+    if (aliases.length > 0) order[entry.name] = aliases;
+  }
+
+  // Fehlende bekannte Aliase behalten Gruppe und relative Reihenfolge und stehen hinter den übergebenen.
+  const previous = normalizeOrder(state.order);
+  const missingByGroup = new Map();
+  for (const alias of canonical.values()) {
+    if (requested.has(alias.toLowerCase())) continue;
+    const key = findKeyInsensitive(state.hostGroup, alias);
+    const current = key !== undefined && state.groups.includes(state.hostGroup[key]) ? state.hostGroup[key] : '';
+    if (!missingByGroup.has(current)) missingByGroup.set(current, []);
+    missingByGroup.get(current).push(alias);
+  }
+  for (const [group, missing] of missingByGroup) {
+    const rank = new Map();
+    if (Object.hasOwn(previous, group)) previous[group].forEach((a, i) => rank.set(a.toLowerCase(), i));
+    missing.sort((a, b) => {
+      const ra = rank.get(a.toLowerCase());
+      const rb = rank.get(b.toLowerCase());
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return a.localeCompare(b, 'de');
+    });
+    order[group] = [...(Object.hasOwn(order, group) ? order[group] : []), ...missing];
+  }
+
+  return {
+    ...state,
+    groups: layout.filter((e) => e.name !== '').map((e) => e.name),
+    hostGroup,
+    ...carry(state),
+    order
   };
 }
 
@@ -346,9 +467,8 @@ export function setSettings(state, patch) {
     ...state,
     groups: [...state.groups],
     hostGroup: { ...state.hostGroup },
-    favorites: normalizeFavorites(state.favorites),
-    settings,
-    collapsed: normalizeCollapsed(state.collapsed)
+    ...carry(state),
+    settings
   };
 }
 
@@ -411,19 +531,33 @@ export function buildView(hosts, state, mounted) {
     }
   }
 
-  const sortHosts = (arr) => arr.sort((a, b) => a.alias.localeCompare(b.alias, 'de'));
+  const order = normalizeOrder(state.order);
+  const sortHosts = (arr, groupName) => {
+    const rank = new Map();
+    if (Object.hasOwn(order, groupName)) {
+      order[groupName].forEach((alias, i) => rank.set(alias.toLowerCase(), i));
+    }
+    return arr.sort((a, b) => {
+      const ra = rank.get(a.alias.toLowerCase());
+      const rb = rank.get(b.alias.toLowerCase());
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return a.alias.localeCompare(b.alias, 'de');
+    });
+  };
   const collapsedSet = new Set(normalizeCollapsed(state.collapsed));
   const groups = state.groups.map((name) => ({
     name,
     collapsed: collapsedSet.has(name),
-    hosts: sortHosts(buckets.get(name))
+    hosts: sortHosts(buckets.get(name), name)
   }));
 
   if (ungrouped.length > 0) {
     groups.push({
       name: '',
       collapsed: collapsedSet.has(''),
-      hosts: sortHosts(ungrouped)
+      hosts: sortHosts(ungrouped, '')
     });
   }
 

@@ -20,7 +20,9 @@ import {
   buildView,
   DEFAULT_SETTINGS,
   setSettings,
-  setGroupCollapsed
+  setGroupCollapsed,
+  normalizeOrder,
+  applyLayout
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -43,7 +45,7 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/ssh-mounter/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [] });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {} });
 
       const sample = {
         seeded: true,
@@ -51,14 +53,15 @@ describe('loadState & saveState', () => {
         hostGroup: { wrt: 'Home', docker1: 'Docker' },
         favorites: { docker1: ['/docker-data'] },
         settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new' },
-        collapsed: ['Home']
+        collapsed: ['Home'],
+        order: { Home: ['wrt'], '': ['x'] }
       };
       saveState(statePath, sample);
       assert.deepEqual(loadState(statePath), sample);
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [] });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {} });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -377,6 +380,194 @@ describe('Favoriten', () => {
       fs.writeFileSync(p, '[1]', 'utf8');
       assert.equal(migrateStateFile(p), false);
       assert.equal(fs.readFileSync(p, 'utf8'), '[1]');
+    });
+  });
+});
+
+describe('Reihenfolge (order)', () => {
+  const base = {
+    seeded: true,
+    groups: ['Home', 'Docker'],
+    hostGroup: { ha: 'Home', Web1: 'Home', docker1: 'Docker' },
+    favorites: {},
+    settings: { ...DEFAULT_SETTINGS },
+    collapsed: [],
+    order: {}
+  };
+  const known = ['ha', 'Web1', 'docker1'];
+
+  function withState(content, fn) {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const p = path.join(home, '.config/ssh-mounter/state.json');
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, JSON.stringify(content), 'utf8');
+      fn(p);
+    } finally {
+      cleanup();
+    }
+  }
+
+  it('normalizeOrder verwirft Ungültiges, Doppelte und __proto__', () => {
+    assert.deepEqual(normalizeOrder({ G: [1, '', 'a', 'A'] }), { G: ['a'] });
+    assert.deepEqual(normalizeOrder({ G: 'x', H: [], I: [1] }), {});
+    assert.deepEqual(normalizeOrder(JSON.parse('{"__proto__":["a"],"G":["b"]}')), { G: ['b'] });
+    assert.deepEqual(normalizeOrder({ constructor: ['a'] }), { constructor: ['a'] });
+    for (const bad of [null, undefined, [], 5, 'x']) {
+      assert.deepEqual(normalizeOrder(bad), {});
+    }
+  });
+
+  it('loadState lädt alte und kaputte order ohne .corrupt-Datei', () => {
+    withState({ seeded: true, groups: ['Home'], hostGroup: {} }, (p) => {
+      assert.deepEqual(loadState(p).order, {});
+    });
+    withState({ seeded: true, groups: ['Home'], hostGroup: {}, order: { Home: 'x' } }, (p) => {
+      assert.deepEqual(loadState(p).order, {});
+      assert.equal(fs.readdirSync(path.dirname(p)).some((f) => f.includes('.corrupt-')), false);
+    });
+    withState({ seeded: true, groups: ['Home'], hostGroup: {}, order: [1] }, (p) => {
+      assert.deepEqual(loadState(p).order, {});
+    });
+  });
+
+  it('buildView ordnet nach order (Schreibweise egal) und hängt Unbekannte alphabetisch an', () => {
+    const hosts = [{ alias: 'ha' }, { alias: 'Web1' }, { alias: 'abc' }, { alias: 'zzz' }, { alias: 'solo' }];
+    const state = {
+      ...base,
+      hostGroup: { ha: 'Home', web1: 'Home', abc: 'Home', zzz: 'Home' },
+      order: { Home: ['ZZZ', 'web1', 'weg'], '': ['solo'] }
+    };
+    const view = buildView(hosts, state, []);
+    assert.deepEqual(view.groups.find((g) => g.name === 'Home').hosts.map((h) => h.alias), ['zzz', 'Web1', 'abc', 'ha']);
+    assert.deepEqual(view.groups.find((g) => g.name === '').hosts.map((h) => h.alias), ['solo']);
+  });
+
+  it('buildView vertraegt Gruppennamen constructor und toString', () => {
+    const state = { ...base, groups: ['constructor', 'toString'], hostGroup: { b: 'constructor', a: 'constructor' }, order: { constructor: ['b'] } };
+    const view = buildView([{ alias: 'a' }, { alias: 'b' }], state, []);
+    assert.deepEqual(view.groups[0].hosts.map((h) => h.alias), ['b', 'a']);
+    assert.deepEqual(view.groups[1].hosts, []);
+  });
+
+  it('pruneState bereinigt order', () => {
+    const s = pruneState({ ...base, order: { Home: ['HA', 'gone', 'web1'], Weg: ['ha'], '': ['docker1', 'x'] } }, ['ha', 'Web1', 'docker1']);
+    assert.deepEqual(s.order, { Home: ['HA', 'web1'], '': ['docker1'] });
+  });
+
+  it('renameGroup und deleteGroup pflegen order', () => {
+    const s = { ...base, order: { Home: ['ha'], Docker: ['docker1'], '': ['x'] } };
+    assert.deepEqual(renameGroup(s, 'Home', 'Haus').order, { Haus: ['ha'], Docker: ['docker1'], '': ['x'] });
+    assert.deepEqual(renameGroup(s, 'Home', 'Home').order, s.order);
+    assert.deepEqual(deleteGroup(s, 'Home').order, { Docker: ['docker1'], '': ['x'] });
+    const c = { ...base, groups: ['constructor'], order: { constructor: ['a'] } };
+    assert.deepEqual(renameGroup(c, 'constructor', 'toString').order, { toString: ['a'] });
+  });
+
+  it('setSettings und setGroupCollapsed bewahren die Reihenfolge über Speichern und Laden', () => {
+    const laid = applyLayout(base, [{ name: 'Docker', hosts: ['docker1'] }, { name: 'Home', hosts: ['Web1', 'ha'] }], known);
+    const s = setGroupCollapsed(setSettings(laid, { theme: 'dark' }), 'Home', true);
+    assert.deepEqual(s.order, { Docker: ['docker1'], Home: ['Web1', 'ha'] });
+    withState(s, (p) => {
+      const loaded = loadState(p);
+      assert.deepEqual(loaded.order, { Docker: ['docker1'], Home: ['Web1', 'ha'] });
+      assert.deepEqual(loaded.groups, ['Docker', 'Home']);
+    });
+    assert.deepEqual(setFavorite(laid, 'ha', '/x', true).order, laid.order);
+    assert.deepEqual(setHostGroup(laid, 'ha', 'Docker').order, laid.order);
+    assert.deepEqual(createGroup(laid, 'Neu').order, laid.order);
+  });
+
+  describe('applyLayout', () => {
+    it('ordnet Gruppen um und verschiebt Server zwischen Gruppen und nach Ohne Gruppe', () => {
+      const r = applyLayout(base, [
+        { name: 'Docker', hosts: ['docker1', 'ha'] },
+        { name: 'Home', hosts: ['Web1'] },
+        { name: '', hosts: [] }
+      ], known);
+      assert.deepEqual(r.groups, ['Docker', 'Home']);
+      assert.deepEqual(r.hostGroup, { Web1: 'Home', docker1: 'Docker', ha: 'Docker' });
+      assert.deepEqual(r.order, { Docker: ['docker1', 'ha'], Home: ['Web1'] });
+      assert.deepEqual(base.groups, ['Home', 'Docker']);
+
+      const r2 = applyLayout(base, [
+        { name: 'Home', hosts: ['ha'] },
+        { name: 'Docker', hosts: ['docker1'] },
+        { name: '', hosts: ['Web1'] }
+      ], known);
+      assert.deepEqual(r2.hostGroup, { ha: 'Home', docker1: 'Docker' });
+      assert.deepEqual(r2.order, { Home: ['ha'], Docker: ['docker1'], '': ['Web1'] });
+    });
+
+    it('lässt fehlende Aliase in ihrer Gruppe hinter den übergebenen stehen', () => {
+      const r = applyLayout(base, [{ name: 'Home', hosts: ['ha'] }, { name: 'Docker', hosts: [] }], known);
+      assert.deepEqual(r.hostGroup, { ha: 'Home', Web1: 'Home', docker1: 'Docker' });
+      assert.deepEqual(r.order, { Home: ['ha', 'Web1'], Docker: ['docker1'] });
+    });
+
+    it('behält die bisherige relative Position fehlender Aliase, Unpositionierte alphabetisch dahinter', () => {
+      const s = {
+        ...base,
+        groups: ['Home'],
+        hostGroup: { a: 'Home', b: 'Home', c: 'Home', d: 'Home', e: 'Home' },
+        order: { Home: ['D', 'b', 'a'] }
+      };
+      const r = applyLayout(s, [{ name: 'Home', hosts: ['c'] }], ['a', 'b', 'c', 'd', 'e']);
+      assert.deepEqual(r.order, { Home: ['c', 'd', 'b', 'a', 'e'] });
+    });
+
+    it('ignoriert unbekannte Aliase und nutzt die Schreibweise aus knownAliases', () => {
+      const r = applyLayout(base, [
+        { name: 'Home', hosts: ['web1', 'fremd', 'ha'] },
+        { name: 'Docker', hosts: ['docker1'] }
+      ], known);
+      assert.deepEqual(r.order, { Home: ['Web1', 'ha'], Docker: ['docker1'] });
+      assert.equal(Object.hasOwn(r.hostGroup, 'fremd'), false);
+      assert.equal(r.hostGroup.Web1, 'Home');
+      assert.equal(Object.hasOwn(r.hostGroup, 'web1'), false);
+    });
+
+    it('wirft INVALID bei formal ungültigen Anfragen', () => {
+      const ok = [{ name: 'Home', hosts: [] }, { name: 'Docker', hosts: [] }];
+      const bad = [
+        'x', null, {}, 5,
+        [...ok, { name: 'Home', hosts: [] }],
+        [null, ...ok],
+        [5, ...ok],
+        [[], ...ok],
+        [{ name: 'Home' }, ok[1]],
+        [{ name: 5, hosts: [] }, ok[1]],
+        [{ name: 'Home', hosts: 'ha' }, ok[1]],
+        [{ name: 'Home', hosts: [5] }, ok[1]],
+        [{ name: 'Home', hosts: [''] }, ok[1]],
+        [{ name: 'Home', hosts: ['__proto__'] }, ok[1]],
+        [{ name: 'Home', hosts: ['ha', 'HA'] }, ok[1]],
+        [{ name: 'Home', hosts: ['ha'] }, { name: 'Docker', hosts: ['Ha'] }],
+        [{ name: 'x'.repeat(41), hosts: [] }, ok[1]],
+        [{ name: 'a\nb', hosts: [] }, ok[1]],
+        [...ok, { name: '__proto__', hosts: [] }],
+        [...ok, { name: '', hosts: [] }, { name: '', hosts: [] }]
+      ];
+      for (const layout of bad) {
+        assert.throws(() => applyLayout(base, layout, known), { code: 'INVALID' }, JSON.stringify(layout));
+      }
+    });
+
+    it('wirft LAYOUT_STALE bei fehlenden oder unbekannten Gruppen, INVALID hat Vorrang', () => {
+      assert.throws(() => applyLayout(base, [{ name: 'Home', hosts: [] }], known), { code: 'LAYOUT_STALE' });
+      assert.throws(() => applyLayout(base, [{ name: 'Home', hosts: [] }, { name: 'Docker', hosts: [] }, { name: 'Neu', hosts: [] }], known), { code: 'LAYOUT_STALE' });
+      assert.throws(() => applyLayout(base, [{ name: 'Home', hosts: [] }, { name: 'Weg', hosts: [] }], known), { code: 'LAYOUT_STALE' });
+      assert.throws(() => applyLayout(base, [{ name: 'Home', hosts: [] }, { name: 'Home', hosts: [] }], known), { code: 'INVALID' });
+    });
+
+    it('verträgt Gruppennamen constructor und toString', () => {
+      const s = { ...base, groups: ['constructor', 'toString'], hostGroup: { a: 'constructor' }, order: {} };
+      const r = applyLayout(s, [{ name: 'toString', hosts: ['b'] }, { name: 'constructor', hosts: ['a'] }], ['a', 'b']);
+      assert.deepEqual(r.groups, ['toString', 'constructor']);
+      assert.deepEqual(r.hostGroup, { b: 'toString', a: 'constructor' });
+      assert.deepEqual(r.order, { toString: ['b'], constructor: ['a'] });
+      const view = buildView([{ alias: 'a' }, { alias: 'b' }], r, []);
+      assert.deepEqual(view.groups.map((g) => g.hosts.map((h) => h.alias)), [['b'], ['a']]);
     });
   });
 });
