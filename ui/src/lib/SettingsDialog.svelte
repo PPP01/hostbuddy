@@ -1,5 +1,5 @@
 <script>
-  import { DEFAULT_SETTINGS } from './viewModel.js';
+  import { DEFAULT_SETTINGS, CODE_MODES } from './viewModel.js';
 
   let { open = false, settings, api, onClose, onChanged } = $props();
 
@@ -29,6 +29,11 @@
         { value: 'light', label: 'Hell' },
         { value: 'dark', label: 'Dunkel' }
       ]
+    },
+    {
+      key: 'codeOpen',
+      legend: 'Standard beim Öffnen in VS Code',
+      options: CODE_MODES
     }
   ];
 
@@ -83,7 +88,7 @@
       <h2 id="settings-title">Einstellungen</h2>
 
       {#each GROUPS as g (g.key)}
-        <fieldset disabled={busy}>
+        <fieldset aria-busy={busy} class:busy>
           <legend>{g.legend}</legend>
           {#each g.options as o (o.value)}
             <label class="option">
@@ -162,7 +167,7 @@
     cursor: pointer;
   }
 
-  fieldset:disabled .option {
+  fieldset.busy .option {
     opacity: 0.6;
     cursor: progress;
   }

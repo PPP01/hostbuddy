@@ -36,7 +36,12 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     let callOpts = opts;
     if (action === 'code') {
       // `null` = abgebrochen, `undefined` = kein Modus; die Rückfrage läuft vor `busy`.
-      const mode = await askCodeMode?.(alias, opts.path ?? '');
+      let mode;
+      try {
+        mode = await askCodeMode?.(alias, opts.path ?? '');
+      } catch {
+        mode = null; // Ein fehlschlagender Dialog gilt als Abbruch.
+      }
       if (mode === null) return;
       if (states[key]?.busy) return;
       callOpts = { ...opts, mode };

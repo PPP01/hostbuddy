@@ -7,6 +7,7 @@
   import NewServerDialog from './lib/NewServerDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
+  import CodeOpenDialog from './lib/CodeOpenDialog.svelte';
   import ContextMenu from './lib/ContextMenu.svelte';
   import { closeContextMenu } from './lib/contextMenu.svelte.js';
 
@@ -30,7 +31,32 @@
   // setzt ein Fehler den Wert nicht zurück.
   let codeStarts = 0;
   let codeFailures = 0;
+  let codeRequest = $state(null);
+  let resolveCodeRequest = null;
+
+  function settleCodeRequest(mode) {
+    const resolve = resolveCodeRequest;
+    resolveCodeRequest = null;
+    codeRequest = null;
+    resolve?.(mode);
+  }
+
+  // Erster Klick: kein Dialog (undefined). Danach ein Promise; ein älteres offenes wird mit null beendet.
+  function askCodeMode(alias, path) {
+    if (!view.codeOpened) {
+      // Sofort markieren: ein zweiter Klick im selben Tick darf nicht ebenfalls als erster gelten.
+      view.codeOpened = true;
+      return undefined;
+    }
+    settleCodeRequest(null);
+    return new Promise((resolve) => {
+      resolveCodeRequest = resolve;
+      codeRequest = { alias, path };
+    });
+  }
+
   const actions = createHostActions(api, () => refresh(), {
+    askCodeMode,
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;
@@ -241,6 +267,8 @@
     onClose={() => (showNewServer = false)}
     onCreated={refresh}
   />
+
+  <CodeOpenDialog request={codeRequest} defaultMode={view.settings.codeOpen} onChoose={settleCodeRequest} />
 
   <ContextMenu />
 </main>
