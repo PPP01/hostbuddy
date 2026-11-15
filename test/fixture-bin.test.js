@@ -95,7 +95,8 @@ describe('Fake-Starter und Fake-ssh', () => {
     createFakeBinaries(t.bin, { procFile: t.procFile, busyFile: t.busyFile, launchLog });
     return { ...t, launchLog, env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}` } };
   }
-  const exec = (t, cmd, args) => execFileSync(cmd, args, { env: t.env, encoding: 'utf8' });
+  const exec = (t, cmd, args, env = t.env) =>
+    execFileSync(cmd, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
   it('wezterm protokolliert Aufruf und je ein Argument pro Zeile', () => {
     const t = setupLaunch();
@@ -115,7 +116,10 @@ describe('Fake-Starter und Fake-ssh', () => {
   it('Starter laufen ohne launchLog und schreiben nichts', () => {
     const t = setup();
     try {
-      execFileSync('wezterm', ['start'], { env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}` } });
+      execFileSync('wezterm', ['start'], {
+        env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}` },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
       assert.equal(fs.existsSync(path.join(t.home, 'launch.log')), false);
     } finally {
       t.cleanup();
@@ -140,6 +144,28 @@ describe('Fake-Starter und Fake-ssh', () => {
       const cfg = path.join(t.home, 'cfg');
       fs.writeFileSync(cfg, 'Host web1\n    HostName example.invalid\n');
       assert.match(exec(t, 'ssh', ['-G', '-F', cfg, 'web1']), /^hostname example\.invalid$/m);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssh -G hängt nicht, wenn das Fake-Verzeichnis mit Schrägstrich oder als Symlink im PATH steht', () => {
+    const t = setupLaunch();
+    try {
+      const cfg = path.join(t.home, 'cfg');
+      fs.writeFileSync(cfg, 'Host web1\n    HostName example.invalid\n');
+      const link = path.join(t.home, 'binlink');
+      fs.symlinkSync(t.bin, link);
+      for (const dir of [`${t.bin}/`, link]) {
+        const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+        const out = execFileSync('ssh', ['-G', '-F', cfg, 'web1'], { env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
+        assert.match(out, /^hostname example\.invalid$/m);
+      }
+      const only = { ...process.env, SSM_FAKE_SSH_ACTIVE: '1', PATH: `${t.bin}/:${process.env.PATH}` };
+      assert.throws(
+        () => execFileSync(path.join(t.bin, 'ssh'), ['-G', 'web1'], { env: only, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }),
+        (err) => err.status === 126 && /Rekursion/.test(err.stderr)
+      );
     } finally {
       t.cleanup();
     }
