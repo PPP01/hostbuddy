@@ -483,6 +483,22 @@ describe('Reihenfolge (order)', () => {
     });
   });
 
+  it('behält lange Gruppennamen aus Altdaten, neue bleiben streng', () => {
+    const long = 'Kunden-Server Produktion Rechenzentrum Frankfurt';
+    assert.equal(long.length, 48);
+    const seeded = seedFromHints({ seeded: false, groups: [], hostGroup: {}, favorites: {} }, { ha: long }, ['ha']);
+    withState(seeded, (p) => {
+      const loaded = loadState(p);
+      assert.deepEqual(loaded.groups, [long]);
+      assert.deepEqual(loaded.hostGroup, { ha: long });
+      const r = applyLayout(loaded, [{ name: long, hosts: ['ha'] }], ['ha']);
+      assert.deepEqual(r.groups, [long]);
+      assert.deepEqual(r.hostGroup, { ha: long });
+      assert.deepEqual(r.order, { [long]: ['ha'] });
+      assert.throws(() => applyLayout(loaded, [{ name: long, hosts: [] }, { name: 'x'.repeat(41), hosts: [] }], ['ha']), { code: 'INVALID' });
+    });
+  });
+
   describe('applyLayout', () => {
     it('ordnet Gruppen um und verschiebt Server zwischen Gruppen und nach Ohne Gruppe', () => {
       const r = applyLayout(base, [

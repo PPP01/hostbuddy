@@ -155,7 +155,7 @@ export function loadState(statePath, now = () => new Date()) {
     }
     return {
       seeded: Boolean(parsed.seeded),
-      groups: Array.isArray(parsed.groups) ? parsed.groups.filter(isValidGroupName) : [],
+      groups: Array.isArray(parsed.groups) ? parsed.groups.filter((g) => typeof g === 'string' && g !== '' && g !== '__proto__') : [],
       hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
       favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
       settings: normalizeSettings(parsed.settings),
@@ -319,7 +319,8 @@ export function applyLayout(state, layout, knownAliases) {
     if (!isPlainObject(entry) || typeof entry.name !== 'string' || !Array.isArray(entry.hosts)) {
       throw invalid('Ungültiger Eintrag in der Anordnung.');
     }
-    if (entry.name !== '') validateGroupName(entry.name);
+    // Bestehende Gruppen (auch aus Altdaten mit langem Namen) bleiben gültig; nur neue Namen werden streng geprüft.
+    if (entry.name !== '' && !state.groups.includes(entry.name)) validateGroupName(entry.name);
     if (entry.name === '__proto__' || names.has(entry.name)) throw invalid('Ungültiger Gruppenname.');
     names.add(entry.name);
     for (const alias of entry.hosts) {
