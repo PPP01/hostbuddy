@@ -136,7 +136,11 @@ export function createMounts(deps) {
 
       if (res.code !== 0 || res.spawnError) {
         await rmdir(mountpoint);
-        throw makeMountError('MOUNT_FAILED', res.stderr.trim() || res.spawnError || 'Einhängen fehlgeschlagen.');
+        let msg = res.stderr.trim() || res.spawnError || 'Einhängen fehlgeschlagen.';
+        if (/remote host has disconnected/i.test(res.stderr)) {
+          msg += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
+        }
+        throw makeMountError('MOUNT_FAILED', msg);
       }
 
       const found = list().find((m) => m.alias.toLowerCase() === lower);

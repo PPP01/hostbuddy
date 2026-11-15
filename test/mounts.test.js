@@ -148,6 +148,31 @@ describe('createMounts', () => {
     assert.deepEqual(rmdirsLate, []);
   });
 
+  it('weist bei »remote host has disconnected« auf fehlendes SFTP hin', async () => {
+    const make = (stderr) => createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => ({ code: 1, signal: null, stdout: '', stderr, timedOut: false })
+    });
+    await assert.rejects(
+      () => make('remote host has disconnected\n').mount('a'),
+      (e) => e.code === 'MOUNT_FAILED'
+        && e.message.includes('remote host has disconnected')
+        && e.message.includes('openssh-sftp-server')
+        && e.message.endsWith('Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).')
+    );
+    await assert.rejects(
+      () => make('Remote Host Has Disconnected').mount('a'),
+      (e) => e.message.includes('openssh-sftp-server')
+    );
+    await assert.rejects(
+      () => make('Permission denied').mount('a'),
+      (e) => e.code === 'MOUNT_FAILED' && e.message === 'Permission denied' && !e.message.includes('SFTP')
+    );
+  });
+
   it('fasst fremde Mounts nicht an, serialisiert parallele Mounts und meldet ENOENT', async () => {
     let sshfsCalls = 0;
     const foreign = createMounts({
