@@ -99,13 +99,21 @@
     }
   }
 
-  function toggleEditMode() {
-    editMode = !editMode;
-    if (!editMode) {
-      showGroupInput = false;
-      newGroupName = '';
-    }
+  function endEditMode() {
+    editMode = false;
+    showGroupInput = false;
+    newGroupName = '';
   }
+
+  function toggleEditMode() {
+    if (editMode) endEditMode();
+    else editMode = true;
+  }
+
+  // Unvollständig gelesene Konfiguration: Änderungen sind gesperrt, der Bearbeiten-Modus endet.
+  $effect(() => {
+    if (!view.complete) endEditMode();
+  });
 
   async function handleCreateGroup(e) {
     e.preventDefault();
@@ -199,7 +207,7 @@
               { label: '◐', title: 'Wie das System', active: view.settings.theme === 'system', onSelect: () => setTheme('system') }
             ]
           },
-          { label: '✎ Bearbeiten', checked: editMode, onSelect: toggleEditMode },
+          { label: '✎ Bearbeiten', checked: editMode, disabled: !view.complete, onSelect: toggleEditMode },
           { label: '＋ Neuer Server', disabled: !view.complete, onSelect: () => (showNewServer = true) },
           ...(editMode
             ? [{ label: 'Gruppe anlegen', disabled: !view.complete, onSelect: () => (showGroupInput = true) }]

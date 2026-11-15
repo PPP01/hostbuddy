@@ -17,7 +17,6 @@
     selectedAlias = $bindable('')
   } = $props();
 
-  const namedGroups = $derived(view.groups.filter((g) => g.name !== '').map((g) => g.name));
   const mounted = $derived(mountedHosts(view.groups));
   const selectedHost = $derived(findHostInGroups(view.groups, selectedAlias));
 
@@ -43,7 +42,7 @@
 
   <div class="right">
     {#if selectedHost}
-      <HostPanel host={selectedHost} groups={namedGroups} {disabled} {actions} {buttonStyle} {api} {onRefresh} />
+      <HostPanel host={selectedHost} {disabled} {actions} {buttonStyle} {api} />
     {:else}
       <p class="hint">Links einen Server auswählen.</p>
     {/if}

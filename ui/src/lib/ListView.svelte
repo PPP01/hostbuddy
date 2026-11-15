@@ -6,20 +6,19 @@
 
   let { view, actions, buttonStyle = 'both', disabled = false, editMode = false, api, onRefresh, onError } = $props();
 
-  const namedGroups = $derived(view.groups.filter((g) => g.name !== '').map((g) => g.name));
   const mounted = $derived(mountedHosts(view.groups));
 </script>
 
 <div class="list">
   <MountedSection hosts={mounted}>
     {#each mounted as host (host.alias)}
-      <HostLine {host} groups={namedGroups} {disabled} {actions} {buttonStyle} {api} {onRefresh} />
+      <HostLine {host} {disabled} {actions} {buttonStyle} {api} />
     {/each}
   </MountedSection>
 
   <SortableLayout {view} {editMode} {disabled} {api} {onRefresh} {onError}>
     {#snippet row(host, handle)}
-      <HostLine {host} {handle} groups={namedGroups} {disabled} {actions} {buttonStyle} {api} {onRefresh} />
+      <HostLine {host} {handle} {disabled} {actions} {buttonStyle} {api} />
     {/snippet}
   </SortableLayout>
 </div>

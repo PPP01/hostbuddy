@@ -2,11 +2,10 @@
   import { actionMenuItems, endpointLabel, hostActions } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
-  import HostDetails from './HostDetails.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
 
-  let { host, groups, disabled = false, actions, buttonStyle = 'both', api, onRefresh } = $props();
+  let { host, disabled = false, actions, buttonStyle = 'both', api } = $props();
 
   function hostMenu(event) {
     openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
@@ -34,7 +33,6 @@
       <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
     {/key}
   </section>
-  <HostDetails {host} groupName={host.group} {groups} {disabled} {api} {onRefresh} />
 </div>
 
 <style>

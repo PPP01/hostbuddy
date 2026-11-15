@@ -33,7 +33,6 @@ export function createApi(fetchImpl = fetch) {
     createGroup: (name) => request('/api/groups', 'POST', { name }),
     renameGroup: (name, newName) => request('/api/groups/rename', 'POST', { name, newName }),
     deleteGroup: (name) => request('/api/groups/delete', 'POST', { name }),
-    setHostGroup: (alias, group) => request('/api/hosts/group', 'POST', { alias, group }),
     setLayout: (groups) => request('/api/layout', 'POST', { groups }),
     setSettings: (patch) => request('/api/settings', 'POST', patch),
     setGroupCollapsed: (name, collapsed) => request('/api/groups/collapse', 'POST', { name, collapsed }),

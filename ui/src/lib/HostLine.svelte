@@ -2,13 +2,11 @@
   import { actionMenuItems, endpointLabel, hostActions } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
-  import HostDetails from './HostDetails.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
 
-  let { host, groups, disabled = false, actions, buttonStyle = 'both', api, onRefresh, handle } = $props();
+  let { host, disabled = false, actions, buttonStyle = 'both', api, handle } = $props();
 
-  let detailsOpen = $state(false);
   let favoritesOpen = $state(false);
   let browserOpen = $state(false);
 
@@ -30,13 +28,12 @@
     <HostActions {host} {actions} {buttonStyle} />
     <button
       type="button"
-      class="gear"
-      title={`Einstellungen von ${host.alias}`}
-      aria-label={`Einstellungen von ${host.alias}`}
-      aria-expanded={detailsOpen}
-      onclick={() => (detailsOpen = !detailsOpen)}
+      class="edit-fav"
+      title="Favoriten bearbeiten"
+      aria-expanded={browserOpen}
+      onclick={() => (browserOpen = !browserOpen)}
     >
-      ⚙
+      ★ Favoriten
     </button>
   </div>
   {#if favoriteCount > 0}
@@ -49,17 +46,11 @@
       {/if}
     </div>
   {/if}
-  {#if detailsOpen}
-    <div class="details-area">
-      <HostDetails {host} groupName={host.group} {groups} {disabled} {api} {onRefresh} />
-      <button type="button" class="edit-fav" aria-expanded={browserOpen} onclick={() => (browserOpen = !browserOpen)}>
-        ★ Favoriten bearbeiten
-      </button>
-      {#if browserOpen}
-        {#key host.alias}
-          <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} startOpen />
-        {/key}
-      {/if}
+  {#if browserOpen}
+    <div class="browser-area">
+      {#key host.alias}
+        <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} startOpen />
+      {/key}
     </div>
   {/if}
 </div>
@@ -107,7 +98,7 @@
   }
 
   .fav-section,
-  .details-area {
+  .browser-area {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
@@ -124,14 +115,5 @@
     color: var(--fg);
     cursor: pointer;
     font-size: 0.85rem;
-  }
-
-  .gear {
-    padding: 0.3rem 0.5rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
   }
 </style>
