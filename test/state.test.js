@@ -478,6 +478,17 @@ describe('Reihenfolge (order)', () => {
     assert.deepEqual(createGroup(laid, 'Neu').order, laid.order);
   });
 
+  it('lehnt den Gruppennamen __proto__ ab und verwirft ihn beim Laden', () => {
+    const s = { ...base, order: { Home: ['ha'] } };
+    assert.throws(() => createGroup(s, '__proto__'), { code: 'INVALID' });
+    assert.throws(() => renameGroup(s, 'Home', '__proto__'), { code: 'INVALID' });
+    assert.deepEqual(s.order, { Home: ['ha'] });
+    assert.deepEqual(s.groups, ['Home', 'Docker']);
+    withState(JSON.parse('{"seeded":true,"groups":["Home","__proto__","Docker"],"hostGroup":{}}'), (p) => {
+      assert.deepEqual(loadState(p).groups, ['Home', 'Docker']);
+    });
+  });
+
   describe('applyLayout', () => {
     it('ordnet Gruppen um und verschiebt Server zwischen Gruppen und nach Ohne Gruppe', () => {
       const r = applyLayout(base, [

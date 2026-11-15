@@ -93,8 +93,12 @@ function makeStateError(code, message) {
   return err;
 }
 
+function isValidGroupName(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 40 && !CONTROL_CHARS_RE.test(name) && name !== '__proto__';
+}
+
 function validateGroupName(name) {
-  if (typeof name !== 'string' || name.length === 0 || name.length > 40 || CONTROL_CHARS_RE.test(name)) {
+  if (!isValidGroupName(name)) {
     throw makeStateError('INVALID', 'Ungültiger Gruppenname.');
   }
 }
@@ -151,7 +155,7 @@ export function loadState(statePath, now = () => new Date()) {
     }
     return {
       seeded: Boolean(parsed.seeded),
-      groups: Array.isArray(parsed.groups) ? parsed.groups.filter((g) => typeof g === 'string') : [],
+      groups: Array.isArray(parsed.groups) ? parsed.groups.filter(isValidGroupName) : [],
       hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
       favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
       settings: normalizeSettings(parsed.settings),
