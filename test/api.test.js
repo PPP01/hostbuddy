@@ -16,12 +16,15 @@ function makeHarness(overrides = {}) {
   fs.writeFileSync(path.join(uiDir, 'assets/x.css'), 'body {}', 'utf8');
   fs.writeFileSync(path.join(uiDir, 'assets/x.svg'), '<svg></svg>', 'utf8');
 
-  let state = overrides.initialState ?? { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, defaultPath: { docker1: '/docker-data' } };
+  let state = overrides.initialState ?? { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {} };
   let saveCalls = 0;
   const events = { connected: 0, disconnected: 0 };
   const mountCalls = [];
   const openCalls = [];
   const addCalls = [];
+  const workspaceCalls = [];
+  const browseCalls = [];
+  let codeOpened = false;
 
   const deps = {
     guard: null,
@@ -38,9 +41,24 @@ function makeHarness(overrides = {}) {
       }
     },
     launcher: {
-      openInCode: async (p) => { openCalls.push({ kind: 'code', p }); },
+      openTerminal: async (alias, rp) => { openCalls.push({ kind: 'terminal', alias, rp }); },
       openInFileManager: async (p) => { openCalls.push({ kind: 'files', p }); },
       openRemoteSsh: async (alias, rp) => { openCalls.push({ kind: 'remote', alias, rp }); }
+    },
+    workspace: {
+      open: async (folder, mode) => {
+        workspaceCalls.push({ folder, mode });
+        if (overrides.workspaceError) throw overrides.workspaceError;
+        codeOpened = true;
+      },
+      hasOpened: () => codeOpened
+    },
+    remote: {
+      listDirs: async (alias, p) => {
+        browseCalls.push({ alias, p });
+        if (overrides.browseError) throw overrides.browseError;
+        return { path: p || '/', dirs: [{ name: 'etc', path: '/etc' }], truncated: false };
+      }
     },
     loadHosts: () => overrides.hostsResult ?? {
       hosts: [{ alias: 'docker1', hostName: '10.0.0.1', sourceFile: 'c' }],
@@ -78,6 +96,8 @@ function makeHarness(overrides = {}) {
     mountCalls,
     openCalls,
     addCalls,
+    workspaceCalls,
+    browseCalls,
     getSaveCalls: () => saveCalls,
     getState: () => state,
     async start() {
@@ -203,7 +223,7 @@ describe('HTTP-Schnittstelle', () => {
     }
   });
 
-  it('prüft Gruppen, Standardpfade, Host-Anlage und Fehlercodes', async () => {
+  it('prüft Gruppen, Favoriten, Host-Anlage und Fehlercodes', async () => {
     const h = makeHarness();
     const baseUrl = await h.start();
     try {
@@ -222,8 +242,7 @@ describe('HTTP-Schnittstelle', () => {
 
       assert.deepEqual(await (await fetch(`${baseUrl}/api/keys`, { headers: { Cookie: cookie } })).json(), ['id_ed25519']);
 
-      assert.equal((await post('/api/hosts/default-path', { alias: 'docker1', path: '/a/../b' })).status, 400);
-      assert.equal((await post('/api/hosts/default-path', { alias: 'gibtsnicht', path: '/a' })).status, 404);
+      assert.equal((await post('/api/hosts/default-path', { alias: 'docker1', path: '/a' })).status, 404);
 
       assert.equal((await post('/api/groups', { name: '' })).status, 400);
       assert.equal((await post('/api/groups', { name: 'Docker' })).status, 400);
@@ -245,7 +264,7 @@ describe('HTTP-Schnittstelle', () => {
       // Ungültiger Alias -> 400
       assert.equal((await post('/api/hosts', { alias: '-bad', hostName: '10.0.0.2' })).status, 400);
 
-      // Gültiger Host mit Gruppe und Standardpfad
+      // Gültiger Host mit Gruppe (ein mitgesendeter defaultPath wird ignoriert)
       const created = await post('/api/hosts', {
         alias: 'docker2',
         hostName: '10.0.0.2',
@@ -255,7 +274,7 @@ describe('HTTP-Schnittstelle', () => {
       assert.equal(created.status, 200);
       assert.equal(h.addCalls.length, 1);
       assert.equal(h.getState().hostGroup.docker2, 'Docker');
-      assert.equal(h.getState().defaultPath.docker2, '/app');
+      assert.equal('defaultPath' in h.getState(), false);
     } finally {
       await h.stop();
     }
@@ -333,7 +352,6 @@ describe('HTTP-Schnittstelle', () => {
     busyErr.code = 'BUSY';
     const h = makeHarness({
       mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }],
-      exists: async () => false,
       unmountError: busyErr
     });
     const baseUrl = await h.start();
@@ -374,13 +392,13 @@ describe('HTTP-Schnittstelle', () => {
       const openCode = await fetch(`${baseUrl}/api/open`, {
         method: 'POST',
         headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ alias: 'docker1', kind: 'code' })
+        body: JSON.stringify({ alias: 'docker1', kind: 'code', path: '/app' })
       });
       assert.equal(openCode.status, 200);
       const openData = await openCode.json();
       assert.equal(openData.ok, true);
-      assert.equal(openData.path, '/m/docker1');
-      assert.ok(openData.note);
+      assert.equal(openData.path, '/m/docker1/app');
+      assert.deepEqual(h.workspaceCalls, [{ folder: '/m/docker1/app', mode: 'replace' }]);
 
       // SSE-Verbindung öffnet und schließt
       const ac = new AbortController();
@@ -415,7 +433,7 @@ describe('HTTP-Schnittstelle', () => {
         body: JSON.stringify({ alias: 'docker1', kind: 'remote' })
       });
       assert.equal(rRem.status, 200);
-      assert.deepEqual(hUnmounted.openCalls, [{ kind: 'remote', alias: 'docker1', rp: '/docker-data' }]);
+      assert.deepEqual(hUnmounted.openCalls, [{ kind: 'remote', alias: 'docker1', rp: '' }]);
     } finally {
       await hUnmounted.stop();
     }
@@ -425,7 +443,7 @@ describe('HTTP-Schnittstelle', () => {
     seeded: true,
     groups: ['Docker'],
     hostGroup: { docker1: 'Docker' },
-    defaultPath: {},
+    favorites: {},
     settings: { view: 'columns', buttons: 'both', theme: 'system' },
     collapsed: []
   });
@@ -436,6 +454,236 @@ describe('HTTP-Schnittstelle', () => {
       headers: { Cookie: cookie, 'Content-Type': 'application/json', ...extraHeaders },
       body: typeof body === 'string' ? body : JSON.stringify(body)
     });
+
+  const FAV_POST = (baseUrl, cookie) => (route, body, extra) => postJson(baseUrl, cookie, route, body, extra);
+
+  it('setzt und entfernt Favoriten und liefert sie samt codeOpened', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const post = FAV_POST(baseUrl, cookie);
+      const r1 = await post('/api/favorites', { alias: 'DOCKER1', path: '/srv/', favorite: true });
+      assert.equal(r1.status, 200);
+      assert.deepEqual(await r1.json(), { ok: true });
+      assert.deepEqual(h.getState().favorites, { docker1: ['/srv'] });
+      const view = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
+      assert.equal(view.codeOpened, false);
+      assert.deepEqual(view.groups.flatMap((g) => g.hosts).find((x) => x.alias === 'docker1').favorites, ['/srv']);
+      assert.equal((await post('/api/favorites', { alias: 'docker1', path: '/srv', favorite: false })).status, 200);
+      assert.deepEqual(h.getState().favorites, {});
+
+      assert.equal((await post('/api/favorites', { alias: 'gibtsnicht', path: '/a', favorite: true })).status, 404);
+      for (const bad of [{ path: '/a/../b', favorite: true }, { path: '', favorite: true }, { path: 'rel', favorite: true }, { path: '/a', favorite: 'ja' }]) {
+        const r = await post('/api/favorites', { alias: 'docker1', ...bad });
+        assert.equal(r.status, 400);
+        assert.equal((await r.json()).code, 'INVALID');
+      }
+      assert.equal((await post('/api/favorites', { alias: 'docker1', path: '/a', favorite: true }, {})).status, 403);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('sperrt Favoriten bei complete: false', async () => {
+    const h = makeHarness({
+      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: false }
+    });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r = await postJson(baseUrl, cookie, '/api/favorites', { alias: 'docker1', path: '/a', favorite: true });
+      assert.equal(r.status, 409);
+      assert.equal(h.getSaveCalls(), 0);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('listet Ordner und bildet Fehlercodes auf Status ab', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const ok = await postJson(baseUrl, cookie, '/api/browse', { alias: 'Docker1', path: '/' });
+      assert.equal(ok.status, 200);
+      assert.deepEqual(await ok.json(), { path: '/', dirs: [{ name: 'etc', path: '/etc' }], truncated: false });
+      assert.deepEqual(h.browseCalls, [{ alias: 'docker1', p: '/' }]);
+      assert.equal((await postJson(baseUrl, cookie, '/api/browse', { alias: 'docker1' })).status, 200);
+      assert.equal((await postJson(baseUrl, cookie, '/api/browse', { alias: 'gibtsnicht' })).status, 404);
+      assert.equal((await postJson(baseUrl, cookie, '/api/browse', { alias: 'docker1' }, {})).status, 403);
+    } finally {
+      await h.stop();
+    }
+
+    for (const [code, status] of [['INVALID_PATH', 400], ['NOT_FOUND', 404], ['TIMEOUT', 504], ['HOSTKEY', 502], ['DENIED', 502], ['UNREACHABLE', 502], ['SSH_FAILED', 502]]) {
+      const hh = makeHarness({ browseError: Object.assign(new Error('Fehler ' + code), { code }) });
+      const u = await hh.start();
+      try {
+        const c = await authCookie(u);
+        const r = await postJson(u, c, '/api/browse', { alias: 'docker1', path: '/x' });
+        assert.equal(r.status, status, code);
+        assert.deepEqual(await r.json(), { error: 'Fehler ' + code, code });
+      } finally {
+        await hh.stop();
+      }
+    }
+
+    const hBad = makeHarness({
+      hostsResult: { hosts: [{ alias: '-oProxyCommand=x', sourceFile: 'c' }], groupHints: {}, complete: true }
+    });
+    const uBad = await hBad.start();
+    try {
+      const c = await authCookie(uBad);
+      const r = await postJson(uBad, c, '/api/browse', { alias: '-oProxyCommand=x' });
+      assert.equal(r.status, 400);
+      assert.equal((await r.json()).code, 'INVALID_ALIAS');
+      assert.equal(hBad.browseCalls.length, 0);
+    } finally {
+      await hBad.stop();
+    }
+  });
+
+  it('öffnet Terminal und Remote mit und ohne Pfad', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal' })).status, 200);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal', path: '/srv/a' })).status, 200);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'remote', path: '/srv/a/' })).status, 200);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'remote', path: '' })).status, 200);
+      assert.deepEqual(h.openCalls, [
+        { kind: 'terminal', alias: 'docker1', rp: '' },
+        { kind: 'terminal', alias: 'docker1', rp: '/srv/a' },
+        { kind: 'remote', alias: 'docker1', rp: '/srv/a' },
+        { kind: 'remote', alias: 'docker1', rp: '' }
+      ]);
+      const bad = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal', path: '/a/../b' });
+      assert.equal(bad.status, 400);
+      assert.equal((await bad.json()).code, 'INVALID_PATH');
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'remote', path: 'rel' })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'xyz' })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'gibtsnicht', kind: 'terminal' })).status, 404);
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal' }, {})).status, 403);
+      assert.equal(h.openCalls.length, 4);
+    } finally {
+      await h.stop();
+    }
+
+    const hBad = makeHarness({
+      hostsResult: { hosts: [{ alias: '-oProxyCommand=x', sourceFile: 'c' }], groupHints: {}, complete: true }
+    });
+    const uBad = await hBad.start();
+    try {
+      const c = await authCookie(uBad);
+      for (const kind of ['terminal', 'remote']) {
+        const r = await postJson(uBad, c, '/api/open', { alias: '-oProxyCommand=x', kind });
+        assert.equal(r.status, 400);
+        assert.equal((await r.json()).code, 'INVALID_ALIAS');
+      }
+      assert.equal(hBad.openCalls.length, 0);
+    } finally {
+      await hBad.stop();
+    }
+  });
+
+  it('öffnet Code mit umgerechnetem Pfad, Modus und Fehlerfällen', async () => {
+    const mounted = [{ alias: 'docker1', remotePath: '/srv', mountpoint: '/m/docker1' }];
+    const h = makeHarness({ mounted });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r1 = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code', path: '/srv/app', mode: 'add' });
+      assert.equal(r1.status, 200);
+      assert.deepEqual(await r1.json(), { ok: true, path: '/m/docker1/app' });
+      const r2 = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code', path: '/srv/app' });
+      assert.equal(r2.status, 200);
+      const r3 = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code' });
+      assert.equal((await r3.json()).path, '/m/docker1');
+      assert.deepEqual(h.workspaceCalls, [
+        { folder: '/m/docker1/app', mode: 'add' },
+        { folder: '/m/docker1/app', mode: 'replace' },
+        { folder: '/m/docker1', mode: 'replace' }
+      ]);
+
+      const out = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code', path: '/etc' });
+      assert.equal(out.status, 200);
+      const outData = await out.json();
+      assert.equal(outData.path, '/m/docker1');
+      assert.ok(outData.note);
+      assert.equal(h.workspaceCalls.at(-1).folder, '/m/docker1');
+
+      const before = h.workspaceCalls.length;
+      const badMode = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code', mode: 'kaputt' });
+      assert.equal(badMode.status, 400);
+      assert.equal((await badMode.json()).code, 'INVALID');
+      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code', path: '/a/../b' })).status, 400);
+      assert.equal(h.workspaceCalls.length, before);
+    } finally {
+      await h.stop();
+    }
+
+    const hNo = makeHarness({ mounted: [] });
+    const uNo = await hNo.start();
+    try {
+      const c = await authCookie(uNo);
+      for (const kind of ['code', 'files']) {
+        const r = await postJson(uNo, c, '/api/open', { alias: 'docker1', kind, path: '/srv' });
+        assert.equal(r.status, 409);
+        assert.equal((await r.json()).code, 'NOT_MOUNTED');
+      }
+      assert.equal(hNo.workspaceCalls.length, 0);
+      assert.equal(hNo.openCalls.length, 0);
+    } finally {
+      await hNo.stop();
+    }
+  });
+
+  it('meldet einen Startfehler von Code als 500 und lässt codeOpened false', async () => {
+    const h = makeHarness({
+      mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }],
+      workspaceError: new Error('code kaputt')
+    });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'code', path: '/a' });
+      assert.equal(r.status, 500);
+      assert.deepEqual(await r.json(), { error: 'code kaputt' });
+      const view = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
+      assert.equal(view.codeOpened, false);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('öffnet Dateien im Dateimanager mit umgerechnetem Pfad oder Hinweis', async () => {
+    const mounted = [{ alias: 'docker1', remotePath: '/srv', mountpoint: '/m/docker1' }];
+    const h = makeHarness({ mounted });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r1 = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'files', path: '/srv/app' });
+      assert.deepEqual(await r1.json(), { ok: true, path: '/m/docker1/app' });
+      assert.deepEqual(h.openCalls, [{ kind: 'files', p: '/m/docker1/app' }]);
+    } finally {
+      await h.stop();
+    }
+
+    const hMissing = makeHarness({ mounted, exists: async () => false });
+    const uMissing = await hMissing.start();
+    try {
+      const c = await authCookie(uMissing);
+      const r = await postJson(uMissing, c, '/api/open', { alias: 'docker1', kind: 'files', path: '/srv/weg' });
+      const data = await r.json();
+      assert.equal(data.path, '/m/docker1');
+      assert.ok(data.note);
+      assert.deepEqual(hMissing.openCalls, [{ kind: 'files', p: '/m/docker1' }]);
+    } finally {
+      await hMissing.stop();
+    }
+  });
 
   it('liefert settings und collapsed', async () => {
     const h = makeHarness({ initialState: SETTINGS_STATE() });
@@ -473,7 +721,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark' }, collapsed: ['Docker'] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace' }, collapsed: ['Docker'] };
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();

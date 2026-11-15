@@ -10,7 +10,9 @@ import { acquireLock, createIdleWatcher } from './lifecycle.js';
 import { createMounts } from './mounts.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
-import { loadState, saveState } from './state.js';
+import { createRemote } from './remote.js';
+import { loadState, migrateStateFile, saveState } from './state.js';
+import { createWorkspace } from './workspace.js';
 
 export const pathExists = (p) => fs.promises.access(p).then(() => true, () => false);
 
@@ -63,6 +65,9 @@ export function main() {
   const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
   const mountsBase = path.join(home, 'mnt');
   const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
+
+  // Alte Zustandsdatei (defaultPath) vor dem Start auf das Favoriten-Format umschreiben.
+  migrateStateFile(statePath);
 
   const bootstrapToken = crypto.randomBytes(32).toString('hex');
 
@@ -119,10 +124,13 @@ export function main() {
       onExchanged: removeStartHtml
     });
 
+    const launcher = createLauncher();
     appHandler = createApp({
       guard,
       mounts: createMounts({ base: mountsBase, readProcMounts: procMountsReader() }),
-      launcher: createLauncher(),
+      launcher,
+      workspace: createWorkspace({ file: path.join(cacheDir, 'ssh-mounter.code-workspace'), launcher }),
+      remote: createRemote(),
       loadHosts: () => parseSshConfig(sshConfigPath, { home }),
       addHost: (input) => appendHost(sshConfigPath, input, { home }),
       stateStore: {

@@ -143,6 +143,33 @@ describe('server/index.js', () => {
   });
 });
 
+describe('server/index.js Migration', () => {
+  it('schreibt eine alte state.json beim Start um und startet', async () => {
+    const { home, cleanup } = makeTempHome();
+    const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, JSON.stringify({
+      seeded: true,
+      groups: ['Docker'],
+      hostGroup: { docker1: 'Docker' },
+      defaultPath: { docker1: '/srv' }
+    }), 'utf8');
+    const srv = startServer(home);
+    try {
+      await srv.ready;
+      const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      assert.equal('defaultPath' in raw, false);
+      assert.deepEqual(raw.favorites, { docker1: ['/srv'] });
+      assert.deepEqual(raw.groups, ['Docker']);
+      assert.equal(raw.settings.codeOpen, 'replace');
+    } finally {
+      srv.child.kill('SIGKILL');
+      await srv.exited;
+      cleanup();
+    }
+  });
+});
+
 describe('procMountsReader', () => {
   it('liefert ohne SSM_PROC_MOUNTS undefined', () => {
     assert.equal(procMountsReader({}), undefined);

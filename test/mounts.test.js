@@ -222,7 +222,7 @@ describe('createMounts', () => {
 });
 
 describe('resolveOpenPath', () => {
-  it('rechnet Standardpfade um und begrenzt exists mit timeoutMs', async () => {
+  it('rechnet Pfade um und begrenzt exists mit timeoutMs', async () => {
     const yes = async () => true;
     const no = async () => false;
     const hang = () => new Promise(() => {});
@@ -236,7 +236,7 @@ describe('resolveOpenPath', () => {
     const homeMount = { alias: 'd1', remotePath: '/home/patric', mountpoint: '/m/d1' };
     const outside = await resolveOpenPath(homeMount, '/docker-data', yes);
     assert.equal(outside.path, '/m/d1');
-    assert.ok(outside.note);
+    assert.equal(outside.note, 'Ordner liegt außerhalb dieses Mounts.');
 
     assert.deepEqual(await resolveOpenPath(homeMount, '/home/patric/x', yes), { path: '/m/d1/x' });
 
@@ -247,11 +247,14 @@ describe('resolveOpenPath', () => {
     const unknownBase = { alias: 'd1', remotePath: '', mountpoint: '/m/d1' };
     const unkRes = await resolveOpenPath(unknownBase, '/docker-data', yes);
     assert.equal(unkRes.path, '/m/d1');
-    assert.equal(unkRes.note, 'Standardpfad lässt sich bei diesem Mount nicht umrechnen – bitte aushängen und neu einhängen');
+    assert.equal(unkRes.note, 'Ordner lässt sich bei diesem Mount nicht umrechnen – bitte aushängen und neu einhängen');
 
     const missing = await resolveOpenPath(rootMount, '/nicht-da', no);
     assert.equal(missing.path, '/m/d1');
-    assert.ok(missing.note);
+    assert.equal(missing.note, 'Ordner wurde auf dem Mount nicht gefunden.');
+
+    const invalid = await resolveOpenPath(rootMount, 'relativ', yes);
+    assert.deepEqual(invalid, { path: '/m/d1', note: 'Ungültiger Pfad.' });
 
     const timedOut = await resolveOpenPath(rootMount, '/hang', hang, { timeoutMs: 50 });
     assert.equal(timedOut.path, '/m/d1');

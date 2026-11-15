@@ -181,20 +181,20 @@ export function createMounts(deps) {
 }
 
 /**
- * Berechnet den lokalen Öffnen-Pfad aus Mount-Quelle und Standardpfad.
+ * Berechnet den lokalen Öffnen-Pfad aus Mount-Quelle und entferntem Pfad.
  */
-export async function resolveOpenPath(mount, defaultPath, exists, opts = {}) {
-  if (!defaultPath) {
+export async function resolveOpenPath(mount, remotePath, exists, opts = {}) {
+  if (!remotePath) {
     return { path: mount.mountpoint };
   }
-  const normalized = normalizeRemotePath(defaultPath);
+  const normalized = normalizeRemotePath(remotePath);
   if (normalized === null) {
-    return { path: mount.mountpoint, note: 'Ungültiger Standardpfad.' };
+    return { path: mount.mountpoint, note: 'Ungültiger Pfad.' };
   }
   if (mount.remotePath === '') {
     return {
       path: mount.mountpoint,
-      note: 'Standardpfad lässt sich bei diesem Mount nicht umrechnen – bitte aushängen und neu einhängen'
+      note: 'Ordner lässt sich bei diesem Mount nicht umrechnen – bitte aushängen und neu einhängen'
     };
   }
 
@@ -206,7 +206,7 @@ export async function resolveOpenPath(mount, defaultPath, exists, opts = {}) {
   } else if (normalized.startsWith(`${mount.remotePath}/`)) {
     rel = normalized.slice(mount.remotePath.length + 1);
   } else {
-    return { path: mount.mountpoint, note: 'Standardpfad liegt außerhalb dieses Mounts.' };
+    return { path: mount.mountpoint, note: 'Ordner liegt außerhalb dieses Mounts.' };
   }
 
   const candidate = rel ? path.join(mount.mountpoint, rel) : mount.mountpoint;
@@ -223,5 +223,5 @@ export async function resolveOpenPath(mount, defaultPath, exists, opts = {}) {
   if (ok) {
     return { path: candidate };
   }
-  return { path: mount.mountpoint, note: 'Standardpfad wurde auf dem Mount nicht gefunden.' };
+  return { path: mount.mountpoint, note: 'Ordner wurde auf dem Mount nicht gefunden.' };
 }

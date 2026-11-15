@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveOpenPath } from './mounts.js';
-import { validateNewHost } from './sshconfig.js';
+import { ALIAS_RE, validateNewHost } from './sshconfig.js';
 import {
   normalizeRemotePath,
   seedFromHints,
@@ -11,7 +11,7 @@ import {
   deleteGroup,
   moveGroup,
   setHostGroup,
-  setDefaultPath,
+  setFavorite,
   setSettings,
   setGroupCollapsed,
   buildView
@@ -76,15 +76,18 @@ function findHost(hosts, alias) {
   return hosts.find((h) => h.alias.toLowerCase() === lower);
 }
 
-function findDefaultPath(state, alias) {
-  const lower = alias.toLowerCase();
-  const key = Object.keys(state.defaultPath).find((k) => k.toLowerCase() === lower);
-  return key !== undefined ? state.defaultPath[key] : '';
-}
-
 function mapMountErrorStatus(code) {
   if (code === 'INVALID_ALIAS') return 400;
   if (code === 'BUSY' || code === 'NOT_MOUNTED') return 409;
+  if (code === 'TIMEOUT') return 504;
+  return 502;
+}
+
+const OPEN_MODES = ['replace', 'add', 'new'];
+
+function mapBrowseErrorStatus(code) {
+  if (code === 'INVALID_PATH') return 400;
+  if (code === 'NOT_FOUND') return 404;
   if (code === 'TIMEOUT') return 504;
   return 502;
 }
@@ -115,6 +118,8 @@ export function createApp(deps) {
     guard,
     mounts,
     launcher,
+    workspace,
+    remote,
     loadHosts,
     addHost,
     stateStore,
@@ -175,7 +180,7 @@ export function createApp(deps) {
         }
       }
       const view = buildView(hosts, state, mounts.list());
-      sendJson(res, 200, { ...view, complete });
+      sendJson(res, 200, { ...view, complete, codeOpened: workspace.hasOpened() });
     }],
 
     ['GET /api/keys', async (_req, res) => {
@@ -253,12 +258,6 @@ export function createApp(deps) {
         return;
       }
 
-      const defPath = body.defaultPath ?? '';
-      if (defPath !== '' && normalizeRemotePath(defPath) === null) {
-        sendJson(res, 400, { error: 'Ungültiger Standardpfad.' });
-        return;
-      }
-
       let result;
       try {
         result = await addHost(validated.value);
@@ -270,16 +269,11 @@ export function createApp(deps) {
       try {
         if (group !== '') {
           state = setHostGroup(state, validated.value.alias, group);
-        }
-        if (defPath !== '') {
-          state = setDefaultPath(state, validated.value.alias, defPath);
-        }
-        if (group !== '' || defPath !== '') {
           stateStore.save(state);
         }
       } catch {
         sendJson(res, 500, {
-          error: 'Host angelegt, Gruppe/Standardpfad konnten nicht gespeichert werden',
+          error: 'Host angelegt, Gruppe konnte nicht gespeichert werden',
           code: 'STATE_FAILED'
         });
         return;
@@ -323,15 +317,34 @@ export function createApp(deps) {
       });
     }],
 
-    ['POST /api/hosts/default-path', async (_req, res, body) => {
+    ['POST /api/favorites', async (_req, res, body) => {
       mutateState(res, (s, data) => {
         const host = findHost(data.hosts, body.alias);
         if (!host) {
           sendJson(res, 404, { error: 'Unbekannter Host.' });
           return null;
         }
-        return setDefaultPath(s, host.alias, body.path ?? '');
+        return setFavorite(s, host.alias, body.path, body.favorite);
       });
+    }],
+
+    ['POST /api/browse', async (_req, res, body) => {
+      const { hosts } = loadHosts();
+      const host = findHost(hosts, body.alias);
+      if (!host) {
+        sendJson(res, 404, { error: 'Unbekannter Host.' });
+        return;
+      }
+      if (!ALIAS_RE.test(host.alias)) {
+        sendJson(res, 400, { error: 'Ungültiger Alias.', code: 'INVALID_ALIAS' });
+        return;
+      }
+      try {
+        const result = await remote.listDirs(host.alias, body.path ?? '');
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, mapBrowseErrorStatus(err.code), { error: err.message, code: err.code });
+      }
     }],
 
     ['POST /api/open', async (_req, res, body) => {
@@ -342,36 +355,59 @@ export function createApp(deps) {
         return;
       }
 
-      const defaultPath = findDefaultPath(stateStore.load(), host.alias);
+      const remotePath = body.path === undefined || body.path === null ? '' : normalizeRemotePath(body.path);
+      if (remotePath === null) {
+        sendJson(res, 400, { error: 'Ungültiger Pfad.', code: 'INVALID_PATH' });
+        return;
+      }
+
+      const kind = body.kind;
+      if (kind !== 'code' && kind !== 'files' && kind !== 'remote' && kind !== 'terminal') {
+        sendJson(res, 400, { error: 'Ungültige Öffnen-Art.' });
+        return;
+      }
+
+      if ((kind === 'remote' || kind === 'terminal') && !ALIAS_RE.test(host.alias)) {
+        sendJson(res, 400, { error: 'Ungültiger Alias.', code: 'INVALID_ALIAS' });
+        return;
+      }
+
+      // Vor dem Start prüfen, damit ein ungültiger Modus ein 400 und kein 500 wird.
+      const mode = body.mode ?? 'replace';
+      if (kind === 'code' && !OPEN_MODES.includes(mode)) {
+        sendJson(res, 400, { error: 'Ungültiger Öffnungsmodus.', code: 'INVALID' });
+        return;
+      }
 
       try {
-        if (body.kind === 'remote') {
-          await launcher.openRemoteSsh(host.alias, defaultPath);
+        if (kind === 'remote') {
+          await launcher.openRemoteSsh(host.alias, remotePath);
           sendJson(res, 200, { ok: true });
           return;
         }
 
-        if (body.kind === 'code' || body.kind === 'files') {
-          const mount = mounts.list().find((m) => m.alias.toLowerCase() === host.alias.toLowerCase());
-          if (!mount) {
-            sendJson(res, 409, { error: 'Host ist nicht eingehängt.', code: 'NOT_MOUNTED' });
-            return;
-          }
-          const resolved = await resolveOpenPath(mount, defaultPath, exists);
-          if (body.kind === 'code') {
-            await launcher.openInCode(resolved.path);
-          } else {
-            await launcher.openInFileManager(resolved.path);
-          }
-          sendJson(res, 200, {
-            ok: true,
-            path: resolved.path,
-            ...(resolved.note ? { note: resolved.note } : {})
-          });
+        if (kind === 'terminal') {
+          await launcher.openTerminal(host.alias, remotePath);
+          sendJson(res, 200, { ok: true });
           return;
         }
 
-        sendJson(res, 400, { error: 'Ungültige Öffnen-Art.' });
+        const mount = mounts.list().find((m) => m.alias.toLowerCase() === host.alias.toLowerCase());
+        if (!mount) {
+          sendJson(res, 409, { error: 'Host ist nicht eingehängt.', code: 'NOT_MOUNTED' });
+          return;
+        }
+        const resolved = await resolveOpenPath(mount, remotePath, exists);
+        if (kind === 'code') {
+          await workspace.open(resolved.path, mode);
+        } else {
+          await launcher.openInFileManager(resolved.path);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          path: resolved.path,
+          ...(resolved.note ? { note: resolved.note } : {})
+        });
       } catch (err) {
         sendJson(res, 500, { error: err.message });
       }
