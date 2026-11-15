@@ -2,6 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACTIONS,
+  GROUP_ZONE,
+  HOST_ZONE,
+  UNGROUPED_ID,
+  layoutFromGroups,
+  layoutRequest,
+  sameLayout,
   CODE_MODES,
   DEFAULT_SETTINGS,
   NARROW_QUERY,
@@ -157,5 +163,89 @@ describe('isKeyboardTriggered', () => {
     assert.equal(isKeyboardTriggered({ type: 'click', detail: 0, clientX: 0, clientY: 0 }), true);
     assert.equal(isKeyboardTriggered({ type: 'click', detail: 1, pointerType: 'mouse', clientX: 5, clientY: 5 }), false);
     assert.equal(isKeyboardTriggered({ type: 'click', pointerType: '', detail: 0, clientX: 5, clientY: 5 }), true);
+  });
+});
+
+const PH = 'id:dnd-shadow-placeholder-0000';
+
+describe('Anordnungslogik', () => {
+  const view = [
+    { name: 'G1', collapsed: true, hosts: [{ alias: 'a' }, { alias: 'b' }] },
+    { name: '', collapsed: false, hosts: [{ alias: 'c' }] },
+    { name: 'G2', collapsed: false, hosts: [] }
+  ];
+
+  it('Zonen und IDs', () => {
+    assert.equal(GROUP_ZONE, 'group');
+    assert.equal(HOST_ZONE, 'host');
+    assert.equal(UNGROUPED_ID, 'ungrouped');
+  });
+
+  it('layoutFromGroups: Reihenfolge, IDs, Ohne Gruppe am Ende', () => {
+    const l = layoutFromGroups(view, { includeUngrouped: true });
+    assert.deepEqual(l.map((g) => [g.id, g.name, g.collapsed]), [
+      ['g:G1', 'G1', true],
+      ['g:G2', 'G2', false],
+      [UNGROUPED_ID, '', false]
+    ]);
+    assert.deepEqual(l[0].hosts.map((h) => h.id), ['h:a', 'h:b']);
+    assert.equal(l[0].hosts[0].host, view[0].hosts[0]);
+    assert.deepEqual(l[2].hosts.map((h) => h.id), ['h:c']);
+  });
+
+  it('layoutFromGroups: leere Gruppe Ohne Gruppe bei includeUngrouped', () => {
+    const l = layoutFromGroups([view[0]], { includeUngrouped: true });
+    assert.deepEqual(l.map((g) => g.id), ['g:G1', UNGROUPED_ID]);
+    assert.deepEqual(l[1].hosts, []);
+    assert.equal(l[1].name, '');
+    const o = layoutFromGroups([view[0]], { includeUngrouped: false });
+    assert.deepEqual(o.map((g) => g.id), ['g:G1']);
+  });
+
+  it('layoutRequest: Array, Platzhalter weg, Doppelte einmal, Ohne Gruppe am Ende', () => {
+    const layout = [
+      { id: UNGROUPED_ID, name: '', hosts: [{ id: 'h:x' }, { id: PH }] },
+      { id: PH, name: 'weg', hosts: [{ id: 'h:q' }] },
+      { id: 'g:G1', name: 'G1', hosts: [{ id: 'h:a' }, { id: PH }, { id: 'h:b' }] },
+      { id: 'g:G2', name: 'G2', hosts: [{ id: 'h:a' }, { id: 'h:y' }] }
+    ];
+    const r = layoutRequest(layout);
+    assert.ok(Array.isArray(r));
+    assert.deepEqual(r, [
+      { name: 'G1', hosts: ['a', 'b'] },
+      { name: 'G2', hosts: ['y'] },
+      { name: '', hosts: ['x'] }
+    ]);
+  });
+
+  it('IDs kollisionsfrei: ungrouped, __ungrouped__, Platzhalter-Alias', () => {
+    const l = layoutFromGroups(
+      [
+        { name: 'ungrouped', hosts: [{ alias: PH }] },
+        { name: '__ungrouped__', hosts: [] }
+      ],
+      { includeUngrouped: true }
+    );
+    assert.equal(new Set(l.map((g) => g.id)).size, 3);
+    assert.equal(l[2].id, UNGROUPED_ID);
+    assert.deepEqual(layoutRequest(l), [
+      { name: 'ungrouped', hosts: [PH] },
+      { name: '__ungrouped__', hosts: [] },
+      { name: '', hosts: [] }
+    ]);
+  });
+
+  it('sameLayout', () => {
+    const a = layoutFromGroups(view, { includeUngrouped: true });
+    const b = layoutFromGroups(view, { includeUngrouped: true });
+    assert.equal(sameLayout(a, b), true);
+    const c = structuredClone(b);
+    c[0].hosts[1].id = 'h:z';
+    assert.equal(sameLayout(a, c), false);
+    assert.equal(sameLayout(a, [b[1], b[0], b[2]]), false);
+    const d = structuredClone(b);
+    d[0].hosts.splice(1, 0, { id: PH });
+    d.splice(1, 0, { id: PH, name: '', hosts: [] });
+    assert.equal(sameLayout(a, d), true);
   });
 });

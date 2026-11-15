@@ -107,3 +107,63 @@ export function isKeyboardTriggered(event) {
   if (event.clientX === 0 && event.clientY === 0) return true;
   return event.type === 'click' && event.detail === 0;
 }
+
+// Anordnung für Drag & Drop (svelte-dnd-action). IDs sind kollisionsfrei:
+// benannte Gruppen »g:Name«, Server »h:Alias«, »Ohne Gruppe« immer UNGROUPED_ID.
+export const GROUP_ZONE = 'group';
+export const HOST_ZONE = 'host';
+export const UNGROUPED_ID = 'ungrouped';
+const PLACEHOLDER_ID = 'id:dnd-shadow-placeholder-0000'; // SHADOW_PLACEHOLDER_ITEM_ID der Bibliothek
+
+function groupId(name) {
+  return name === '' ? UNGROUPED_ID : `g:${name}`;
+}
+
+export function layoutFromGroups(groups, { includeUngrouped = false } = {}) {
+  const toEntry = (group) => ({
+    id: groupId(group.name),
+    name: group.name,
+    collapsed: Boolean(group.collapsed),
+    hosts: group.hosts.map((host) => ({ id: `h:${host.alias}`, host }))
+  });
+  if (!includeUngrouped) return groups.map(toEntry);
+  const named = groups.filter((g) => g.name !== '').map(toEntry);
+  const ungrouped = groups.find((g) => g.name === '');
+  return [...named, ungrouped ? toEntry(ungrouped) : { id: UNGROUPED_ID, name: '', collapsed: false, hosts: [] }];
+}
+
+function realGroups(layout) {
+  return layout.filter((g) => g.id !== PLACEHOLDER_ID);
+}
+
+function realHosts(group) {
+  return group.hosts.filter((h) => h.id !== PLACEHOLDER_ID);
+}
+
+export function layoutRequest(layout) {
+  const seen = new Set();
+  const groups = realGroups(layout).map((group) => ({
+    name: group.id === UNGROUPED_ID ? '' : group.name,
+    hosts: realHosts(group)
+      .map((h) => h.id.slice(2))
+      .filter((alias) => {
+        if (seen.has(alias)) return false;
+        seen.add(alias);
+        return true;
+      })
+  }));
+  return [...groups.filter((g) => g.name !== ''), ...groups.filter((g) => g.name === '')];
+}
+
+export function sameLayout(a, b) {
+  const ga = realGroups(a);
+  const gb = realGroups(b);
+  if (ga.length !== gb.length) return false;
+  return ga.every((group, i) => {
+    const other = gb[i];
+    if (group.id !== other.id) return false;
+    const ha = realHosts(group);
+    const hb = realHosts(other);
+    return ha.length === hb.length && ha.every((h, j) => h.id === hb[j].id);
+  });
+}

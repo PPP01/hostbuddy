@@ -54,6 +54,20 @@ describe('createApi', () => {
     assert.equal(calls[1].init.body, '{"name":"Home","collapsed":true}');
   });
 
+  it('setLayout sendet groups an /api/layout', async () => {
+    const calls = [];
+    const api = createApi(async (url, init = {}) => {
+      calls.push({ url, init });
+      return new Response('{"ok":true}', { status: 200 });
+    });
+    const groups = [{ name: 'G', hosts: ['a'] }, { name: '', hosts: [] }];
+    await api.setLayout(groups);
+    assert.equal(calls[0].url, '/api/layout');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.body, JSON.stringify({ groups }));
+    assert.equal(calls[0].init.headers['X-SSM'], '1');
+  });
+
   it('schickt Favoriten, Ordnerbrowser und Öffnen mit Optionen', async () => {
     const calls = [];
     const api = createApi(async (url, init = {}) => {
