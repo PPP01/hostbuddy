@@ -1,5 +1,6 @@
 import { spawn as defaultSpawn } from 'node:child_process';
 import { shellQuote } from './shell.js';
+import { ALIAS_RE } from './sshconfig.js';
 
 /**
  * Erstellt Starter für VS Code, Dateimanager, Remote-SSH und Terminal.
@@ -35,6 +36,10 @@ export function createLauncher(deps = {}) {
     });
   }
 
+  function validAlias(alias) {
+    return typeof alias === 'string' && ALIAS_RE.test(alias);
+  }
+
   return {
     openWorkspace(file) {
       return launch('code', [file]);
@@ -43,12 +48,13 @@ export function createLauncher(deps = {}) {
       return launch('code', ['-n', folder]);
     },
     openTerminal(alias, remotePath) {
+      if (!validAlias(alias)) return Promise.reject(new Error('Ungültiger Alias.'));
       const args = ['start', '--', 'ssh'];
       if (remotePath) {
         // Der Pfad wird für die entfernte Shell maskiert, $SHELL erst dort aufgelöst.
-        args.push('-t', alias, `cd ${shellQuote(remotePath)} && exec $SHELL -l`);
+        args.push('-t', '--', alias, `cd -- ${shellQuote(remotePath)} && exec $SHELL -l`);
       } else {
-        args.push(alias);
+        args.push('--', alias);
       }
       return launch('wezterm', args);
     },
@@ -56,6 +62,7 @@ export function createLauncher(deps = {}) {
       return launch('xdg-open', [p]);
     },
     openRemoteSsh(alias, remotePath) {
+      if (!validAlias(alias)) return Promise.reject(new Error('Ungültiger Alias.'));
       const args = ['-n', '--remote', `ssh-remote+${alias}`];
       if (remotePath) {
         args.push(remotePath);

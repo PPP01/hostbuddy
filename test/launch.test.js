@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createLauncher } from '../server/launch.js';
 
 function makeFakeSpawn(mode = 'spawn') {
@@ -73,7 +77,7 @@ describe('createLauncher', () => {
     const launcher = createLauncher({ spawn: fakeSpawn });
     await launcher.openTerminal('web1');
     assert.equal(calls[0].cmd, 'wezterm');
-    assert.deepEqual(calls[0].args, ['start', '--', 'ssh', 'web1']);
+    assert.deepEqual(calls[0].args, ['start', '--', 'ssh', '--', 'web1']);
     assert.deepEqual(calls[0].opts, { detached: true, stdio: 'ignore' });
     assert.equal(calls[0].isUnreffed(), true);
   });
@@ -84,7 +88,7 @@ describe('createLauncher', () => {
     await launcher.openTerminal('web1', "/srv/it's here");
     assert.equal(calls[0].cmd, 'wezterm');
     assert.deepEqual(calls[0].args, [
-      'start', '--', 'ssh', '-t', 'web1', "cd '/srv/it'\\''s here' && exec $SHELL -l"
+      'start', '--', 'ssh', '-t', '--', 'web1', "cd -- '/srv/it'\\''s here' && exec $SHELL -l"
     ]);
     assert.deepEqual(calls[0].opts, { detached: true, stdio: 'ignore' });
   });
@@ -104,5 +108,31 @@ describe('createLauncher', () => {
     await launcher.openRemoteSsh('web1');
     assert.deepEqual(calls[0].args, ['-n', '--remote', 'ssh-remote+web1', '/srv']);
     assert.deepEqual(calls[1].args, ['-n', '--remote', 'ssh-remote+web1']);
+  });
+
+  it('lehnt ungültige Aliase ab, ohne zu starten', async () => {
+    const { fakeSpawn, calls } = makeFakeSpawn('spawn');
+    const launcher = createLauncher({ spawn: fakeSpawn });
+    for (const bad of ['-oProxyCommand=x', 'a b', '']) {
+      await assert.rejects(() => launcher.openTerminal(bad), /Ungültiger Alias\./);
+    }
+    await assert.rejects(() => launcher.openRemoteSsh('-x'), /Ungültiger Alias\./);
+    assert.equal(calls.length, 0);
+  });
+
+  it('Terminal-Befehl betritt per echter sh einen Ordner mit Sonderzeichen', async () => {
+    const { fakeSpawn, calls } = makeFakeSpawn('spawn');
+    const launcher = createLauncher({ spawn: fakeSpawn });
+    const base = mkdtempSync(join(tmpdir(), 'ssm-term-'));
+    try {
+      const dir = join(base, "-it's $HOME `x` dir");
+      mkdirSync(dir);
+      await launcher.openTerminal('web1', dir);
+      const remoteCmd = calls[0].args.at(-1);
+      const out = execFileSync('sh', ['-c', remoteCmd.replace('exec $SHELL -l', 'pwd')], { encoding: 'utf8' });
+      assert.equal(out.trim(), realpathSync(dir));
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });
