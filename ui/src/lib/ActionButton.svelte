@@ -6,6 +6,8 @@
   const def = $derived(ACTIONS[action]);
   const title = $derived(detail ? `${def.title} – ${detail}` : def.title);
   const ariaLabel = $derived(detail ? `${def.label} – ${detail}` : def.title);
+
+  // Kein `disabled`: der Knopf soll den Fokus behalten, wenn eine Aktion startet.
 </script>
 
 <button
@@ -14,8 +16,8 @@
   class:icon-only={buttonStyle === 'icon'}
   {title}
   aria-label={ariaLabel}
-  {disabled}
-  {onclick}
+  aria-disabled={disabled ? 'true' : undefined}
+  onclick={(e) => !disabled && onclick?.(e)}
 >
   {#if buttonStyle !== 'text'}<span class="icon" aria-hidden="true">{def.icon}</span>{/if}
   {#if buttonStyle !== 'icon'}<span class="label">{def.label}</span>{/if}
@@ -42,7 +44,7 @@
     color: var(--accent-fg);
   }
 
-  button:disabled {
+  button[aria-disabled='true'] {
     opacity: 0.55;
     cursor: not-allowed;
   }

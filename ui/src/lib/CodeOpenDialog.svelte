@@ -58,6 +58,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="code-open-title"
+      tabindex="-1"
       bind:this={dialogEl}
       onkeydown={onDialogKeydown}
     >
@@ -86,6 +87,7 @@
   }
 
   .dialog {
+    outline: none;
     width: 100%;
     max-width: 420px;
     background: var(--card);
