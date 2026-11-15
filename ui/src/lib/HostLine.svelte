@@ -6,7 +6,7 @@
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
 
-  let { host, groups, disabled = false, actions, buttonStyle = 'both', api, onRefresh } = $props();
+  let { host, groups, disabled = false, actions, buttonStyle = 'both', api, onRefresh, handle } = $props();
 
   let detailsOpen = $state(false);
   let favoritesOpen = $state(false);
@@ -23,6 +23,7 @@
   <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="main" oncontextmenu={hostMenu}>
+    {@render handle?.()}
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <strong class="alias">{host.alias}</strong>
     <span class="endpoint">{endpointLabel(host)}</span>

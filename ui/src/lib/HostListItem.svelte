@@ -2,7 +2,7 @@
   import { ACTIONS, actionMenuItems, hostActions } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
 
-  let { host, selected = false, actions, onSelect } = $props();
+  let { host, selected = false, actions, onSelect, handle } = $props();
 
   const st = $derived(actions.stateFor(host.alias));
   const hasError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
@@ -26,6 +26,7 @@
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="item" class:selected oncontextmenu={hostMenu}>
+  {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="alias">{host.alias}</span>

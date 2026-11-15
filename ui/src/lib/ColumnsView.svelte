@@ -1,7 +1,7 @@
 <script>
   import { mountedHosts, findHostInGroups, sameAlias } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
-  import GroupBlock from './GroupBlock.svelte';
+  import SortableLayout from './SortableLayout.svelte';
   import HostListItem from './HostListItem.svelte';
   import HostPanel from './HostPanel.svelte';
 
@@ -34,13 +34,11 @@
       {/each}
     </MountedSection>
 
-    {#each view.groups as group, i (group.name)}
-      <GroupBlock {group} index={i} namedCount={namedGroups.length} {disabled} {editMode} {api} {onRefresh} {onError}>
-        {#each group.hosts as host (host.alias)}
-          <HostListItem {host} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
-        {/each}
-      </GroupBlock>
-    {/each}
+    <SortableLayout {view} {editMode} {disabled} {api} {onRefresh} {onError}>
+      {#snippet row(host, handle)}
+        <HostListItem {host} {handle} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
+      {/snippet}
+    </SortableLayout>
   </div>
 
   <div class="right">

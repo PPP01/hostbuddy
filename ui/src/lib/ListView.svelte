@@ -1,7 +1,7 @@
 <script>
   import { mountedHosts } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
-  import GroupBlock from './GroupBlock.svelte';
+  import SortableLayout from './SortableLayout.svelte';
   import HostLine from './HostLine.svelte';
 
   let { view, actions, buttonStyle = 'both', disabled = false, editMode = false, api, onRefresh, onError } = $props();
@@ -17,13 +17,11 @@
     {/each}
   </MountedSection>
 
-  {#each view.groups as group, i (group.name)}
-    <GroupBlock {group} index={i} namedCount={namedGroups.length} {disabled} {editMode} {api} {onRefresh} {onError}>
-      {#each group.hosts as host (host.alias)}
-        <HostLine {host} groups={namedGroups} {disabled} {actions} {buttonStyle} {api} {onRefresh} />
-      {/each}
-    </GroupBlock>
-  {/each}
+  <SortableLayout {view} {editMode} {disabled} {api} {onRefresh} {onError}>
+    {#snippet row(host, handle)}
+      <HostLine {host} {handle} groups={namedGroups} {disabled} {actions} {buttonStyle} {api} {onRefresh} />
+    {/snippet}
+  </SortableLayout>
 </div>
 
 <style>

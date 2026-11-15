@@ -222,7 +222,7 @@
 
   {#if loading}
     <p class="status">Lade Serverliste…</p>
-  {:else if view.groups.length === 0}
+  {:else if view.groups.length === 0 && !editMode}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
     {#if effectiveView(view.settings.view, narrow) === 'columns'}

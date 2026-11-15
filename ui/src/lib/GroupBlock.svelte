@@ -1,7 +1,7 @@
 <script>
   import PopupMenu from './PopupMenu.svelte';
 
-  let { group, index, namedCount, disabled = false, editMode = false, api, onRefresh, onError, children } = $props();
+  let { group, disabled = false, editMode = false, api, onRefresh, onError, children } = $props();
 
   let collapsed = $state(false);
   let renaming = $state(false);
@@ -16,6 +16,10 @@
   $effect(() => {
     const server = group.collapsed === true;
     if (pending === 0) collapsed = server;
+  });
+
+  $effect(() => {
+    if (!editMode) renaming = false;
   });
 
   function toggle() {
@@ -79,34 +83,32 @@
   const title = $derived(group.name || 'Ohne Gruppe');
   const menuItems = $derived([
     { label: 'Umbenennen', disabled: disabled || busy, onSelect: startRename },
-    { label: 'Löschen', disabled: disabled || busy, onSelect: () => mutate(() => api.deleteGroup(group.name)) },
-    {
-      label: 'Nach oben',
-      disabled: disabled || busy || index === 0,
-      onSelect: () => mutate(() => api.moveGroup(group.name, -1))
-    },
-    {
-      label: 'Nach unten',
-      disabled: disabled || busy || index >= namedCount - 1,
-      onSelect: () => mutate(() => api.moveGroup(group.name, 1))
-    }
+    { label: 'Löschen', disabled: disabled || busy, onSelect: () => mutate(() => api.deleteGroup(group.name)) }
   ]);
 </script>
 
 <section class="group">
   <header>
-    <button
-      type="button"
-      class="toggle"
-      aria-expanded={!collapsed}
-      title={collapsed ? 'Gruppe aufklappen' : 'Gruppe zuklappen'}
-      aria-label={`Gruppe ${title} ${collapsed ? 'aufklappen' : 'zuklappen'}`}
-      onclick={toggle}
-    >
-      <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-      <span class="name">{title}</span>
-      <span class="count">({group.hosts.length})</span>
-    </button>
+    {#if editMode}
+      <!-- Im Bearbeiten-Modus sind alle Gruppen aufgeklappt; vor dem Namen ist Platz für den Gruppen-Griff. -->
+      <span class="title">
+        <span class="name">{title}</span>
+        <span class="count">({group.hosts.length})</span>
+      </span>
+    {:else}
+      <button
+        type="button"
+        class="toggle"
+        aria-expanded={!collapsed}
+        title={collapsed ? 'Gruppe aufklappen' : 'Gruppe zuklappen'}
+        aria-label={`Gruppe ${title} ${collapsed ? 'aufklappen' : 'zuklappen'}`}
+        onclick={toggle}
+      >
+        <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+        <span class="name">{title}</span>
+        <span class="count">({group.hosts.length})</span>
+      </button>
+    {/if}
 
     {#if group.name && editMode}
       {#if renaming}
@@ -121,8 +123,8 @@
     {/if}
   </header>
 
-  {#if !collapsed}
-    {#if group.hosts.length === 0}
+  {#if editMode || !collapsed}
+    {#if !editMode && group.hosts.length === 0}
       <p class="empty">Keine Server in dieser Gruppe.</p>
     {:else}
       <div class="body">
@@ -155,6 +157,14 @@
     color: var(--fg);
     cursor: pointer;
     font-size: 1rem;
+  }
+
+  .title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.4rem;
+    color: var(--fg);
   }
 
   .name {
