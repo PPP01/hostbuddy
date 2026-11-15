@@ -52,6 +52,10 @@ export function actionMenuItems(keys, run) {
   return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
 }
 
+export function isFavoritePath(host, path) {
+  return Array.isArray(host?.favorites) && host.favorites.includes(path);
+}
+
 export function folderMenuItems({ host, isFavorite, run, toggleFavorite }) {
   return [
     ...actionMenuItems(pathActions(host), run),

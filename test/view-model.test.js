@@ -12,6 +12,7 @@ import {
   findHostInGroups,
   folderMenuItems,
   hostActions,
+  isFavoritePath,
   isKeyboardTriggered,
   mountedHosts,
   orderedCodeModes,
@@ -88,6 +89,13 @@ describe('viewModel', () => {
     assert.deepEqual(items.map((i) => i.label), ['Code', 'Terminal']);
     items[1].onSelect();
     assert.deepEqual(calls, ['terminal']);
+  });
+
+  it('isFavoritePath erkennt Favoriten exakt und toleriert fehlende Liste', () => {
+    assert.equal(isFavoritePath({ favorites: ['/etc', '/srv'] }, '/srv'), true);
+    assert.equal(isFavoritePath({ favorites: ['/etc', '/srv'] }, '/srv/app'), false);
+    assert.equal(isFavoritePath({ favorites: [] }, '/srv'), false);
+    assert.equal(isFavoritePath({}, '/srv'), false);
   });
 
   it('folderMenuItems hängt den Favoriteneintrag an', () => {

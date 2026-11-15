@@ -1,13 +1,22 @@
 <script>
-  import { endpointLabel } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions } from './viewModel.js';
+  import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import HostDetails from './HostDetails.svelte';
+  import FavoriteList from './FavoriteList.svelte';
+  import FolderBrowser from './FolderBrowser.svelte';
 
   let { host, groups, disabled = false, actions, buttonStyle = 'both', api, onRefresh } = $props();
+
+  function hostMenu(event) {
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
+  }
 </script>
 
 <div class="panel">
-  <h2>
+  <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <h2 oncontextmenu={hostMenu}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     {host.alias}
   </h2>
@@ -18,6 +27,13 @@
   <div class="actions">
     <HostActions {host} {actions} {buttonStyle} />
   </div>
+  <section class="favorites">
+    <h3>Favoriten</h3>
+    <FavoriteList {host} {actions} {buttonStyle} {disabled} />
+    {#key host.alias}
+      <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
+    {/key}
+  </section>
   <HostDetails {host} groupName={host.group} {groups} {disabled} {api} {onRefresh} />
 </div>
 
@@ -51,6 +67,17 @@
 
   .dot.mounted {
     background: var(--ok);
+  }
+
+  h3 {
+    margin: 0 0 0.4rem;
+    font-size: 1rem;
+  }
+
+  .favorites {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
   }
 
   p {

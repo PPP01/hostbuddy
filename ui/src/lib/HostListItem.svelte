@@ -1,5 +1,6 @@
 <script>
-  import { ACTIONS } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, hostActions } from './viewModel.js';
+  import { openContextMenu } from './contextMenu.svelte.js';
 
   let { host, selected = false, actions, onSelect } = $props();
 
@@ -16,9 +17,15 @@
     onSelect(host.alias);
     actions.run(host.alias, toggleAction);
   }
+
+  function hostMenu(event) {
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
+  }
 </script>
 
-<div class="item" class:selected>
+<!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="item" class:selected oncontextmenu={hostMenu}>
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="alias">{host.alias}</span>
