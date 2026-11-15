@@ -10,7 +10,7 @@ import {
   createGroup,
   renameGroup,
   deleteGroup,
-  moveGroup,
+  applyLayout,
   setHostGroup,
   setFavorite,
   setSettings,
@@ -96,10 +96,11 @@ function mapConfigErrorStatus(code) {
   return 409;
 }
 
-const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP']);
+const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE']);
 
 function mapStateErrorStatus(code) {
   if (code === 'UNKNOWN_GROUP') return 404;
+  if (code === 'LAYOUT_STALE') return 409;
   return 400;
 }
 
@@ -293,8 +294,9 @@ export function createApp(deps) {
       mutateState(res, (s) => deleteGroup(s, body.name));
     }],
 
-    ['POST /api/groups/move', async (_req, res, body) => {
-      mutateState(res, (s) => moveGroup(s, body.name, body.delta));
+    ['POST /api/layout', async (_req, res, body) => {
+      mutateState(res, (s, data) =>
+        applyLayout(s, body.groups, data.hosts.map((h) => h.alias)));
     }],
 
     ['POST /api/groups/collapse', async (_req, res, body) => {
@@ -303,17 +305,6 @@ export function createApp(deps) {
 
     ['POST /api/settings', async (_req, res, body) => {
       mutateStateLocal(res, (s) => setSettings(s, body), (next) => ({ settings: next.settings }));
-    }],
-
-    ['POST /api/hosts/group', async (_req, res, body) => {
-      mutateState(res, (s, data) => {
-        const host = findHost(data.hosts, body.alias);
-        if (!host) {
-          sendJson(res, 404, { error: 'Unbekannter Host.' });
-          return null;
-        }
-        return setHostGroup(s, host.alias, body.group ?? '');
-      });
     }],
 
     ['POST /api/favorites', async (_req, res, body) => {

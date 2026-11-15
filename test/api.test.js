@@ -250,8 +250,6 @@ describe('HTTP-Schnittstelle', () => {
       assert.equal((await post('/api/groups', { name: 'Docker' })).status, 400);
       assert.equal((await post('/api/groups/rename', { name: 'Fehlt', newName: 'X' })).status, 404);
       assert.equal((await post('/api/groups/delete', { name: 'Fehlt' })).status, 404);
-      assert.equal((await post('/api/groups/move', { name: 'Fehlt', delta: 1 })).status, 404);
-      assert.equal((await post('/api/hosts/group', { alias: 'docker1', group: 'Fehlt' })).status, 404);
 
       const beforeSaves = h.getSaveCalls();
       assert.equal((await post('/api/groups', { name: 'Neu' })).status, 200);
@@ -280,6 +278,178 @@ describe('HTTP-Schnittstelle', () => {
     } finally {
       await h.stop();
     }
+  });
+
+  describe('POST /api/layout', () => {
+    const hostsResult = {
+      hosts: [
+        { alias: 'docker1', sourceFile: 'c' },
+        { alias: 'wrt', sourceFile: 'c' },
+        { alias: 'nas', sourceFile: 'c' }
+      ],
+      groupHints: {},
+      complete: true
+    };
+    const initialState = {
+      seeded: true,
+      groups: ['Docker', 'Netz'],
+      hostGroup: { docker1: 'Docker', wrt: 'Netz' },
+      favorites: {}
+    };
+
+    async function setup(overrides = {}) {
+      const h = makeHarness({ hostsResult, initialState, ...overrides });
+      const baseUrl = await h.start();
+      const cookie = await authCookie(baseUrl);
+      const post = (body, extra = {}) =>
+        fetch(`${baseUrl}/api/layout`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json', ...extra },
+          body: JSON.stringify(body)
+        });
+      const view = async () => (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
+      return { h, baseUrl, cookie, post, view };
+    }
+
+    it('übernimmt Gruppenreihenfolge und Serverzuordnung', async () => {
+      const { h, post, view } = await setup();
+      try {
+        const res = await post({
+          groups: [
+            { name: 'Netz', hosts: ['nas', 'wrt'] },
+            { name: 'Docker', hosts: ['docker1'] },
+            { name: '', hosts: [] }
+          ]
+        });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true });
+        const data = await view();
+        assert.deepEqual(data.groups.map((g) => g.name), ['Netz', 'Docker']);
+        assert.deepEqual(data.groups[0].hosts.map((x) => x.alias), ['nas', 'wrt']);
+        assert.deepEqual(data.groups[1].hosts.map((x) => x.alias), ['docker1']);
+        assert.equal(data.groups.some((g) => g.name === ''), false);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('verschiebt einen Server nach »Ohne Gruppe«', async () => {
+      const { h, post, view } = await setup();
+      try {
+        const res = await post({
+          groups: [
+            { name: 'Docker', hosts: [] },
+            { name: 'Netz', hosts: ['wrt'] },
+            { name: '', hosts: ['docker1', 'nas'] }
+          ]
+        });
+        assert.equal(res.status, 200);
+        const data = await view();
+        assert.deepEqual(data.groups[0].hosts.map((x) => x.alias), []);
+        assert.deepEqual(data.groups.find((g) => g.name === '').hosts.map((x) => x.alias), ['docker1', 'nas']);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('ignoriert unbekannte Aliase', async () => {
+      const { h, post, view } = await setup();
+      try {
+        const res = await post({
+          groups: [
+            { name: 'Docker', hosts: ['gibtsnicht', 'docker1'] },
+            { name: 'Netz', hosts: ['wrt'] }
+          ]
+        });
+        assert.equal(res.status, 200);
+        const data = await view();
+        assert.deepEqual(data.groups[0].hosts.map((x) => x.alias), ['docker1']);
+        assert.equal(JSON.stringify(h.getState()).includes('gibtsnicht'), false);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('antwortet 409 LAYOUT_STALE bei fehlender Gruppe, ohne zu speichern', async () => {
+      const { h, post } = await setup();
+      try {
+        const before = h.getSaveCalls();
+        const res = await post({ groups: [{ name: 'Docker', hosts: ['docker1'] }] });
+        assert.equal(res.status, 409);
+        assert.equal((await res.json()).code, 'LAYOUT_STALE');
+        assert.equal(h.getSaveCalls(), before);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('antwortet 400 bei doppeltem Alias und bei Body ohne groups', async () => {
+      const { h, post } = await setup();
+      try {
+        const dup = await post({
+          groups: [
+            { name: 'Docker', hosts: ['docker1'] },
+            { name: 'Netz', hosts: ['docker1'] }
+          ]
+        });
+        assert.equal(dup.status, 400);
+        assert.equal((await dup.json()).code, 'INVALID');
+        const none = await post({});
+        assert.equal(none.status, 400);
+        assert.equal((await none.json()).code, 'INVALID');
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('antwortet 409 CONFIG_INCOMPLETE bei complete: false ohne Zustandsänderung', async () => {
+      const { h, post } = await setup({ hostsResult: { ...hostsResult, complete: false } });
+      try {
+        const before = h.getSaveCalls();
+        const res = await post({
+          groups: [
+            { name: 'Netz', hosts: ['wrt'] },
+            { name: 'Docker', hosts: ['docker1'] }
+          ]
+        });
+        assert.equal(res.status, 409);
+        assert.equal((await res.json()).code, 'CONFIG_INCOMPLETE');
+        assert.equal(h.getSaveCalls(), before);
+        assert.deepEqual(h.getState().groups, ['Docker', 'Netz']);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('verlangt den Header X-SSM', async () => {
+      const { h, baseUrl, cookie } = await setup();
+      try {
+        const res = await fetch(`${baseUrl}/api/layout`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ groups: [] })
+        });
+        assert.equal(res.status, 403);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('kennt die entfernten Routen nicht mehr', async () => {
+      const { h, post: _post, baseUrl, cookie } = await setup();
+      try {
+        for (const p of ['/api/groups/move', '/api/hosts/group']) {
+          const res = await fetch(`${baseUrl}${p}`, {
+            method: 'POST',
+            headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Docker', delta: 1, alias: 'docker1', group: 'Netz' })
+          });
+          assert.equal(res.status, 404, p);
+        }
+      } finally {
+        await h.stop();
+      }
+    });
   });
 
   it('liefert 500 STATE_FAILED bei Speicherfehler nach Host-Anlage und 409 bei CONFIG_OVERRIDDEN/DUPLICATE', async () => {

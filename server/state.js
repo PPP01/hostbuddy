@@ -306,30 +306,6 @@ export function deleteGroup(state, name) {
   };
 }
 
-export function moveGroup(state, name, delta) {
-  const idx = state.groups.indexOf(name);
-  if (idx === -1) {
-    throw makeStateError('UNKNOWN_GROUP', `Unbekannte Gruppe "${name}".`);
-  }
-  const target = idx + delta;
-  if (target < 0 || target >= state.groups.length || delta === 0) {
-    return {
-      ...state,
-      groups: [...state.groups],
-      hostGroup: { ...state.hostGroup },
-      ...carry(state)
-    };
-  }
-  const groups = [...state.groups];
-  [groups[idx], groups[target]] = [groups[target], groups[idx]];
-  return {
-    ...state,
-    groups,
-    hostGroup: { ...state.hostGroup },
-    ...carry(state)
-  };
-}
-
 /**
  * Übernimmt eine Anordnung (Gruppenreihenfolge, Zuordnung und Serverreihenfolge je Gruppe).
  * layout: [{ name, hosts }], name '' = Ohne Gruppe.

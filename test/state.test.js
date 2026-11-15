@@ -12,7 +12,6 @@ import {
   createGroup,
   renameGroup,
   deleteGroup,
-  moveGroup,
   setHostGroup,
   setFavorite,
   normalizeFavorites,
@@ -109,11 +108,6 @@ describe('Gruppenoperationen', () => {
     s = renameGroup(s, 'Home', 'Netz');
     assert.deepEqual(s.groups, ['Netz', 'Docker']);
     assert.equal(s.hostGroup.wrt, 'Netz');
-
-    assert.deepEqual(moveGroup(s, 'Netz', -1).groups, ['Netz', 'Docker']);
-    assert.deepEqual(moveGroup(s, 'Docker', 1).groups, ['Netz', 'Docker']);
-    s = moveGroup(s, 'Netz', 1);
-    assert.deepEqual(s.groups, ['Docker', 'Netz']);
 
     s = deleteGroup(s, 'Netz');
     assert.deepEqual(s.groups, ['Docker']);
