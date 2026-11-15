@@ -7,15 +7,37 @@
   const modes = $derived(orderedCodeModes(defaultMode));
   let dialogEl = $state();
 
-  // Beim Öffnen den Fokus merken und auf den Standardknopf setzen, nach jedem Schließen zurückgeben.
+  // Fokus-Rückgabe nur an die Anfrage gebunden: merken beim Öffnen, zurückgeben beim Schließen.
   $effect(() => {
     if (!request) return;
-    const previous = document.activeElement;
-    untrack(() => dialogEl?.querySelector('button')?.focus());
+    const previous = untrack(() => document.activeElement);
     return () => {
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   });
+
+  // Fokus auf den Standardknopf, sobald der Dialog im DOM steht.
+  $effect(() => {
+    if (request && dialogEl) dialogEl.querySelector('button')?.focus();
+  });
+
+  // Fokusfalle: Tab und Umschalt+Tab kreisen innerhalb der Knöpfe.
+  function onDialogKeydown(e) {
+    if (e.key !== 'Tab') return;
+    const buttons = [...dialogEl.querySelectorAll('button')];
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    } else if (!buttons.includes(document.activeElement)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 
   // Capture-Phase am Fenster: Escape gehört allein diesem Dialog und erreicht keinen anderen Handler.
   function onKeydown(e) {
@@ -37,6 +59,7 @@
       aria-modal="true"
       aria-labelledby="code-open-title"
       bind:this={dialogEl}
+      onkeydown={onDialogKeydown}
     >
       <h2 id="code-open-title">{request.path || request.alias} öffnen in …</h2>
       <div class="choices">

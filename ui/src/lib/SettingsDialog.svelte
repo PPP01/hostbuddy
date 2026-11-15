@@ -97,7 +97,11 @@
                 name={g.key}
                 value={o.value}
                 checked={shown[g.key] === o.value}
-                onchange={() => change(g.key, o.value)}
+                onclick={(e) => busy && e.preventDefault()}
+                onchange={(e) => {
+                  if (busy) e.currentTarget.checked = shown[g.key] === o.value;
+                  else change(g.key, o.value);
+                }}
               />
               <span>{o.label}</span>
             </label>
