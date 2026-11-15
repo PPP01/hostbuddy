@@ -10,6 +10,7 @@
     actions,
     buttonStyle = 'both',
     disabled = false,
+    editMode = false,
     api,
     onRefresh,
     onError,
@@ -34,7 +35,7 @@
     </MountedSection>
 
     {#each view.groups as group, i (group.name)}
-      <GroupBlock {group} index={i} namedCount={namedGroups.length} {disabled} {api} {onRefresh} {onError}>
+      <GroupBlock {group} index={i} namedCount={namedGroups.length} {disabled} {editMode} {api} {onRefresh} {onError}>
         {#each group.hosts as host (host.alias)}
           <HostListItem {host} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
         {/each}

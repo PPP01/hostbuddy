@@ -4,7 +4,7 @@
   import GroupBlock from './GroupBlock.svelte';
   import HostLine from './HostLine.svelte';
 
-  let { view, actions, buttonStyle = 'both', disabled = false, api, onRefresh, onError } = $props();
+  let { view, actions, buttonStyle = 'both', disabled = false, editMode = false, api, onRefresh, onError } = $props();
 
   const namedGroups = $derived(view.groups.filter((g) => g.name !== '').map((g) => g.name));
   const mounted = $derived(mountedHosts(view.groups));
@@ -18,7 +18,7 @@
   </MountedSection>
 
   {#each view.groups as group, i (group.name)}
-    <GroupBlock {group} index={i} namedCount={namedGroups.length} {disabled} {api} {onRefresh} {onError}>
+    <GroupBlock {group} index={i} namedCount={namedGroups.length} {disabled} {editMode} {api} {onRefresh} {onError}>
       {#each group.hosts as host (host.alias)}
         <HostLine {host} groups={namedGroups} {disabled} {actions} {buttonStyle} {api} {onRefresh} />
       {/each}

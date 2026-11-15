@@ -1,7 +1,7 @@
 <script>
   import PopupMenu from './PopupMenu.svelte';
 
-  let { group, index, namedCount, disabled = false, api, onRefresh, onError, children } = $props();
+  let { group, index, namedCount, disabled = false, editMode = false, api, onRefresh, onError, children } = $props();
 
   let collapsed = $state(false);
   let renaming = $state(false);
@@ -108,7 +108,7 @@
       <span class="count">({group.hosts.length})</span>
     </button>
 
-    {#if group.name}
+    {#if group.name && editMode}
       {#if renaming}
         <form class="rename" onsubmit={submitRename}>
           <input type="text" bind:value={newName} maxlength="40" required disabled={busy} aria-label="Neuer Name der Gruppe" />

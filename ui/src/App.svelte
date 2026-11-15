@@ -20,6 +20,7 @@
   let showNewServer = $state(false);
   let showSettings = $state(false);
   let showGroupInput = $state(false);
+  let editMode = $state(false);
   let selectedAlias = $state('');
   let narrow = $state(false);
 
@@ -40,6 +41,23 @@
       globalError = err.message || 'Daten konnten nicht geladen werden.';
     } finally {
       loading = false;
+    }
+  }
+
+  async function setTheme(theme) {
+    try {
+      await api.setSettings({ theme });
+      await refresh();
+    } catch (err) {
+      globalError = err.message || 'Farbschema konnte nicht gespeichert werden.';
+    }
+  }
+
+  function toggleEditMode() {
+    editMode = !editMode;
+    if (!editMode) {
+      showGroupInput = false;
+      newGroupName = '';
     }
   }
 
@@ -114,13 +132,24 @@
           <button type="button" onclick={() => ((showGroupInput = false), (newGroupName = ''))}>Abbrechen</button>
         </form>
       {/if}
-      <button type="button" class="primary" disabled={!view.complete} onclick={() => (showNewServer = true)}>
-        ＋ Neuer Server
-      </button>
       <PopupMenu
+        label="☰"
         title="Menü"
         items={[
-          { label: 'Gruppe anlegen', disabled: !view.complete, onSelect: () => (showGroupInput = true) },
+          {
+            type: 'row',
+            label: 'Farbschema',
+            buttons: [
+              { label: '☀', title: 'Hell', active: view.settings.theme === 'light', onSelect: () => setTheme('light') },
+              { label: '☾', title: 'Dunkel', active: view.settings.theme === 'dark', onSelect: () => setTheme('dark') },
+              { label: '◐', title: 'Wie das System', active: view.settings.theme === 'system', onSelect: () => setTheme('system') }
+            ]
+          },
+          { label: '✎ Bearbeiten', checked: editMode, onSelect: toggleEditMode },
+          { label: '＋ Neuer Server', disabled: !view.complete, onSelect: () => (showNewServer = true) },
+          ...(editMode
+            ? [{ label: 'Gruppe anlegen', disabled: !view.complete, onSelect: () => (showGroupInput = true) }]
+            : []),
           { label: '⚙ Einstellungen', onSelect: () => (showSettings = true) }
         ]}
       />
@@ -148,6 +177,7 @@
         {actions}
         buttonStyle={view.settings.buttons}
         disabled={!view.complete}
+        {editMode}
         {api}
         onRefresh={refresh}
         onError={(msg) => (globalError = msg)}
@@ -159,6 +189,7 @@
         {actions}
         buttonStyle={view.settings.buttons}
         disabled={!view.complete}
+        {editMode}
         {api}
         onRefresh={refresh}
         onError={(msg) => (globalError = msg)}
