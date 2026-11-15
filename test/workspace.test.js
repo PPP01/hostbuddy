@@ -146,3 +146,32 @@ test('erster Aufruf mit add oder new wirkt wie replace, der zweite folgt dem Mod
     } finally { t.cleanup(); }
   }
 });
+
+test('zwei gleichzeitige add auf frischem Objekt: beide Ordner in Reihenfolge', async () => {
+  const t = setup();
+  try {
+    await Promise.all([t.ws.open('/a', 'add'), t.ws.open('/b', 'add')]);
+    assert.deepEqual(paths(t.file), ['/a', '/b']);
+    assert.deepEqual(t.calls, [['workspace', t.file], ['workspace', t.file]]);
+  } finally { t.cleanup(); }
+});
+
+test('nach fehlgeschlagenem Start erzwingt der nächste Aufruf weiter replace', async () => {
+  const { home, cleanup } = makeTempHome();
+  const file = path.join(home, 'cache', 'ws.code-workspace');
+  let first = true;
+  const launcher = {
+    async openWorkspace() {
+      if (first) { first = false; throw new Error('Start fehlgeschlagen'); }
+    },
+    async openInNewCodeWindow() {}
+  };
+  const ws = createWorkspace({ file, launcher });
+  try {
+    await assert.rejects(ws.open('/a', 'replace'), /Start fehlgeschlagen/);
+    assert.equal(ws.hasOpened(), false);
+    await ws.open('/b', 'add');
+    assert.deepEqual(paths(file), ['/b']);
+    assert.equal(ws.hasOpened(), true);
+  } finally { cleanup(); }
+});

@@ -27,7 +27,7 @@ function writeFolders(file, folders) {
   const tmp = path.join(dir, `.${path.basename(file)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
   const body = JSON.stringify({ folders: folders.map((p) => ({ path: p })) }, null, 2) + '\n';
   try {
-    fs.writeFileSync(tmp, body, { mode: 0o600 });
+    fs.writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, file);
   } catch (err) {
     fs.rmSync(tmp, { force: true });
