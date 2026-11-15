@@ -1,4 +1,6 @@
 <script>
+  import { DEFAULT_SETTINGS } from './viewModel.js';
+
   let { open = false, settings, api, onClose, onChanged } = $props();
 
   const GROUPS = [
@@ -30,7 +32,7 @@
     }
   ];
 
-  let shown = $state({ view: 'columns', buttons: 'both', theme: 'system' });
+  let shown = $state({ ...DEFAULT_SETTINGS });
   let busy = $state(false);
   let error = $state('');
   let dialogEl = $state();

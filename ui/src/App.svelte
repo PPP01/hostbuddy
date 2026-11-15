@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { resolveTheme, effectiveView, findHostInGroups, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findHostInGroups, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -10,9 +10,7 @@
 
   const api = createApi();
 
-  const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system' };
-
-  let view = $state({ groups: [], complete: true, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -23,8 +21,23 @@
   let editMode = $state(false);
   let selectedAlias = $state('');
   let narrow = $state(false);
+  let serverCodeOpened = false;
 
-  const actions = createHostActions(api, () => refresh());
+  // `codeOpened` gilt nur aufwärts: ein spätes, älteres Neuladen setzt es nicht zurück.
+  // Gestartete Aufrufe abzüglich fehlgeschlagener: bleibt einer übrig (laufend oder gelungen),
+  // setzt ein Fehler den Wert nicht zurück.
+  let codeStarts = 0;
+  let codeFailures = 0;
+  const actions = createHostActions(api, () => refresh(), {
+    onCodeOpenStarted: () => {
+      codeStarts++;
+      view.codeOpened = true;
+    },
+    onCodeOpenFailed: () => {
+      codeFailures++;
+      if (codeStarts === codeFailures && !serverCodeOpened) view.codeOpened = false;
+    }
+  });
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -33,7 +46,12 @@
   async function refresh() {
     try {
       const [hostsData, keysData] = await Promise.all([api.hosts(), api.keys()]);
-      view = { ...hostsData, settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) } };
+      serverCodeOpened = serverCodeOpened || Boolean(hostsData.codeOpened);
+      view = {
+        ...hostsData,
+        codeOpened: view.codeOpened || serverCodeOpened,
+        settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) }
+      };
       keys = keysData;
       if (selectedAlias && !findHostInGroups(view.groups, selectedAlias)) selectedAlias = '';
       globalError = '';
@@ -272,12 +290,6 @@
     background: var(--btn);
     color: var(--fg);
     cursor: pointer;
-  }
-
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
   }
 
   button:disabled {

@@ -14,7 +14,6 @@
   let port = $state('');
   let identityFile = $state('');
   let group = $state('');
-  let defaultPath = $state('');
   let submitting = $state(false);
   let error = $state('');
 
@@ -25,7 +24,6 @@
     port = '';
     identityFile = '';
     group = '';
-    defaultPath = '';
     error = '';
   }
 
@@ -40,8 +38,7 @@
         ...(user.trim() ? { user: user.trim() } : {}),
         ...(port.trim() ? { port: Number(port.trim()) } : {}),
         ...(identityFile ? { identityFile } : {}),
-        ...(group ? { group } : {}),
-        ...(defaultPath.trim() ? { defaultPath: defaultPath.trim() } : {})
+        ...(group ? { group } : {})
       };
       await api.addHost(payload);
       reset();
@@ -98,11 +95,6 @@
               <option value={g}>{g}</option>
             {/each}
           </select>
-        </label>
-
-        <label>
-          <span>Standardpfad</span>
-          <input type="text" bind:value={defaultPath} disabled={submitting} placeholder="/docker-data" />
         </label>
 
         {#if error}

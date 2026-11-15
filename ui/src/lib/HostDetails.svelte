@@ -1,14 +1,9 @@
 <script>
-  // Übergangslösung bis Paket 2/3: Gruppe und Standardpfad.
+  // Übergangslösung bis Paket 3: nur die Gruppe (Favoriten ersetzen den Standardpfad).
   let { host, groupName, groups, disabled = false, api, onRefresh } = $props();
 
-  let defaultPathInput = $state('');
   let busy = $state(false);
   let errorMsg = $state('');
-
-  $effect(() => {
-    defaultPathInput = host.defaultPath ?? '';
-  });
 
   async function save(fn) {
     busy = true;
@@ -27,30 +22,10 @@
     const nextGroup = e.currentTarget.value;
     save(() => api.setHostGroup(host.alias, nextGroup));
   }
-
-  function handlePathBlur() {
-    if (defaultPathInput === (host.defaultPath ?? '')) return;
-    save(() => api.setDefaultPath(host.alias, defaultPathInput));
-  }
-
-  function handlePathKeydown(e) {
-    if (e.key === 'Enter') e.currentTarget.blur();
-  }
 </script>
 
 <div class="details">
   <div class="fields">
-    <label class="field">
-      <span>Standardpfad</span>
-      <input
-        type="text"
-        bind:value={defaultPathInput}
-        placeholder="/pfad"
-        disabled={disabled || busy}
-        onblur={handlePathBlur}
-        onkeydown={handlePathKeydown}
-      />
-    </label>
     <label class="field">
       <span>Gruppe</span>
       <select value={groupName} disabled={disabled || busy} onchange={handleGroupChange}>
@@ -89,7 +64,6 @@
     color: var(--muted);
   }
 
-  .field input,
   .field select {
     padding: 0.25rem 0.45rem;
     border: 1px solid var(--btn-line);

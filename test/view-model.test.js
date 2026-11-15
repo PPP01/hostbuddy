@@ -2,13 +2,19 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACTIONS,
+  CODE_MODES,
+  DEFAULT_SETTINGS,
   NARROW_QUERY,
+  actionMenuItems,
   aliasKey,
   effectiveView,
   endpointLabel,
   findHostInGroups,
+  folderMenuItems,
   hostActions,
   mountedHosts,
+  orderedCodeModes,
+  pathActions,
   resolveTheme,
   sameAlias
 } from '../ui/src/lib/viewModel.js';
@@ -47,14 +53,63 @@ describe('viewModel', () => {
   });
 
   it('hostActions', () => {
-    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'unmount']);
-    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'mount']);
+    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount']);
+    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'terminal', 'mount']);
+  });
+
+  it('pathActions', () => {
+    assert.deepEqual(pathActions({ mounted: true }), ['code', 'files', 'remote', 'terminal']);
+    assert.deepEqual(pathActions({ mounted: false }), ['remote', 'terminal']);
   });
 
   it('ACTIONS', () => {
-    assert.deepEqual(Object.keys(ACTIONS), ['code', 'files', 'remote', 'unmount', 'mount']);
+    assert.deepEqual(Object.keys(ACTIONS), ['code', 'files', 'remote', 'terminal', 'unmount', 'mount']);
     assert.equal(ACTIONS.unmount.icon, '⏏');
     assert.equal(ACTIONS.mount.title, 'Einhängen');
+    assert.deepEqual(ACTIONS.terminal, { icon: '>_', label: 'Terminal', title: 'Terminal öffnen' });
+  });
+
+  it('DEFAULT_SETTINGS hat genau die vier Schlüssel', () => {
+    assert.deepEqual(DEFAULT_SETTINGS, { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace' });
+  });
+
+  it('orderedCodeModes setzt den Standard nach vorn', () => {
+    assert.deepEqual(CODE_MODES.map((m) => m.value), ['replace', 'add', 'new']);
+    assert.deepEqual(orderedCodeModes('add').map((m) => m.value), ['add', 'replace', 'new']);
+    assert.deepEqual(orderedCodeModes('new').map((m) => m.value), ['new', 'replace', 'add']);
+    assert.deepEqual(orderedCodeModes('x'), CODE_MODES);
+    assert.equal(CODE_MODES[0].label, 'Im ssh-mounter-Fenster ersetzen');
+  });
+
+  it('actionMenuItems beschriftet und ruft run mit dem Schlüssel', () => {
+    const calls = [];
+    const items = actionMenuItems(['code', 'terminal'], (k) => calls.push(k));
+    assert.deepEqual(items.map((i) => i.label), ['Code', 'Terminal']);
+    items[1].onSelect();
+    assert.deepEqual(calls, ['terminal']);
+  });
+
+  it('folderMenuItems hängt den Favoriteneintrag an', () => {
+    const runs = [];
+    let toggled = 0;
+    const make = (host, isFavorite) =>
+      folderMenuItems({
+        host,
+        path: '/srv',
+        isFavorite,
+        run: (k) => runs.push(k),
+        toggleFavorite: () => toggled++
+      });
+    assert.deepEqual(make({ mounted: true }, false).map((i) => i.label), [
+      'Code', 'Dateien', 'Remote', 'Terminal', '★ Als Favorit setzen'
+    ]);
+    const unmounted = make({ mounted: false }, true);
+    assert.deepEqual(unmounted.map((i) => i.label), ['Remote', 'Terminal', '★ Als Favorit entfernen']);
+    unmounted[0].onSelect();
+    assert.deepEqual(runs, ['remote']);
+    assert.equal(toggled, 0);
+    unmounted[2].onSelect();
+    assert.equal(toggled, 1);
   });
 
   it('mountedHosts', () => {

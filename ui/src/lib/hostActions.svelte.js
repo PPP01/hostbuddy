@@ -3,14 +3,14 @@ import { aliasKey } from './viewModel.js';
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '' });
 
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
-export function createHostActions(api, onRefresh) {
+export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed } = {}) {
   const states = $state({});
 
   function stateFor(alias) {
     return states[aliasKey(alias)] ?? EMPTY;
   }
 
-  function call(alias, action) {
+  function call(alias, action, opts) {
     switch (action) {
       case 'mount':
         return api.mount(alias);
@@ -18,23 +18,36 @@ export function createHostActions(api, onRefresh) {
         return api.unmount(alias, false);
       case 'lazyUnmount':
         return api.unmount(alias, true);
+      case 'favorite':
+        return api.setFavorite(alias, opts.path, opts.favorite);
       case 'code':
       case 'files':
       case 'remote':
-        return api.open(alias, action);
+      case 'terminal':
+        return api.open(alias, action, { path: opts.path, mode: opts.mode });
       default:
         throw new Error(`Unbekannte Aktion: ${action}`);
     }
   }
 
-  async function run(alias, action) {
+  async function run(alias, action, opts = {}) {
     const key = aliasKey(alias);
     if (states[key]?.busy) return;
+    let callOpts = opts;
+    if (action === 'code') {
+      // `null` = abgebrochen, `undefined` = kein Modus; die Rückfrage läuft vor `busy`.
+      const mode = await askCodeMode?.(alias, opts.path ?? '');
+      if (mode === null) return;
+      if (states[key]?.busy) return;
+      callOpts = { ...opts, mode };
+    }
     states[key] = { ...EMPTY, busy: true };
     try {
-      const res = await call(alias, action);
+      if (action === 'code') onCodeOpenStarted?.();
+      const res = await call(alias, action, callOpts);
       states[key] = { ...EMPTY, busy: true, note: res?.note ?? '' };
     } catch (err) {
+      if (action === 'code') onCodeOpenFailed?.();
       const failedAction = action === 'unmount' || action === 'lazyUnmount' ? action : '';
       states[key] = {
         ...EMPTY,
