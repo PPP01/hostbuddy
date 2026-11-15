@@ -7,6 +7,8 @@
   import NewServerDialog from './lib/NewServerDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
+  import ContextMenu from './lib/ContextMenu.svelte';
+  import { closeContextMenu } from './lib/contextMenu.svelte.js';
 
   const api = createApi();
 
@@ -130,6 +132,14 @@
   });
 </script>
 
+<!-- Das Browser-Kontextmenü erscheint nie. Elemente mit eigenem Menü haben vorher mit stopPropagation übernommen. -->
+<svelte:window
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    closeContextMenu();
+  }}
+/>
+
 <main>
   <header class="topbar">
     <h1>ssh-mounter</h1>
@@ -231,6 +241,8 @@
     onClose={() => (showNewServer = false)}
     onCreated={refresh}
   />
+
+  <ContextMenu />
 </main>
 
 <style>
