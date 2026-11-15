@@ -4,7 +4,8 @@ import { normalizeRemotePath } from './state.js';
 
 export const MAX_ENTRIES = 500;
 
-const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new'];
+// -n: Standardeingabe von /dev/null, damit ssh nie auf Eingaben wartet.
+const SSH_OPTIONS = ['-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new'];
 const BUFFER_LIMIT_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 // Steuerzeichen (C0, DEL, C1) und das Ersatzzeichen für nicht als UTF-8 lesbare Bytes.
 const BAD_NAME_RE = /[\p{Cc}�/\\]/u;
@@ -15,13 +16,18 @@ function makeRemoteError(code, message) {
   return err;
 }
 
+// Skript für eine POSIX-/BusyBox-ash-Shell: wechselt in den Ordner $1 (Exit-Code 3, wenn das scheitert) und
+// gibt alle Unterordner NUL-getrennt aus. Der Pfad kommt als Positionsparameter und steht nie im Skripttext;
+// das Skript enthält kein einfaches Anführungszeichen, damit die einzige Maskierungsebene unten genügt.
+export const LIST_SCRIPT =
+  'cd -- "$1" 2>/dev/null || exit 3; for d in * .[!.]* ..?*; do [ -d "$d" ] && printf "%s\\0" "$d"; done; exit 0';
+
 /**
- * Shell-Befehl (POSIX sh und BusyBox ash) für die entfernte Seite: wechselt in den Ordner
- * (Exit-Code 3, wenn das scheitert) und gibt alle Unterordner NUL-getrennt aus.
+ * Befehlszeile für ssh: ein Argument, das jede Login-Shell des Servers gleich liest (nur eine
+ * Maskierungsebene je Wert, keine verschachtelte Maskierung).
  */
-export function buildListCommand(remotePath) {
-  const q = shellQuote(remotePath);
-  return `cd -- ${q} 2>/dev/null || exit 3; for d in * .[!.]* ..?*; do [ -d "$d" ] && printf '%s\\0' "$d"; done; exit 0`;
+export function buildRemoteCommand(remotePath) {
+  return `sh -c ${shellQuote(LIST_SCRIPT)} sh ${shellQuote(remotePath)}`;
 }
 
 function classifyFailure(res) {
@@ -62,8 +68,7 @@ export function createRemote({ run = defaultRun, timeoutMs = 10000 } = {}) {
   const tails = new Map();
 
   async function listOnce(alias, parent) {
-    // Als ein Argument mit »sh -c«, damit auch zsh, fish oder csh als Login-Shell den Befehl nicht selbst auslegen.
-    const res = await run('ssh', [...SSH_OPTIONS, '--', alias, `sh -c ${shellQuote(buildListCommand(parent))}`], { timeoutMs });
+    const res = await run('ssh', [...SSH_OPTIONS, '--', alias, buildRemoteCommand(parent)], { timeoutMs });
     let bufferHit = false;
     if (res.spawnError === BUFFER_LIMIT_CODE && !res.timedOut) {
       bufferHit = true;

@@ -3,24 +3,33 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { buildListCommand, createRemote, MAX_ENTRIES } from '../server/remote.js';
-import { shellQuote } from '../server/shell.js';
+import { LIST_SCRIPT, buildRemoteCommand, createRemote, MAX_ENTRIES } from '../server/remote.js';
 import { makeTempHome } from './helpers.js';
 
-const SSH_OPTS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new'];
+const SSH_OPTS = ['-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new'];
 
-function listWith(shell, cwdPath) {
-  const out = execFileSync(shell[0], [...shell.slice(1), buildListCommand(cwdPath)], { encoding: 'utf8' });
-  return out.split('\0').filter(Boolean).sort();
+const DANGEROUS = ["x';id;'", "a'(id)'b", "it's $x", '-n', 'mit leer', '`y` "z"; -w'];
+
+// Führt das Skript direkt (Positionsparameter) und die komplette ssh-Befehlszeile über die jeweilige Shell aus.
+function runVariants(shell, cwdPath) {
+  const direct = spawnSync(shell[0], [...shell.slice(1), LIST_SCRIPT, 'sh', cwdPath]);
+  const wrapped = spawnSync(shell[0], [...shell.slice(1), buildRemoteCommand(cwdPath)]);
+  return [direct, wrapped];
 }
+
+const names = (res) => res.stdout.toString('utf8').split('\0').filter(Boolean).sort();
 
 const shells = [['sh', '-c']];
 if (fs.existsSync('/usr/bin/busybox')) shells.push(['/usr/bin/busybox', 'sh', '-c']);
 
+test('LIST_SCRIPT enthält kein einfaches Anführungszeichen', () => {
+  assert.ok(!LIST_SCRIPT.includes("'"));
+});
+
 for (const shell of shells) {
   const label = shell[0] === 'sh' ? 'sh' : 'busybox sh';
 
-  test(`buildListCommand (${label}): listet Ordner und Symlinks auf Ordner, auch versteckte`, () => {
+  test(`Listenbefehl (${label}): Ordner und Symlinks auf Ordner, auch versteckte`, () => {
     const { home, cleanup } = makeTempHome();
     try {
       for (const d of ['a', '.versteckt', 'mit leer', '-strich', '..punkte']) {
@@ -28,40 +37,55 @@ for (const shell of shells) {
       }
       fs.writeFileSync(path.join(home, 'datei'), 'x');
       fs.symlinkSync('a', path.join(home, 'link'));
-      assert.deepEqual(listWith(shell, home), ['-strich', '.versteckt', '..punkte', 'a', 'link', 'mit leer'].sort());
+      for (const res of runVariants(shell, home)) {
+        assert.equal(res.status, 0);
+        assert.deepEqual(names(res), ['-strich', '.versteckt', '..punkte', 'a', 'link', 'mit leer'].sort());
+      }
     } finally {
       cleanup();
     }
   });
 
-  test(`buildListCommand (${label}): Pfad mit Sonderzeichen wird maskiert`, () => {
+  for (const bad of DANGEROUS) {
+    test(`Listenbefehl (${label}): Pfadname ${JSON.stringify(bad)} liefert genau den Unterordner`, () => {
+      const { home, cleanup } = makeTempHome();
+      try {
+        const dir = path.join(home, bad);
+        fs.mkdirSync(path.join(dir, 'kind'), { recursive: true });
+        for (const res of runVariants(shell, dir)) {
+          assert.equal(res.status, 0);
+          assert.deepEqual(names(res), ['kind']);
+        }
+        // Ein Unterordner mit gefährlichem Namen erscheint nur als Name.
+        fs.mkdirSync(path.join(dir, bad));
+        for (const res of runVariants(shell, dir)) {
+          assert.deepEqual(names(res), [bad, 'kind'].sort());
+        }
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
+  test(`Listenbefehl (${label}): fehlender Pfad endet mit Exit-Code 3`, () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const dir = path.join(home, "it's $x `y` \"z\"; -w");
-      fs.mkdirSync(path.join(dir, 'kind'), { recursive: true });
-      assert.deepEqual(listWith(shell, dir), ['kind']);
+      for (const res of runVariants(shell, path.join(home, 'gibt-es-nicht'))) {
+        assert.equal(res.status, 3);
+        assert.equal(res.stdout.length, 0);
+      }
     } finally {
       cleanup();
     }
   });
 
-  test(`buildListCommand (${label}): fehlender Pfad endet mit Exit-Code 3`, () => {
+  test(`Listenbefehl (${label}): leerer Ordner liefert nichts und Exit-Code 0`, () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const res = spawnSync(shell[0], [...shell.slice(1), buildListCommand(path.join(home, 'gibt-es-nicht'))]);
-      assert.equal(res.status, 3);
-      assert.equal(res.stdout.length, 0);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test(`buildListCommand (${label}): leerer Ordner liefert nichts und Exit-Code 0`, () => {
-    const { home, cleanup } = makeTempHome();
-    try {
-      const res = spawnSync(shell[0], [...shell.slice(1), buildListCommand(home)]);
-      assert.equal(res.status, 0);
-      assert.equal(res.stdout.length, 0);
+      for (const res of runVariants(shell, home)) {
+        assert.equal(res.status, 0);
+        assert.equal(res.stdout.length, 0);
+      }
     } finally {
       cleanup();
     }
@@ -86,7 +110,7 @@ test('listDirs: genauer Argumentvektor', async () => {
   await remote.listDirs('web1', '/srv/app/');
   assert.equal(run.calls.length, 1);
   assert.equal(run.calls[0].cmd, 'ssh');
-  assert.deepEqual(run.calls[0].args, [...SSH_OPTS, '--', 'web1', `sh -c ${shellQuote(buildListCommand('/srv/app'))}`]);
+  assert.deepEqual(run.calls[0].args, [...SSH_OPTS, '--', 'web1', buildRemoteCommand('/srv/app')]);
   assert.equal(run.calls[0].opts.timeoutMs, 1234);
 });
 
