@@ -170,6 +170,27 @@ describe('server/index.js Migration', () => {
   });
 });
 
+describe('server/index.js Migrationsfehler', () => {
+  it('startet trotz nicht schreibbarem Zustandsordner und warnt auf stderr', async (t) => {
+    if (process.getuid?.() === 0) return t.skip('root ignoriert Dateirechte');
+    const { home, cleanup } = makeTempHome();
+    const dir = path.join(home, '.config', 'ssh-mounter');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ seeded: true, groups: [], hostGroup: {}, defaultPath: { a: '/x' } }), 'utf8');
+    fs.chmodSync(dir, 0o500);
+    const srv = startServer(home);
+    try {
+      await srv.ready;
+      assert.match(srv.getStderr(), /Hinweis: state\.json konnte nicht migriert werden: /);
+    } finally {
+      srv.child.kill('SIGKILL');
+      await srv.exited;
+      fs.chmodSync(dir, 0o700);
+      cleanup();
+    }
+  });
+});
+
 describe('procMountsReader', () => {
   it('liefert ohne SSM_PROC_MOUNTS undefined', () => {
     assert.equal(procMountsReader({}), undefined);

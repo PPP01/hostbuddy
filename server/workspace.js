@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const MODES = ['replace', 'add', 'new'];
+export const MODES = ['replace', 'add', 'new'];
 
 function invalid(message) {
   const err = new Error(message);

@@ -57,7 +57,7 @@ function makeHarness(overrides = {}) {
     remote: {
       listDirs: async (alias, p) => {
         browseCalls.push({ alias, p });
-        if (normalizeRemotePath(p ?? '') === null) throw Object.assign(new Error('Ungültiger Pfad.'), { code: 'INVALID_PATH' });
+        if (normalizeRemotePath(p) === null) throw Object.assign(new Error('Ungültiger Pfad.'), { code: 'INVALID_PATH' });
         if (overrides.browseError) throw overrides.browseError;
         return { path: p || '/', dirs: [{ name: 'etc', path: '/etc' }], truncated: false };
       }
@@ -580,7 +580,14 @@ describe('HTTP-Schnittstelle', () => {
       assert.equal(bad.status, 400);
       assert.equal((await bad.json()).code, 'INVALID_PATH');
       assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'remote', path: 'rel' })).status, 400);
-      assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'xyz' })).status, 400);
+      const badKind = await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'xyz' });
+      assert.equal(badKind.status, 400);
+      assert.equal((await badKind.json()).code, 'INVALID_KIND');
+      for (const route of ['/api/open', '/api/browse']) {
+        const r = await postJson(baseUrl, cookie, route, { alias: 'docker1', kind: 'terminal', path: null });
+        assert.equal(r.status, 400, route);
+        assert.equal((await r.json()).code, 'INVALID_PATH');
+      }
       assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'gibtsnicht', kind: 'terminal' })).status, 404);
       assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal' }, {})).status, 403);
       assert.equal(h.openCalls.length, 4);

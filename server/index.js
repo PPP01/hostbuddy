@@ -67,7 +67,12 @@ export function main() {
   const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
 
   // Alte Zustandsdatei (defaultPath) vor dem Start auf das Favoriten-Format umschreiben.
-  migrateStateFile(statePath);
+  try {
+    migrateStateFile(statePath);
+  } catch (err) {
+    // loadState migriert beim Lesen ohnehin; der Start soll daran nicht scheitern.
+    process.stderr.write(`Hinweis: state.json konnte nicht migriert werden: ${err?.message ?? err}\n`);
+  }
 
   const bootstrapToken = crypto.randomBytes(32).toString('hex');
 

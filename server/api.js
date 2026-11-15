@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveOpenPath } from './mounts.js';
+import { MODES as OPEN_MODES } from './workspace.js';
 import { ALIAS_RE, validateNewHost } from './sshconfig.js';
 import {
   normalizeRemotePath,
@@ -82,8 +83,6 @@ function mapMountErrorStatus(code) {
   if (code === 'TIMEOUT') return 504;
   return 502;
 }
-
-const OPEN_MODES = ['replace', 'add', 'new'];
 
 function mapBrowseErrorStatus(code) {
   if (code === 'INVALID_PATH') return 400;
@@ -340,7 +339,7 @@ export function createApp(deps) {
         return;
       }
       try {
-        const result = await remote.listDirs(host.alias, body.path ?? '');
+        const result = await remote.listDirs(host.alias, body.path === undefined ? '' : body.path);
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, mapBrowseErrorStatus(err.code), { error: err.message, code: err.code });
@@ -355,7 +354,7 @@ export function createApp(deps) {
         return;
       }
 
-      const remotePath = body.path === undefined || body.path === null ? '' : normalizeRemotePath(body.path);
+      const remotePath = body.path === undefined ? '' : normalizeRemotePath(body.path);
       if (remotePath === null) {
         sendJson(res, 400, { error: 'Ungültiger Pfad.', code: 'INVALID_PATH' });
         return;
@@ -363,7 +362,7 @@ export function createApp(deps) {
 
       const kind = body.kind;
       if (kind !== 'code' && kind !== 'files' && kind !== 'remote' && kind !== 'terminal') {
-        sendJson(res, 400, { error: 'Ungültige Öffnen-Art.' });
+        sendJson(res, 400, { error: 'Ungültige Öffnen-Art.', code: 'INVALID_KIND' });
         return;
       }
 
