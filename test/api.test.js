@@ -25,6 +25,7 @@ function makeHarness(overrides = {}) {
   const addCalls = [];
   const workspaceCalls = [];
   const browseCalls = [];
+  const smbCalls = [];
   let codeOpened = false;
 
   const deps = {
@@ -61,6 +62,14 @@ function makeHarness(overrides = {}) {
         if (overrides.browseError) throw overrides.browseError;
         return { path: p || '/', dirs: [{ name: 'etc', path: '/etc' }], truncated: false };
       }
+    },
+    smb: {
+      list: () => { smbCalls.push({ fn: 'list' }); return []; },
+      mount: async (a) => { smbCalls.push({ fn: 'mount', ...a }); return { host: a.host, share: a.share, mountpoint: `/g/${a.host}/${a.share}` }; },
+      unmount: async (a) => { smbCalls.push({ fn: 'unmount', ...a }); },
+      listShares: async (a) => { smbCalls.push({ fn: 'listShares', ...a }); return ['daten']; },
+      cachedShares: () => [],
+      ...overrides.smb
     },
     loadHosts: () => overrides.hostsResult ?? {
       hosts: [{ alias: 'docker1', hostName: '10.0.0.1', sourceFile: 'c' }],
@@ -100,6 +109,7 @@ function makeHarness(overrides = {}) {
     addCalls,
     workspaceCalls,
     browseCalls,
+    smbCalls,
     getSaveCalls: () => saveCalls,
     getState: () => state,
     async start() {
@@ -971,5 +981,173 @@ describe('HTTP-Schnittstelle', () => {
     } finally {
       await h.stop();
     }
+  });
+});
+
+describe('SMB-Routen', () => {
+  const SMB_STATE = (smb = [{ host: 'nas', user: 'alt', domain: 'WG' }]) => ({
+    seeded: true, groups: [], hostGroup: {}, favorites: {}, smb
+  });
+
+  async function withHarness(overrides, fn) {
+    const h = makeHarness({ initialState: SMB_STATE(), ...overrides });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const post = (route, body, headers = { 'X-SSM': '1' }) =>
+        fetch(`${baseUrl}${route}`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(body)
+        });
+      const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+      await fn({ h, post, get });
+    } finally {
+      await h.stop();
+    }
+  }
+
+  const smbErr = (code, message = 'Fehler') => Object.assign(new Error(message), { code });
+
+  it('GET /api/smb liefert leere Liste ohne Server', async () => {
+    await withHarness({ initialState: SMB_STATE([]) }, async ({ get }) => {
+      const res = await get('/api/smb');
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { servers: [] });
+    });
+  });
+
+  it('GET /api/smb zeigt eingehängte Freigaben', async () => {
+    const smb = {
+      list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/x' }]
+    };
+    await withHarness({ smb }, async ({ get }) => {
+      const data = await (await get('/api/smb')).json();
+      assert.equal(data.servers[0].host, 'nas');
+      assert.equal(data.servers[0].shares[0].name, 'daten');
+      assert.equal(data.servers[0].shares[0].mounted, true);
+    });
+  });
+
+  it('GET /api/smb scheitert nie, wenn smb.list wirft', async () => {
+    const smb = { list: () => { throw new Error('kaputt'); } };
+    await withHarness({ smb }, async ({ get }) => {
+      const res = await get('/api/smb');
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.deepEqual(data.servers, []);
+      assert.ok(data.error);
+      assert.equal((await get('/api/hosts')).status, 200);
+    });
+  });
+
+  it('POST /api/smb/servers legt an, lehnt Duplikate und fehlenden X-SSM ab', async () => {
+    await withHarness({ initialState: SMB_STATE([]) }, async ({ post, get }) => {
+      const ok = await post('/api/smb/servers', { host: 'nas', user: 'u' });
+      assert.equal(ok.status, 200);
+      assert.deepEqual(await ok.json(), { ok: true });
+      assert.equal((await (await get('/api/smb')).json()).servers[0].host, 'nas');
+      const dup = await post('/api/smb/servers', { host: 'NAS' });
+      assert.equal(dup.status, 400);
+      assert.equal((await dup.json()).code, 'DUPLICATE');
+      assert.equal((await post('/api/smb/servers', { host: 'bad host' })).status, 400);
+      assert.equal((await post('/api/smb/servers', { host: 'x' }, {})).status, 403);
+    });
+  });
+
+  it('POST /api/smb/servers/delete entfernt, ohne auszuhängen', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 200);
+      assert.deepEqual(h.getState().smb, []);
+      assert.equal(h.smbCalls.filter((c) => c.fn === 'unmount').length, 0);
+      assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 404);
+    });
+  });
+
+  it('ordnet SMB-Fehler HTTP-Status zu', async () => {
+    const table = [
+      ['AUTH_REQUIRED', 401], ['AUTH_FAILED', 401], ['UNREACHABLE', 502],
+      ['TIMEOUT', 504], ['MOUNT_FAILED', 502], ['INVALID', 400], ['SONST', 502]
+    ];
+    for (const [code, status] of table) {
+      const smb = { mount: async () => { throw smbErr(code); } };
+      await withHarness({ smb }, async ({ post }) => {
+        const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+        assert.equal(res.status, status, code);
+        assert.equal((await res.json()).code, code);
+      });
+    }
+  });
+
+  it('mount mit unbekanntem Host: 404 ohne Aufruf', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'fremd', share: 'daten' });
+      assert.equal(res.status, 404);
+      assert.equal(h.smbCalls.length, 0);
+    });
+  });
+
+  it('mount speichert Benutzer, ergänzt die Domain und gibt kein Passwort zurück', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu', password: 'geheim-pw' });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.equal(JSON.parse(text).ok, true);
+      assert.ok(!text.includes('geheim-pw'));
+      assert.ok(!text.includes('password'));
+      assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'neu', domain: 'WG' }]);
+      assert.ok(!JSON.stringify(h.getState()).includes('geheim-pw'));
+      assert.ok(!JSON.stringify(h.getState()).includes('password'));
+      assert.equal(h.smbCalls.find((c) => c.fn === 'mount').password, 'geheim-pw');
+    });
+  });
+
+  it('mount ohne user/domain im Body ändert den Server nicht', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+      assert.equal(h.getSaveCalls(), 0);
+    });
+  });
+
+  it('shares nutzt gespeicherte Zugangsdaten und liefert die Liste', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/shares', { host: 'nas', password: 'pw-x' });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.deepEqual(JSON.parse(text), { ok: true, shares: ['daten'] });
+      assert.ok(!text.includes('pw-x'));
+      const call = h.smbCalls.find((c) => c.fn === 'listShares');
+      assert.equal(call.user, 'alt');
+      assert.equal(call.domain, 'WG');
+      assert.equal(call.password, 'pw-x');
+      assert.equal((await post('/api/smb/shares', { host: 'fremd' })).status, 404);
+    });
+  });
+
+  it('unmount reicht an smb weiter und bildet NOT_MOUNTED auf 409 ab', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      assert.equal((await post('/api/smb/unmount', { host: 'nas', share: 'daten' })).status, 200);
+      assert.equal(h.smbCalls.filter((c) => c.fn === 'unmount').length, 1);
+    });
+    const smb = { unmount: async () => { throw smbErr('NOT_MOUNTED'); } };
+    await withHarness({ smb }, async ({ post }) => {
+      const res = await post('/api/smb/unmount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'NOT_MOUNTED');
+    });
+  });
+
+  it('open öffnet den Mountpoint im Dateimanager oder meldet 409', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/open', { host: 'nas', share: 'DATEN' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, path: '/g/mp' });
+      assert.deepEqual(h.openCalls, [{ kind: 'files', p: '/g/mp' }]);
+      const miss = await post('/api/smb/open', { host: 'nas', share: 'andere' });
+      assert.equal(miss.status, 409);
+      assert.equal((await miss.json()).code, 'NOT_MOUNTED');
+      assert.equal((await post('/api/smb/open', { host: 'fremd', share: 'daten' })).status, 404);
+    });
   });
 });

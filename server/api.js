@@ -15,8 +15,12 @@ import {
   setFavorite,
   setSettings,
   setGroupCollapsed,
-  buildView
+  buildView,
+  addSmbServer,
+  updateSmbServer,
+  removeSmbServer
 } from './state.js';
+import { buildSmbView } from './smb.js';
 
 const AUTH_MAX_BYTES = 4 * 1024;
 const JSON_MAX_BYTES = 64 * 1024;
@@ -96,10 +100,10 @@ function mapConfigErrorStatus(code) {
   return 409;
 }
 
-const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE']);
+const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER']);
 
 function mapStateErrorStatus(code) {
-  if (code === 'UNKNOWN_GROUP') return 404;
+  if (code === 'UNKNOWN_GROUP' || code === 'UNKNOWN_SERVER') return 404;
   if (code === 'LAYOUT_STALE') return 409;
   return 400;
 }
@@ -108,6 +112,18 @@ function mapStateErrorStatus(code) {
 function sendStateError(res, err) {
   const status = STATE_ERROR_CODES.has(err.code) ? mapStateErrorStatus(err.code) : 500;
   sendJson(res, status, { error: err.message, code: err.code });
+}
+
+function mapSmbErrorStatus(code) {
+  switch (code) {
+    case 'INVALID': return 400;
+    case 'UNKNOWN_SERVER': return 404;
+    case 'AUTH_REQUIRED':
+    case 'AUTH_FAILED': return 401;
+    case 'NOT_MOUNTED': return 409;
+    case 'TIMEOUT': return 504;
+    default: return 502;
+  }
 }
 
 /**
@@ -120,6 +136,7 @@ export function createApp(deps) {
     launcher,
     workspace,
     remote,
+    smb,
     loadHosts,
     addHost,
     stateStore,
@@ -164,6 +181,21 @@ export function createApp(deps) {
     } catch (err) {
       sendStateError(res, err);
     }
+  }
+
+  function sendSmbError(res, err) {
+    sendJson(res, mapSmbErrorStatus(err.code), { error: err.message, code: err.code });
+  }
+
+  // Gespeicherten SMB-Server suchen; sonst 404 senden und null liefern.
+  function requireSmbServer(res, host) {
+    const lower = typeof host === 'string' ? host.toLowerCase() : null;
+    const server = lower === null ? undefined : (stateStore.load().smb ?? []).find((s) => s.host.toLowerCase() === lower);
+    if (!server) {
+      sendJson(res, 404, { error: 'Unbekannter SMB-Server.', code: 'UNKNOWN_SERVER' });
+      return null;
+    }
+    return server;
   }
 
   const routes = new Map([
@@ -334,6 +366,97 @@ export function createApp(deps) {
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, mapBrowseErrorStatus(err.code), { error: err.message, code: err.code });
+      }
+    }],
+
+    ['GET /api/smb', async (_req, res) => {
+      try {
+        const state = stateStore.load();
+        sendJson(res, 200, buildSmbView(state.smb ?? [], smb.list(), (h) => smb.cachedShares(h)));
+      } catch (err) {
+        sendJson(res, 200, { servers: [], error: err?.message || 'SMB-Status nicht lesbar.' });
+      }
+    }],
+
+    ['POST /api/smb/servers', async (_req, res, body) => {
+      mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
+    }],
+
+    ['POST /api/smb/servers/delete', async (_req, res, body) => {
+      mutateStateLocal(res, (s) => removeSmbServer(s, body.host));
+    }],
+
+    ['POST /api/smb/shares', async (_req, res, body) => {
+      const server = requireSmbServer(res, body.host);
+      if (!server) return;
+      try {
+        const shares = await smb.listShares({
+          host: server.host,
+          user: body.user ?? server.user,
+          domain: body.domain ?? server.domain,
+          password: body.password
+        });
+        sendJson(res, 200, { ok: true, shares });
+      } catch (err) {
+        sendSmbError(res, err);
+      }
+    }],
+
+    ['POST /api/smb/mount', async (_req, res, body) => {
+      const server = requireSmbServer(res, body.host);
+      if (!server) return;
+      let mount;
+      try {
+        mount = await smb.mount({
+          host: server.host,
+          share: body.share,
+          user: body.user ?? server.user,
+          domain: body.domain ?? server.domain,
+          password: body.password
+        });
+      } catch (err) {
+        sendSmbError(res, err);
+        return;
+      }
+      // Neue Zugangsdaten (ohne Passwort) nach erfolgreichem Einhängen merken.
+      if (body.user !== undefined || body.domain !== undefined) {
+        try {
+          stateStore.save(updateSmbServer(stateStore.load(), server.host, {
+            user: body.user ?? server.user,
+            domain: body.domain ?? server.domain
+          }));
+        } catch {
+          // Die Freigabe ist eingehängt; das Merken der Zugangsdaten ist nachrangig.
+        }
+      }
+      sendJson(res, 200, { ok: true, mount });
+    }],
+
+    ['POST /api/smb/unmount', async (_req, res, body) => {
+      try {
+        await smb.unmount({ host: body.host, share: body.share });
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendSmbError(res, err);
+      }
+    }],
+
+    ['POST /api/smb/open', async (_req, res, body) => {
+      const server = requireSmbServer(res, body.host);
+      if (!server) return;
+      const share = typeof body.share === 'string' ? body.share.toLowerCase() : null;
+      const mounted = smb.list().find(
+        (m) => m.host.toLowerCase() === server.host.toLowerCase() && m.share.toLowerCase() === share
+      );
+      if (!mounted) {
+        sendJson(res, 409, { error: 'Freigabe ist nicht eingehängt.', code: 'NOT_MOUNTED' });
+        return;
+      }
+      try {
+        await launcher.openInFileManager(mounted.mountpoint);
+        sendJson(res, 200, { ok: true, path: mounted.mountpoint });
+      } catch (err) {
+        sendJson(res, 500, { error: err.message });
       }
     }],
 

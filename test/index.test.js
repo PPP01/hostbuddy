@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { pathExists, procMountsNotice, procMountsReader } from '../server/index.js';
+import { gvfsDirNotice, pathExists, procMountsNotice, procMountsReader } from '../server/index.js';
 
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {
@@ -220,6 +220,19 @@ describe('procMountsNotice', () => {
     const msg = procMountsNotice({ SSM_PROC_MOUNTS: '/tmp/x/proc' });
     assert.match(msg, /SSM_PROC_MOUNTS aktiv/);
     assert.match(msg, /\/tmp\/x\/proc/);
+    assert.ok(msg.endsWith('\n'));
+  });
+});
+
+describe('gvfsDirNotice', () => {
+  it('ist ohne SSM_GVFS_DIR leer', () => {
+    assert.equal(gvfsDirNotice({}), '');
+  });
+
+  it('nennt den umgelenkten Ordner', () => {
+    const msg = gvfsDirNotice({ SSM_GVFS_DIR: '/tmp/x/gvfs' });
+    assert.match(msg, /SSM_GVFS_DIR aktiv/);
+    assert.match(msg, /\/tmp\/x\/gvfs/);
     assert.ok(msg.endsWith('\n'));
   });
 });
