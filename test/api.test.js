@@ -1150,4 +1150,84 @@ describe('SMB-Routen', () => {
       assert.equal((await post('/api/smb/open', { host: 'fremd', share: 'daten' })).status, 404);
     });
   });
+
+  it('meldet ein Speicherproblem nach erfolgreichem Mount per note', async () => {
+    await withHarness({ saveError: new Error('Platte voll') }, async ({ post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu' });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.equal(data.ok, true);
+      assert.equal(data.note, 'Zugangsdaten konnten nicht gespeichert werden.');
+    });
+  });
+
+  it('speichert Zugangsdaten nicht, wenn die Freigabe schon eingehängt war', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu' });
+      assert.equal(res.status, 200);
+      assert.equal(h.getSaveCalls(), 0);
+      assert.equal(h.getState().smb[0].user, 'alt');
+    });
+  });
+
+  it('mount ohne user/domain nutzt die gespeicherten Werte', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 200);
+      const call = h.smbCalls.find((c) => c.fn === 'mount');
+      assert.equal(call.user, 'alt');
+      assert.equal(call.domain, 'WG');
+    });
+  });
+
+  it('mount nur mit domain behält den gespeicherten Benutzer', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/smb/mount', { host: 'nas', share: 'daten', domain: 'NEU' });
+      assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'alt', domain: 'NEU' }]);
+    });
+  });
+
+  it('shares mit AUTH_REQUIRED liefert 401', async () => {
+    const smb = { listShares: async () => { throw smbErr('AUTH_REQUIRED'); } };
+    await withHarness({ smb }, async ({ post }) => {
+      const res = await post('/api/smb/shares', { host: 'nas' });
+      assert.equal(res.status, 401);
+      assert.equal((await res.json()).code, 'AUTH_REQUIRED');
+    });
+  });
+
+  it('weist falsche Typen für host und password ab', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      assert.equal((await post('/api/smb/mount', { host: 123, share: 'daten' })).status, 404);
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', password: 123 });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).code, 'INVALID');
+      const res2 = await post('/api/smb/shares', { host: 'nas', password: 123 });
+      assert.equal(res2.status, 400);
+      assert.equal(h.smbCalls.length, 0);
+    });
+  });
+
+});
+
+describe('JSON-Fehlertext', () => {
+  it('zitiert bei ungültigem JSON den Body nicht', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const res = await fetch(`${baseUrl}/api/smb/mount`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-SSM': '1' },
+        body: '{"password":geheim-pw}'
+      });
+      assert.equal(res.status, 400);
+      const text = await res.text();
+      assert.ok(!text.includes('geheim-pw'));
+      assert.equal(JSON.parse(text).error, 'Ungültiges JSON.');
+    } finally {
+      await h.stop();
+    }
+  });
 });

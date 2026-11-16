@@ -229,6 +229,10 @@ describe('gvfsDirNotice', () => {
     assert.equal(gvfsDirNotice({}), '');
   });
 
+  it('behandelt einen leeren Wert wie nicht gesetzt', () => {
+    assert.equal(gvfsDirNotice({ SSM_GVFS_DIR: '' }), '');
+  });
+
   it('nennt den umgelenkten Ordner', () => {
     const msg = gvfsDirNotice({ SSM_GVFS_DIR: '/tmp/x/gvfs' });
     assert.match(msg, /SSM_GVFS_DIR aktiv/);

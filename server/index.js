@@ -140,7 +140,7 @@ export function main() {
 
     const launcher = createLauncher();
     const smb = createSmb({
-      gvfsDir: process.env.SSM_GVFS_DIR ?? gvfsDirFromEnv(),
+      gvfsDir: process.env.SSM_GVFS_DIR || gvfsDirFromEnv(),
       probe: process.env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe
     });
     appHandler = createApp({

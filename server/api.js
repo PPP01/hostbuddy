@@ -187,6 +187,12 @@ export function createApp(deps) {
     sendJson(res, mapSmbErrorStatus(err.code), { error: err.message, code: err.code });
   }
 
+  function passwordTypeOk(res, body) {
+    if (body.password === undefined || typeof body.password === 'string') return true;
+    sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+    return false;
+  }
+
   // Gespeicherten SMB-Server suchen; sonst 404 senden und null liefern.
   function requireSmbServer(res, host) {
     const lower = typeof host === 'string' ? host.toLowerCase() : null;
@@ -389,6 +395,7 @@ export function createApp(deps) {
     ['POST /api/smb/shares', async (_req, res, body) => {
       const server = requireSmbServer(res, body.host);
       if (!server) return;
+      if (!passwordTypeOk(res, body)) return;
       try {
         const shares = await smb.listShares({
           host: server.host,
@@ -405,6 +412,11 @@ export function createApp(deps) {
     ['POST /api/smb/mount', async (_req, res, body) => {
       const server = requireSmbServer(res, body.host);
       if (!server) return;
+      if (!passwordTypeOk(res, body)) return;
+      const wasMounted = smb.list().some(
+        (m) => m.host.toLowerCase() === server.host.toLowerCase() &&
+          typeof body.share === 'string' && m.share.toLowerCase() === body.share.toLowerCase()
+      );
       let mount;
       try {
         mount = await smb.mount({
@@ -419,17 +431,19 @@ export function createApp(deps) {
         return;
       }
       // Neue Zugangsdaten (ohne Passwort) nach erfolgreichem Einhängen merken.
-      if (body.user !== undefined || body.domain !== undefined) {
+      let note;
+      if (!wasMounted && (body.user !== undefined || body.domain !== undefined)) {
         try {
           stateStore.save(updateSmbServer(stateStore.load(), server.host, {
             user: body.user ?? server.user,
             domain: body.domain ?? server.domain
           }));
-        } catch {
-          // Die Freigabe ist eingehängt; das Merken der Zugangsdaten ist nachrangig.
+        } catch (err) {
+          // Server parallel gelöscht: nichts zu merken. Sonst dem Nutzer Bescheid geben.
+          if (err?.code !== 'UNKNOWN_SERVER') note = 'Zugangsdaten konnten nicht gespeichert werden.';
         }
       }
-      sendJson(res, 200, { ok: true, mount });
+      sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
     }],
 
     ['POST /api/smb/unmount', async (_req, res, body) => {
@@ -589,7 +603,13 @@ export function createApp(deps) {
       if (method === 'POST' && urlPath.startsWith('/api/')) {
         try {
           const raw = await readBodyText(req, JSON_MAX_BYTES);
-          body = raw ? JSON.parse(raw) : {};
+          try {
+            body = raw ? JSON.parse(raw) : {};
+          } catch {
+            // Die Node-Meldung zitiert Teile des Bodys (ggf. ein Passwort).
+            sendJson(res, 400, { error: 'Ungültiges JSON.' });
+            return;
+          }
           if (!body || typeof body !== 'object' || Array.isArray(body)) {
             sendJson(res, 400, { error: 'JSON-Objekt erwartet.' });
             return;
