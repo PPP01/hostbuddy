@@ -17,7 +17,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <h2 oncontextmenu={hostMenu}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    {host.alias}
+    {host.title ?? host.alias}
   </h2>
   <p class="endpoint">{endpointLabel(host)}</p>
   {#if host.mounted}
@@ -26,13 +26,15 @@
   <div class="actions">
     <HostActions {host} {actions} {buttonStyle} />
   </div>
-  <section class="favorites">
-    <h3>Favoriten</h3>
-    <FavoriteList {host} {actions} {buttonStyle} {disabled} />
-    {#key host.alias}
-      <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
-    {/key}
-  </section>
+  {#if host.kind !== 'smb'}
+    <section class="favorites">
+      <h3>Favoriten</h3>
+      <FavoriteList {host} {actions} {buttonStyle} {disabled} />
+      {#key host.alias}
+        <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
+      {/key}
+    </section>
+  {/if}
 </div>
 
 <style>

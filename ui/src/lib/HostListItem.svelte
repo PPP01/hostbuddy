@@ -2,7 +2,7 @@
   import { ACTIONS, actionMenuItems, hostActions } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
 
-  let { host, selected = false, actions, onSelect, handle } = $props();
+  let { host, label, selected = false, actions, onSelect, handle } = $props();
 
   const st = $derived(actions.stateFor(host.alias));
   const hasError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
@@ -29,7 +29,7 @@
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    <span class="alias">{host.alias}</span>
+    <span class="alias">{label ?? host.alias}</span>
     {#if hasError}
       <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
     {/if}

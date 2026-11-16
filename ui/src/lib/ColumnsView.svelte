@@ -1,9 +1,10 @@
 <script>
-  import { mountedHosts, findHostInGroups, sameAlias } from './viewModel.js';
+  import { mountedAll, findEntry, sameAlias } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
   import HostListItem from './HostListItem.svelte';
   import HostPanel from './HostPanel.svelte';
+  import SmbGroup from './SmbGroup.svelte';
 
   let {
     view,
@@ -14,11 +15,14 @@
     api,
     onRefresh,
     onError,
+    smbEntries = [],
+    onSmbLoad,
+    onSmbRemove,
     selectedAlias = $bindable('')
   } = $props();
 
-  const mounted = $derived(mountedHosts(view.groups));
-  const selectedHost = $derived(findHostInGroups(view.groups, selectedAlias));
+  const mounted = $derived(mountedAll(view.groups, smbEntries));
+  const selectedHost = $derived(findEntry(view.groups, smbEntries, selectedAlias));
 
   function select(alias) {
     selectedAlias = alias;
@@ -29,7 +33,13 @@
   <div class="left">
     <MountedSection hosts={mounted}>
       {#each mounted as host (host.alias)}
-        <HostListItem {host} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
+        <HostListItem
+          {host}
+          label={host.kind === 'smb' ? host.title : host.alias}
+          selected={sameAlias(host.alias, selectedAlias)}
+          {actions}
+          onSelect={select}
+        />
       {/each}
     </MountedSection>
 
@@ -38,6 +48,21 @@
         <HostListItem {host} {handle} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
       {/snippet}
     </SortableLayout>
+
+    {#each smbEntries as entry (entry.server.host)}
+      <SmbGroup
+        {entry}
+        variant="columns"
+        {selectedAlias}
+        onSelect={select}
+        {actions}
+        {buttonStyle}
+        {disabled}
+        {editMode}
+        onLoad={onSmbLoad}
+        onRemove={onSmbRemove}
+      />
+    {/each}
   </div>
 
   <div class="right">

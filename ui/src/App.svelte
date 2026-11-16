@@ -1,11 +1,10 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findHostInGroups, needsLogin, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, smbEntries, needsLogin, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
-  import SmbSection from './lib/SmbSection.svelte';
   import SmbServerDialog from './lib/SmbServerDialog.svelte';
   import SmbLoginDialog from './lib/SmbLoginDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
@@ -63,6 +62,7 @@
 
   const actions = createHostActions(api, () => refresh(), {
     askCodeMode,
+    onSmbLogin: ({ host, share }) => (smbLogin = loginRequest(host, share)),
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;
@@ -72,6 +72,9 @@
       if (codeStarts === codeFailures && !serverCodeOpened) view.codeOpened = false;
     }
   });
+
+  const toEntries = (servers) => smbEntries(servers.map((s) => ({ ...s, shares: s.shares ?? [] })));
+  const smbEntryList = $derived(toEntries(smb));
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -93,7 +96,7 @@
       };
       keys = keysData;
       smb = smbData.servers ?? [];
-      if (selectedAlias && !findHostInGroups(view.groups, selectedAlias)) selectedAlias = '';
+      if (selectedAlias && !findEntry(view.groups, toEntries(smb), selectedAlias)) selectedAlias = '';
       globalError = '';
     } catch (err) {
       globalError = err.message || 'Daten konnten nicht geladen werden.';
@@ -102,20 +105,57 @@
     }
   }
 
-  // Neuer SMB-Server: Freigaben laden; fehlen Zugangsdaten, erscheint der Anmeldedialog.
+  function loginRequest(host, share, err) {
+    const server = smb.find((s) => s.host === host);
+    return {
+      host,
+      share: share ?? null,
+      user: server?.user ?? '',
+      domain: server?.domain ?? '',
+      error: err?.code === 'AUTH_FAILED' ? err.message : ''
+    };
+  }
+
+  // Einfache Doppelklick-Sperre je Aktion und Server.
+  const smbBusy = new Set();
+  async function guarded(key, task) {
+    if (smbBusy.has(key)) return;
+    smbBusy.add(key);
+    try {
+      await task();
+    } finally {
+      smbBusy.delete(key);
+    }
+  }
+
+  // Freigaben laden; fehlen Zugangsdaten, erscheint der Anmeldedialog.
+  function onSmbLoad(server) {
+    return guarded(`load:${server.host}`, async () => {
+      try {
+        await api.smbShares(server.host);
+        await refresh();
+      } catch (err) {
+        if (needsLogin(err)) smbLogin = loginRequest(server.host, null, err);
+        else globalError = err.message || 'Freigaben konnten nicht geladen werden.';
+      }
+    });
+  }
+
+  function onSmbRemove(server) {
+    return guarded(`remove:${server.host}`, async () => {
+      try {
+        await api.removeSmbServer(server.host);
+        await refresh();
+      } catch (err) {
+        globalError = err.message || 'Server konnte nicht entfernt werden.';
+      }
+    });
+  }
+
+  // Neuer SMB-Server: Freigaben laden.
   async function handleSmbServerCreated(host) {
     await refresh();
-    try {
-      await api.smbShares(host);
-      await refresh();
-    } catch (err) {
-      if (needsLogin(err)) {
-        const server = smb.find((s) => s.host === host);
-        smbLogin = { host, share: null, user: server?.user ?? '', domain: server?.domain ?? '', error: '' };
-      } else {
-        globalError = err.message || 'Freigaben konnten nicht geladen werden.';
-      }
-    }
+    await onSmbLoad({ host });
   }
 
   // Wirft bei falschen Zugangsdaten, damit der Dialog offen bleibt und die Meldung zeigt.
@@ -282,7 +322,7 @@
 
   {#if loading}
     <p class="status">Lade Serverliste…</p>
-  {:else if view.groups.length === 0 && !editMode}
+  {:else if view.groups.length === 0 && smb.length === 0 && !editMode}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
     {#if effectiveView(view.settings.view, narrow) === 'columns'}
@@ -295,6 +335,9 @@
         {api}
         onRefresh={refresh}
         onError={(msg) => (globalError = msg)}
+        smbEntries={smbEntryList}
+        {onSmbLoad}
+        {onSmbRemove}
         bind:selectedAlias
       />
     {:else}
@@ -307,19 +350,12 @@
         {api}
         onRefresh={refresh}
         onError={(msg) => (globalError = msg)}
+        smbEntries={smbEntryList}
+        {onSmbLoad}
+        {onSmbRemove}
       />
     {/if}
   {/if}
-
-  <SmbSection
-    {smb}
-    buttonStyle={view.settings.buttons}
-    {editMode}
-    {api}
-    onRefresh={refresh}
-    onError={(msg) => (globalError = msg)}
-    onLogin={(req) => (smbLogin = req)}
-  />
 
   <SettingsDialog
     open={showSettings}
