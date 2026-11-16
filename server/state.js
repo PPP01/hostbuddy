@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isValidHost, isValidCredField } from './smb.js';
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
@@ -73,18 +74,39 @@ export function normalizeOrder(raw) {
   return out;
 }
 
+/**
+ * Normalisiert SMB-Server: nur gültige Hosts, ohne Doppelte (ohne Beachtung der Schreibweise),
+ * Benutzer und Domain mit Voreinstellung ''; die Reihenfolge bleibt erhalten. Passwörter gehören nie in den Zustand.
+ */
+export function normalizeSmbServers(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    if (!isPlainObject(entry) || !isValidHost(entry.host) || seen.has(entry.host.toLowerCase())) continue;
+    seen.add(entry.host.toLowerCase());
+    out.push({
+      host: entry.host,
+      user: isValidCredField(entry.user) ? entry.user : '',
+      domain: isValidCredField(entry.domain) ? entry.domain : ''
+    });
+  }
+  return out;
+}
+
 // Einstellungen, Favoriten, Klappzustand und Reihenfolge als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
   return {
     favorites: normalizeFavorites(state.favorites),
     settings: normalizeSettings(state.settings),
     collapsed: normalizeCollapsed(state.collapsed),
-    order: normalizeOrder(state.order)
+    order: normalizeOrder(state.order),
+    smb: normalizeSmbServers(state.smb)
   };
 }
 
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {} };
+  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [] };
 }
 
 function makeStateError(code, message) {
@@ -160,7 +182,8 @@ export function loadState(statePath, now = () => new Date()) {
       favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
       settings: normalizeSettings(parsed.settings),
       collapsed: normalizeCollapsed(parsed.collapsed),
-      order: normalizeOrder(parsed.order)
+      order: normalizeOrder(parsed.order),
+      smb: normalizeSmbServers(parsed.smb)
     };
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
@@ -242,7 +265,8 @@ export function pruneState(state, aliases) {
     favorites,
     settings: carried.settings,
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
-    order: pruneOrder(carried.order, allowed, state.groups)
+    order: pruneOrder(carried.order, allowed, state.groups),
+    smb: carried.smb
   };
 }
 
@@ -471,6 +495,38 @@ export function setGroupCollapsed(state, name, collapsed) {
     ...carry(state),
     collapsed: collapsed ? [...rest, name] : rest
   };
+}
+
+export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
+  if (!isValidHost(host) || !isValidCredField(user) || !isValidCredField(domain)) {
+    throw makeStateError('INVALID', 'Ungültige SMB-Serverdaten.');
+  }
+  const smb = normalizeSmbServers(state.smb);
+  if (smb.some((s) => s.host.toLowerCase() === host.toLowerCase())) {
+    throw makeStateError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
+  }
+  return { ...state, ...carry(state), smb: [...smb, { host, user, domain }] };
+}
+
+export function updateSmbServer(state, host, { user = '', domain = '' } = {}) {
+  const smb = normalizeSmbServers(state.smb);
+  const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
+  if (index < 0) {
+    throw makeStateError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
+  }
+  if (!isValidCredField(user) || !isValidCredField(domain)) {
+    throw makeStateError('INVALID', 'Ungültige SMB-Serverdaten.');
+  }
+  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { host: s.host, user, domain } : s)) };
+}
+
+export function removeSmbServer(state, host) {
+  const smb = normalizeSmbServers(state.smb);
+  const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
+  if (index < 0) {
+    throw makeStateError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
+  }
+  return { ...state, ...carry(state), smb: smb.filter((_, i) => i !== index) };
 }
 
 /**
