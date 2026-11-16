@@ -8,9 +8,10 @@ const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
  * Legt gefälschte sshfs/fusermount3 an, die statt eines echten Mounts nur
  * die Datei procFile (Ersatz für /proc/mounts) verändern, dazu ssh (Ordnerbrowser
  * lokal, ssh -G echt) sowie wezterm/code/xdg-open, die ihre Aufrufe in
- * launchLog protokollieren (ohne launchLog nichts).
+ * launchLog protokollieren (ohne launchLog nichts). Mit gvfsDir entsteht zusätzlich
+ * ein gefälschtes gio (SMB-Mount und -Liste; Passwort in der Fixture: »geheim«).
  */
-export function createFakeBinaries(dir, { procFile, busyFile, launchLog }) {
+export function createFakeBinaries(dir, { procFile, busyFile, launchLog, gvfsDir }) {
   fs.mkdirSync(dir, { recursive: true });
 
   const sshfs = [
@@ -84,6 +85,74 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog }) {
     ''
   ].join('\n');
 
+  // Gefälschtes gio: Anmeldung gültig mit Passwort »geheim« auf stdin oder mit der
+  // Marker-Datei <gvfsDir>/../smb-saved (gespeicherte Zugangsdaten).
+  const gio = gvfsDir ? [
+    '#!/usr/bin/env bash',
+    `GVFS=${q(gvfsDir)}`,
+    'SAVED="$GVFS/../smb-saved"',
+    'sub="$1"',
+    'unmount=0',
+    'if [ "$sub" = "mount" ] && [ "$2" = "-u" ]; then unmount=1; url="$3"; else url="$2"; fi',
+    'rest="${url#smb://}"',
+    'auth="${rest%%/*}"',
+    'case "$rest" in */*) share="${rest#*/}" ;; *) share="" ;; esac',
+    'hasuser=0',
+    'case "$auth" in *@*) hasuser=1; host="${auth#*@}" ;; *) host="$auth" ;; esac',
+    'share="${share%/}"',
+    'name="smb-share:server=$host,share=${share,,}"',
+    'name="${name// /%20}"',
+    'dir="$GVFS/$name"',
+    'prompt() {',
+    '  echo "Anmeldung erforderlich"',
+    '  [ "$hasuser" = 0 ] && printf "User [fixture]: "',
+    '  printf "Domain [WORKGROUP]: "',
+    '  printf "Password: "',
+    '  exit 2',
+    '}',
+    'login() {',
+    '  [ -e "$SAVED" ] && return 0',
+    '  user=""; dom=""; pw=""',
+    '  [ "$hasuser" = 0 ] && IFS= read -r user',
+    '  IFS= read -r dom',
+    '  IFS= read -r pw',
+    '  [ "$pw" = "geheim" ] || prompt',
+    '  : > "$SAVED"',
+    '}',
+    'if [ "$sub" = "list" ]; then',
+    '  if [ ! -e "$SAVED" ]; then',
+    '    echo "gio: smb://$host/: Der angegebene Ort ist nicht eingehängt" >&2',
+    '    exit 2',
+    '  fi',
+    '  printf "%s\\n" "Filme" "Meine Fotos" "Musik" \'admin$\'',
+    '  exit 0',
+    'fi',
+    'if [ "$sub" != "mount" ]; then',
+    '  echo "gio: Unbekannter Befehl" >&2',
+    '  exit 1',
+    'fi',
+    'if [ "$unmount" = 1 ]; then',
+    '  if [ ! -d "$dir" ]; then',
+    '    echo "gio: $url: Der angegebene Ort ist nicht eingehängt" >&2',
+    '    exit 2',
+    '  fi',
+    '  rm -rf "$dir"',
+    '  exit 0',
+    'fi',
+    'if [ -z "$share" ]; then',
+    '  login',
+    '  exit 0',
+    'fi',
+    'if [ -d "$dir" ]; then',
+    '  echo "gio: $url: Ort ist bereits eingehängt" >&2',
+    '  exit 2',
+    'fi',
+    'login',
+    'mkdir -p "$dir"',
+    'exit 0',
+    ''
+  ].join('\n') : null;
+
   const starter = (name) => [
     '#!/usr/bin/env bash',
     launchLog ? `LOG=${q(launchLog)}` : 'LOG=""',
@@ -95,6 +164,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog }) {
   ].join('\n');
 
   const scripts = [['sshfs', sshfs], ['fusermount3', fusermount3], ['ssh', ssh]];
+  if (gio) scripts.push(['gio', gio]);
   for (const name of ['wezterm', 'code', 'xdg-open']) scripts.push([name, starter(name)]);
 
   for (const [name, text] of scripts) {

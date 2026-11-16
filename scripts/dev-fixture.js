@@ -54,15 +54,20 @@ const busyFile = path.join(home, 'busy');
 const launchLog = path.join(home, 'launch.log');
 const binDir = path.join(home, 'fake-bin');
 fs.writeFileSync(procFile, '', { mode: 0o600 });
-createFakeBinaries(binDir, { procFile, busyFile, launchLog });
+const gvfsDir = path.join(home, 'gvfs');
+fs.mkdirSync(gvfsDir, { recursive: true });
+createFakeBinaries(binDir, { procFile, busyFile, launchLog, gvfsDir });
 process.stdout.write(`Simulierter Mount: busyFile anlegen → Aushängen meldet »belegt«: ${busyFile}\n`);
 process.stdout.write(`Gestartete Programme (wezterm, code, xdg-open) werden protokolliert: ${launchLog}\n`);
+process.stdout.write('SMB in der Fixture: Das Passwort lautet »geheim«, z. B. mit dem Host nas.test (Freigaben: Filme, Meine Fotos, Musik).\n');
 
 const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
     HOME: home,
     SSM_PROC_MOUNTS: procFile,
+    SSM_GVFS_DIR: gvfsDir,
+    SSM_SMB_PROBE: '0',
     PATH: `${binDir}:${process.env.PATH}`,
     SSM_IDLE_GRACE_MS: '600000',
     SSM_STARTUP_MS: '600000'

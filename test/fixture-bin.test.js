@@ -204,3 +204,107 @@ describe('Fake-Starter und Fake-ssh', () => {
     }
   });
 });
+
+describe('Fake-gio', () => {
+  function setupGio() {
+    const { home, cleanup } = makeTempHome();
+    const bin = path.join(home, 'bin');
+    const gvfsDir = path.join(home, 'gvfs');
+    fs.mkdirSync(gvfsDir, { recursive: true });
+    createFakeBinaries(bin, {
+      procFile: path.join(home, 'proc-mounts'),
+      busyFile: path.join(home, 'busy'),
+      gvfsDir
+    });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const gio = (args, input = '') => {
+      try {
+        const stdout = execFileSync('gio', args, { env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+        return { code: 0, stdout, stderr: '' };
+      } catch (err) {
+        return { code: err.status, stdout: err.stdout, stderr: err.stderr };
+      }
+    };
+    const dir = path.join(gvfsDir, 'smb-share:server=nas.test,share=meine%20fotos');
+    return { home, bin, gvfsDir, dir, gio, cleanup };
+  }
+
+  it('legt gio nur mit gvfsDir an', () => {
+    const t = setup();
+    try {
+      assert.equal(fs.existsSync(path.join(t.bin, 'gio')), false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Einhängen, doppeltes Einhängen, Aushängen und gespeicherte Zugangsdaten', () => {
+    const t = setupGio();
+    try {
+      const url = 'smb://admin@nas.test/Meine%20Fotos';
+      assert.equal(t.gio(['mount', url], '\ngeheim\n').code, 0);
+      assert.equal(fs.statSync(t.dir).isDirectory(), true);
+      const again = t.gio(['mount', url]);
+      assert.equal(again.code, 2);
+      assert.match(again.stderr, /bereits eingehängt/);
+      assert.equal(t.gio(['mount', '-u', url]).code, 0);
+      assert.equal(fs.existsSync(t.dir), false);
+      const gone = t.gio(['mount', '-u', url]);
+      assert.equal(gone.code, 2);
+      assert.match(gone.stderr, /nicht eingehängt/);
+      assert.equal(t.gio(['mount', url]).code, 0);
+      assert.equal(fs.statSync(t.dir).isDirectory(), true);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('falsches Passwort ohne Marker: Exit 2, Prompts, kein Ordner', () => {
+    const t = setupGio();
+    try {
+      const res = t.gio(['mount', 'smb://nas.test/Meine%20Fotos'], 'admin\n\nfalsch\n');
+      assert.equal(res.code, 2);
+      assert.match(res.stdout, /Anmeldung erforderlich/);
+      assert.match(res.stdout, /User \[/);
+      assert.match(res.stdout, /Domain \[/);
+      assert.match(res.stdout, /Password:/);
+      assert.equal(fs.existsSync(t.dir), false);
+      const withUser = t.gio(['mount', 'smb://admin@nas.test/Meine%20Fotos'], '\nfalsch\n');
+      assert.equal(withUser.code, 2);
+      assert.doesNotMatch(withUser.stdout, /User \[/);
+      assert.match(withUser.stdout, /Password:/);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('gio list ohne Marker fragt nie und scheitert mit Exit 2', () => {
+    const t = setupGio();
+    try {
+      const res = t.gio(['list', 'smb://nas.test']);
+      assert.equal(res.code, 2);
+      assert.match(res.stderr, /nicht eingehängt/);
+      assert.doesNotMatch(res.stdout + res.stderr, /Password:|Domain \[/);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Server-Mount mit geheim speichert Zugangsdaten ohne Ordner, danach geht gio list', () => {
+    const t = setupGio();
+    try {
+      const bad = t.gio(['mount', 'smb://nas.test'], 'x\n\nfalsch\n');
+      assert.equal(bad.code, 2);
+      assert.match(bad.stdout, /Domain \[/);
+      assert.match(bad.stdout, /Password:/);
+      assert.equal(t.gio(['mount', 'smb://nas.test'], 'admin\n\ngeheim\n').code, 0);
+      assert.equal(fs.existsSync(path.join(t.gvfsDir, '..', 'smb-saved')), true);
+      assert.deepEqual(fs.readdirSync(t.gvfsDir), []);
+      const list = t.gio(['list', 'smb://nas.test']);
+      assert.equal(list.code, 0);
+      assert.deepEqual(list.stdout.split('\n').filter(Boolean), ['Filme', 'Meine Fotos', 'Musik', 'admin$']);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
