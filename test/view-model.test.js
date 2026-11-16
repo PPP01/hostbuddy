@@ -27,7 +27,12 @@ import {
   resolveTheme,
   sameAlias,
   smbEndpoint,
-  smbShareKey
+  smbShareKey,
+  smbAlias,
+  parseSmbAlias,
+  smbEntries,
+  mountedAll,
+  findEntry
 } from '../ui/src/lib/viewModel.js';
 
 const groups = [
@@ -265,5 +270,64 @@ describe('SMB-Helfer', () => {
     assert.equal(smbShareKey('NAS.local', 'Meine Fotos'), 'nas.local/meine fotos');
     assert.equal(smbEndpoint({ host: 'nas', user: 'max' }), 'max@nas');
     assert.equal(smbEndpoint({ host: 'nas' }), 'nas');
+  });
+});
+
+describe('SMB-Pseudo-Hosts', () => {
+  const smb = [
+    { host: 'nas', user: 'max', domain: '', shares: [{ name: 'Filme', mounted: true, mountpoint: '/g/a' }, { name: 'Musik', mounted: false }] }
+  ];
+
+  it('smbAlias und parseSmbAlias', () => {
+    assert.equal(smbAlias('nas', 'Meine Fotos'), 'nas/Meine Fotos');
+    assert.deepEqual(parseSmbAlias('nas/Meine Fotos'), { host: 'nas', share: 'Meine Fotos' });
+    assert.equal(parseSmbAlias('docker1'), null);
+    assert.equal(parseSmbAlias('/x'), null);
+    assert.equal(parseSmbAlias('x/'), null);
+    assert.equal(parseSmbAlias(5), null);
+  });
+
+  it('smbEntries bildet Freigaben als Pseudo-Hosts ab', () => {
+    const entries = smbEntries(smb);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].server, smb[0]);
+    assert.equal(entries[0].hosts.length, 2);
+    assert.deepEqual(entries[0].hosts[0], {
+      kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', title: 'nas / Filme',
+      hostName: 'nas', user: 'max', mounted: true, mountpoint: '/g/a', favorites: []
+    });
+    assert.equal(entries[0].hosts[1].alias, 'nas/Musik');
+    const anon = smbEntries([{ host: 'nas', user: '', shares: [{ name: 'A', mounted: false }] }]);
+    assert.equal(anon[0].hosts[0].user, undefined);
+  });
+
+  it('hostActions, pathActions und endpointLabel kennen SMB', () => {
+    const [{ hosts }] = smbEntries(smb);
+    assert.deepEqual(hostActions(hosts[0]), ['code', 'files', 'unmount']);
+    assert.deepEqual(hostActions(hosts[1]), ['mount']);
+    assert.deepEqual(pathActions(hosts[0]), []);
+    assert.equal(endpointLabel(hosts[0]), 'max@nas');
+    const anon = smbEntries([{ host: 'nas', shares: [{ name: 'A' }] }]);
+    assert.equal(endpointLabel(anon[0].hosts[0]), 'nas');
+    assert.deepEqual(hostActions({ alias: 'a', mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount']);
+  });
+
+  it('mountedAll mischt SSH und SMB sortiert', () => {
+    const ssh = [{ name: '', hosts: [{ alias: 'b', mounted: true }, { alias: 'a', mounted: false }] }];
+    const res = mountedAll(ssh, smbEntries(smb));
+    assert.deepEqual(res.map((h) => h.alias), ['b', 'nas/Filme']);
+    const two = smbEntries([
+      { host: 'nas1', shares: [{ name: 'Filme', mounted: true }] },
+      { host: 'nas2', shares: [{ name: 'Filme', mounted: true }] }
+    ]);
+    assert.deepEqual(mountedAll([], two).map((h) => h.alias), ['nas1/Filme', 'nas2/Filme']);
+  });
+
+  it('findEntry findet SSH- und SMB-Hosts', () => {
+    const ssh = [{ name: '', hosts: [{ alias: 'b', mounted: true }] }];
+    const entries = smbEntries(smb);
+    assert.equal(findEntry(ssh, entries, 'b').alias, 'b');
+    assert.equal(findEntry(ssh, entries, 'NAS/filme').alias, 'nas/Filme');
+    assert.equal(findEntry(ssh, entries, 'x'), undefined);
   });
 });

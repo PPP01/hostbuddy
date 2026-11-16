@@ -1,16 +1,36 @@
-import { aliasKey } from './viewModel.js';
+import { aliasKey, needsLogin, parseSmbAlias } from './viewModel.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '' });
 
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
-export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed } = {}) {
+export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onSmbLogin } = {}) {
   const states = $state({});
 
   function stateFor(alias) {
     return states[aliasKey(alias)] ?? EMPTY;
   }
 
+  // SMB-Freigaben (Alias »host/share«) laufen über die SMB-Routen.
+  function callSmb(smb, action, opts) {
+    const { host, share } = smb;
+    switch (action) {
+      case 'mount':
+        return api.smbMount(host, share);
+      case 'unmount':
+      case 'lazyUnmount':
+        return api.smbUnmount(host, share);
+      case 'code':
+        return api.smbOpen(host, share, { kind: 'code', mode: opts.mode });
+      case 'files':
+        return api.smbOpen(host, share, { kind: 'files' });
+      default:
+        throw new Error(`Unbekannte Aktion: ${action}`);
+    }
+  }
+
   function call(alias, action, opts) {
+    const smb = parseSmbAlias(alias);
+    if (smb) return callSmb(smb, action, opts);
     switch (action) {
       case 'mount':
         return api.mount(alias);
@@ -53,6 +73,13 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       states[key] = { ...EMPTY, busy: true, note: res?.note ?? '' };
     } catch (err) {
       if (action === 'code') onCodeOpenFailed?.();
+      const smb = parseSmbAlias(alias);
+      if (smb && action === 'mount' && needsLogin(err)) {
+        // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
+        states[key] = { ...EMPTY };
+        onSmbLogin?.(smb);
+        return;
+      }
       const failedAction = action === 'unmount' || action === 'lazyUnmount' ? action : '';
       states[key] = {
         ...EMPTY,

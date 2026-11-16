@@ -114,6 +114,15 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[2].body), { host: 'nas', share: 'Filme', user: '', domain: '' });
   });
 
+  it('smbOpen sendet kind und mode nur, wenn gesetzt', async () => {
+    const { calls, api } = recorder();
+    await api.smbOpen('nas', 'Filme', { kind: 'code', mode: 'add' });
+    assert.equal(calls[0].url, '/api/smb/open');
+    assert.deepEqual(JSON.parse(calls[0].body), { host: 'nas', share: 'Filme', kind: 'code', mode: 'add' });
+    await api.smbOpen('nas', 'Filme');
+    assert.deepEqual(JSON.parse(calls[1].body), { host: 'nas', share: 'Filme' });
+  });
+
   it('die übrigen SMB-Methoden nutzen die Routen', async () => {
     const { calls, api } = recorder();
     await api.smb();

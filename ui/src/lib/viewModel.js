@@ -36,10 +36,12 @@ export function sameAlias(a, b) {
 }
 
 export function hostActions(host) {
+  if (host.kind === 'smb') return host.mounted ? ['code', 'files', 'unmount'] : ['mount'];
   return host.mounted ? ['code', 'files', 'remote', 'terminal', 'unmount'] : ['remote', 'terminal', 'mount'];
 }
 
 export function pathActions(host) {
+  if (host.kind === 'smb') return [];
   return host.mounted ? ['code', 'files', 'remote', 'terminal'] : ['remote', 'terminal'];
 }
 
@@ -178,4 +180,58 @@ export function smbShareKey(host, share) {
 
 export function smbEndpoint(server) {
   return server.user ? `${server.user}@${server.host}` : server.host;
+}
+
+// SMB-Freigaben als Pseudo-Hosts: Alias »host/share« (SSH-Aliase enthalten nie einen Schrägstrich).
+export function smbAlias(host, share) {
+  return `${host}/${share}`;
+}
+
+export function parseSmbAlias(alias) {
+  if (typeof alias !== 'string') return null;
+  const i = alias.indexOf('/');
+  if (i <= 0 || i === alias.length - 1) return null;
+  return { host: alias.slice(0, i), share: alias.slice(i + 1) };
+}
+
+export function smbEntries(smb) {
+  return smb.map((server) => ({
+    server,
+    hosts: server.shares.map((share) => ({
+      kind: 'smb',
+      alias: smbAlias(server.host, share.name),
+      host: server.host,
+      share: share.name,
+      title: `${server.host} / ${share.name}`,
+      hostName: server.host,
+      user: server.user || undefined,
+      mounted: share.mounted,
+      mountpoint: share.mountpoint,
+      favorites: []
+    }))
+  }));
+}
+
+export function mountedAll(groups, entries) {
+  const seen = new Set();
+  const result = [];
+  const all = [...mountedHosts(groups), ...entries.flatMap((e) => e.hosts.filter((h) => h.mounted))];
+  for (const host of all) {
+    const key = aliasKey(host.alias);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(host);
+  }
+  const label = (h) => h.title ?? h.alias;
+  return result.sort((a, b) => label(a).localeCompare(label(b), 'de'));
+}
+
+export function findEntry(groups, entries, alias) {
+  const host = findHostInGroups(groups, alias);
+  if (host) return host;
+  for (const entry of entries) {
+    const found = entry.hosts.find((h) => sameAlias(h.alias, alias));
+    if (found) return found;
+  }
+  return undefined;
 }
