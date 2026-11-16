@@ -12,7 +12,7 @@ export function run(cmd, args, opts = {}) {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
 
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       cmd,
       args,
       {
@@ -48,5 +48,11 @@ export function run(cmd, args, opts = {}) {
         });
       }
     );
+
+    if (opts.input !== undefined) {
+      // EPIPE ignorieren, falls der Prozess stdin nicht (vollständig) liest.
+      child.stdin.on('error', () => {});
+      child.stdin.end(opts.input);
+    }
   });
 }

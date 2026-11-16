@@ -37,4 +37,21 @@ describe('run', () => {
     assert.equal(res.code, 0);
     assert.equal(res.stdout, 'y\n');
   });
+
+  it('übergibt opts.input auf stdin', async () => {
+    const res = await run('cat', [], { input: 'hallo' });
+    assert.equal(res.code, 0);
+    assert.equal(res.stdout, 'hallo');
+  });
+
+  it('schließt stdin bei leerem input sofort', async () => {
+    const res = await run('cat', [], { input: '', timeoutMs: 2000 });
+    assert.equal(res.code, 0);
+    assert.equal(res.timedOut, false);
+  });
+
+  it('wirft nicht, wenn der Prozess stdin nicht liest', async () => {
+    const res = await run('node', ['-e', '0'], { input: 'x'.repeat(200000) });
+    assert.equal(typeof res.code, 'number');
+  });
 });
