@@ -456,6 +456,17 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/open', async (_req, res, body) => {
+      // Art und Modus vor jedem Seiteneffekt prüfen (wie bei /api/open).
+      const kind = body.kind ?? 'files';
+      if (kind !== 'files' && kind !== 'code') {
+        sendJson(res, 400, { error: 'Ungültige Öffnen-Art.', code: 'INVALID_KIND' });
+        return;
+      }
+      const mode = body.mode ?? 'replace';
+      if (kind === 'code' && !OPEN_MODES.includes(mode)) {
+        sendJson(res, 400, { error: 'Ungültiger Öffnungsmodus.', code: 'INVALID' });
+        return;
+      }
       const server = requireSmbServer(res, body.host);
       if (!server) return;
       const share = typeof body.share === 'string' ? body.share.toLowerCase() : null;
@@ -467,7 +478,11 @@ export function createApp(deps) {
         return;
       }
       try {
-        await launcher.openInFileManager(mounted.mountpoint);
+        if (kind === 'code') {
+          await workspace.open(mounted.mountpoint, mode);
+        } else {
+          await launcher.openInFileManager(mounted.mountpoint);
+        }
         sendJson(res, 200, { ok: true, path: mounted.mountpoint });
       } catch (err) {
         sendJson(res, 500, { error: err.message });

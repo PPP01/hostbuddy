@@ -1151,6 +1151,58 @@ describe('SMB-Routen', () => {
     });
   });
 
+  it('open mit kind code startet VS Code mit dem Mountpoint', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/open', { host: 'nas', share: 'daten', kind: 'code', mode: 'add' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, path: '/g/mp' });
+      assert.deepEqual(h.workspaceCalls, [{ folder: '/g/mp', mode: 'add' }]);
+      assert.deepEqual(h.openCalls, []);
+    });
+  });
+
+  it('open mit kind code nutzt ohne mode replace', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/open', { host: 'nas', share: 'daten', kind: 'code' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.workspaceCalls, [{ folder: '/g/mp', mode: 'replace' }]);
+    });
+  });
+
+  it('open prüft kind und mode vor jedem Start', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const badMode = await post('/api/smb/open', { host: 'nas', share: 'daten', kind: 'code', mode: 'x' });
+      assert.equal(badMode.status, 400);
+      assert.equal((await badMode.json()).code, 'INVALID');
+      const badKind = await post('/api/smb/open', { host: 'nas', share: 'daten', kind: 'zip' });
+      assert.equal(badKind.status, 400);
+      assert.equal((await badKind.json()).code, 'INVALID_KIND');
+      assert.deepEqual(h.workspaceCalls, []);
+      assert.deepEqual(h.openCalls, []);
+    });
+  });
+
+  it('open mit kind code meldet 409 bei nicht eingehängter Freigabe', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/open', { host: 'nas', share: 'daten', kind: 'code' });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'NOT_MOUNTED');
+      assert.deepEqual(h.workspaceCalls, []);
+    });
+  });
+
+  it('open mit kind code meldet Starterfehler als 500', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb, workspaceError: new Error('code kaputt') }, async ({ post }) => {
+      const res = await post('/api/smb/open', { host: 'nas', share: 'daten', kind: 'code' });
+      assert.equal(res.status, 500);
+      assert.equal((await res.json()).error, 'code kaputt');
+    });
+  });
+
   it('meldet ein Speicherproblem nach erfolgreichem Mount per note', async () => {
     await withHarness({ saveError: new Error('Platte voll') }, async ({ post }) => {
       const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu' });
