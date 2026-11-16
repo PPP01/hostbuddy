@@ -191,7 +191,8 @@ export function createSmb(deps = {}) {
       });
       const found = findMounted(host, share);
       if (res.code === 0 || found) {
-        return found ?? { host, share: share.toLowerCase(), mountpoint: path.join(gvfsDir, `smb-share:server=${host.toLowerCase()},share=${encodeURIComponent(share.toLowerCase())}`) };
+        if (found) return found;
+        throw makeSmbError('MOUNT_FAILED', 'Freigabe erscheint nach dem Einhängen nicht im gvfs-Ordner.');
       }
       throw failure(res, password, 'Einhängen fehlgeschlagen.');
     });
@@ -221,11 +222,28 @@ export function createSmb(deps = {}) {
       if (!(await probe(host))) {
         throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
       }
-      const res = await runFn('gio', ['list', buildMountUrl({ host, user })], {
-        timeoutMs: 10000,
-        input: stdinFor({ user, domain, password })
+      const creds = { user, domain, password };
+      const gioList = () => runFn('gio', ['list', buildMountUrl({ host, user })], { timeoutMs: 10000 });
+      let res = null;
+      if (password === undefined) {
+        res = await gioList();
+        if (res.code === 0) return remember(host, res);
+      }
+      // gio list fragt nie nach Zugangsdaten; der Login läuft über den Server-Mount.
+      const login = await runFn('gio', ['mount', buildMountUrl({ host, user })], {
+        timeoutMs: 20000,
+        input: stdinFor(creds)
       });
+      if (login.timedOut || login.spawnError === 'ENOENT' || PROMPT_RE.test(`${login.stdout ?? ''}\n${login.stderr ?? ''}`)) {
+        throw failure(login, password, 'Anmeldung fehlgeschlagen.');
+      }
+      res = await gioList();
       if (res.code !== 0) throw failure(res, password, 'Freigaben konnten nicht gelesen werden.');
+      return remember(host, res);
+    });
+  }
+
+  function remember(host, res) {
       const names = [...new Set(
         res.stdout
           .split('\n')
@@ -235,8 +253,7 @@ export function createSmb(deps = {}) {
         .sort((a, b) => a.localeCompare(b, 'de'))
         .slice(0, MAX_SHARES);
       shareCache.set(host.toLowerCase(), names);
-      return names;
-    });
+      return [...names];
   }
 
   function cachedShares(host) {

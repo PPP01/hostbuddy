@@ -109,7 +109,7 @@ describe('createSmb.mount', () => {
     const t = setup({ runImpl: () => ({ code: null, stdout: '', stderr: '', timedOut: true }) });
     await rejectsWith(t.smb.mount({ host: 'nashome.local', share: 'Filme' }), 'TIMEOUT');
     const e = setup({ runImpl: () => ({ code: null, stdout: '', stderr: '', spawnError: 'ENOENT' }) });
-    await rejectsWith(e.smb.mount({ host: 'nashome.local', share: 'Filme' }), 'MOUNT_FAILED');
+    await assert.rejects(e.smb.mount({ host: 'nashome.local', share: 'Filme' }), (x) => x.code === 'MOUNT_FAILED' && x.message === 'gio nicht gefunden');
     const u = setup({ probe: async () => false });
     await rejectsWith(u.smb.mount({ host: 'nashome.local', share: 'Filme' }), 'UNREACHABLE');
     assert.equal(u.state.calls.length, 0);
@@ -117,6 +117,26 @@ describe('createSmb.mount', () => {
   it('sonstiger Fehler: MOUNT_FAILED mit Text', async () => {
     const { smb } = setup({ runImpl: () => ({ code: 1, stdout: '', stderr: ' Fehler: kaputt \n' }) });
     await assert.rejects(smb.mount({ host: 'nashome.local', share: 'Filme' }), (e) => e.code === 'MOUNT_FAILED' && e.message === 'Fehler: kaputt');
+  });
+  it('Exit 0 ohne gvfs-Eintrag: MOUNT_FAILED', async () => {
+    const { smb } = setup();
+    await assert.rejects(
+      smb.mount({ host: 'nashome.local', share: 'Filme' }),
+      (e) => e.code === 'MOUNT_FAILED' && e.message === 'Freigabe erscheint nach dem Einhängen nicht im gvfs-Ordner.'
+    );
+  });
+  it('Passwort aus stderr wird maskiert', async () => {
+    const { smb } = setup({ runImpl: () => ({ code: 1, stdout: '', stderr: 'Fehler pw123' }) });
+    await assert.rejects(
+      smb.mount({ host: 'nashome.local', share: 'Filme', user: 'm', password: 'pw123' }),
+      (e) => e.code === 'MOUNT_FAILED' && !e.message.includes('pw123')
+    );
+  });
+  it('fehlgeschlagener Mount vergiftet die Warteschlange nicht', async () => {
+    let n = 0;
+    const { smb } = setup({ runImpl: (s) => (++n === 1 ? { code: 1, stdout: '', stderr: 'x' } : addFilme(s)) });
+    await rejectsWith(smb.mount({ host: 'nashome.local', share: 'Filme' }), 'MOUNT_FAILED');
+    assert.equal((await smb.mount({ host: 'nashome.local', share: 'Filme' })).share, 'filme');
   });
   it('INVALID ohne run-Aufruf', async () => {
     const { smb, state } = setup();
@@ -182,12 +202,61 @@ describe('createSmb.listShares', () => {
     const { smb } = setup({ runImpl: () => ({ code: 0, stdout: out, stderr: '' }) });
     assert.equal((await smb.listShares({ host: 'h' })).length, 500);
   });
-  it('Fehlerklassen und Passwort über stdin', async () => {
-    const a = setup({ runImpl: () => ({ code: 2, stdout: 'Password: ', stderr: '' }) });
+  it('ohne Passwort: list, Login-Schritt, list', async () => {
+    let listCalls = 0;
+    const { smb, state } = setup({
+      runImpl: (s, cmd, args) => {
+        if (args[0] === 'list') {
+          listCalls += 1;
+          return listCalls === 1
+            ? { code: 2, stdout: '', stderr: 'nicht eingehängt' }
+            : { code: 0, stdout: 'Filme\n', stderr: '' };
+        }
+        return { code: 0, stdout: '', stderr: '' };
+      }
+    });
+    const res = await smb.listShares({ host: 'nashome.local', user: 'max' });
+    assert.deepEqual(res, ['Filme']);
+    assert.deepEqual(state.calls.map((c) => c.args), [
+      ['list', 'smb://max@nashome.local'],
+      ['mount', 'smb://max@nashome.local'],
+      ['list', 'smb://max@nashome.local']
+    ]);
+    assert.equal(state.calls[1].opts.timeoutMs, 20000);
+  });
+  it('Login-Schritt mit Marker: AUTH_REQUIRED, mit Passwort AUTH_FAILED ohne vorheriges list', async () => {
+    const runImpl = (s, cmd, args) =>
+      args[0] === 'list'
+        ? { code: 2, stdout: '', stderr: 'nicht eingehängt' }
+        : { code: 2, stdout: 'Password: ', stderr: '' };
+    const a = setup({ runImpl });
     await rejectsWith(a.smb.listShares({ host: 'nashome.local' }), 'AUTH_REQUIRED');
     await rejectsWith(a.smb.listShares({ host: 'nashome.local', user: 'm', password: 'pw' }), 'AUTH_FAILED');
-    assert.equal(a.state.calls[1].opts.input, '\npw\n');
-    assert.ok(!JSON.stringify(a.state.calls[1].args).includes('pw'));
+    const last = a.state.calls.slice(-1)[0];
+    assert.equal(last.args[0], 'mount');
+    assert.equal(last.opts.input, '\npw\n');
+    assert.ok(!JSON.stringify(last.args).includes('pw'));
+    assert.equal(last.opts.env, undefined);
+    assert.equal(a.state.calls.slice(2).filter((c) => c.args[0] === 'list').length, 0);
+  });
+  it('mit Passwort: erst Login, dann list; zweites list scheitert → MOUNT_FAILED', async () => {
+    const { smb, state } = setup({
+      runImpl: (s, cmd, args) =>
+        args[0] === 'list' ? { code: 2, stdout: '', stderr: 'Fehler pw123 kaputt' } : { code: 0, stdout: '', stderr: '' }
+    });
+    await assert.rejects(
+      smb.listShares({ host: 'nashome.local', user: 'm', password: 'pw123' }),
+      (e) => e.code === 'MOUNT_FAILED' && !e.message.includes('pw123')
+    );
+    assert.deepEqual(state.calls.map((c) => c.args[0]), ['mount', 'list']);
+  });
+  it('liefert eine Kopie des Caches', async () => {
+    const { smb } = setup({ runImpl: () => ({ code: 0, stdout: 'A\n', stderr: '' }) });
+    const res = await smb.listShares({ host: 'h' });
+    res.push('X');
+    assert.deepEqual(smb.cachedShares('h'), ['A']);
+  });
+  it('UNREACHABLE und INVALID', async () => {
     const u = setup({ probe: async () => false });
     await rejectsWith(u.smb.listShares({ host: 'nashome.local' }), 'UNREACHABLE');
     await rejectsWith(u.smb.listShares({ host: '-x' }), 'INVALID');
