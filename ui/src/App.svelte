@@ -62,7 +62,7 @@
 
   const actions = createHostActions(api, () => refresh(), {
     askCodeMode,
-    onSmbLogin: ({ host, share }) => (smbLogin = loginRequest(host, share)),
+    onSmbLogin: ({ host, share, error }) => (smbLogin = loginRequest(host, share, { code: error ? 'AUTH_FAILED' : '', message: error })),
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;

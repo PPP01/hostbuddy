@@ -22,10 +22,11 @@
 
 <section class="group">
   <div class="head">
-    <button type="button" class="toggle" aria-expanded={open} aria-label={`${server.host} ${open ? 'zuklappen' : 'aufklappen'}`} onclick={() => (open = !open)}>
+    <button type="button" class="toggle" aria-expanded={open} aria-label={`${server.host}: Freigaben`} onclick={() => (open = !open)}>
       <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+      <span class="name">{server.host}</span>
+      <span class="count">({entry.hosts.length})</span>
     </button>
-    <h2>{server.host} <span class="count">({entry.hosts.length})</span></h2>
     <span class="spacer"></span>
     <button
       type="button"
@@ -73,12 +74,10 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.25rem 0.4rem;
   }
 
-  h2 {
-    margin: 0;
-    font-size: 1rem;
+  .name {
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
 
@@ -91,7 +90,6 @@
     flex: 1;
   }
 
-  .toggle,
   .small {
     padding: 0.2rem 0.55rem;
     border: 1px solid var(--btn-line);
@@ -103,8 +101,16 @@
   }
 
   .toggle {
-    border-color: transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.4rem;
+    border: 0;
     background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+    font-size: 1rem;
+    text-align: left;
   }
 
   .small[aria-disabled='true'] {

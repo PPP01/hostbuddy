@@ -77,7 +77,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       if (smb && action === 'mount' && needsLogin(err)) {
         // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
         states[key] = { ...EMPTY };
-        onSmbLogin?.(smb);
+        onSmbLogin?.({ ...smb, error: err.code === 'AUTH_FAILED' ? err.message : '' });
         return;
       }
       const failedAction = action === 'unmount' || action === 'lazyUnmount' ? action : '';
