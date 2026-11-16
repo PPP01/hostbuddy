@@ -1,10 +1,13 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findHostInGroups, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findHostInGroups, needsLogin, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
+  import SmbSection from './lib/SmbSection.svelte';
+  import SmbServerDialog from './lib/SmbServerDialog.svelte';
+  import SmbLoginDialog from './lib/SmbLoginDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
   import CodeOpenDialog from './lib/CodeOpenDialog.svelte';
@@ -20,6 +23,9 @@
   let newGroupName = $state('');
   let showNewServer = $state(false);
   let showSettings = $state(false);
+  let showSmbServer = $state(false);
+  let smb = $state([]);
+  let smbLogin = $state(null);
   let showGroupInput = $state(false);
   let editMode = $state(false);
   let selectedAlias = $state('');
@@ -73,7 +79,12 @@
 
   async function refresh() {
     try {
-      const [hostsData, keysData] = await Promise.all([api.hosts(), api.keys()]);
+      // Ein SMB-Fehler darf die SSH-Liste nie blockieren.
+      const [hostsData, keysData, smbData] = await Promise.all([
+        api.hosts(),
+        api.keys(),
+        api.smb().catch(() => ({ servers: [] }))
+      ]);
       serverCodeOpened = serverCodeOpened || Boolean(hostsData.codeOpened);
       view = {
         ...hostsData,
@@ -81,6 +92,7 @@
         settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) }
       };
       keys = keysData;
+      smb = smbData.servers ?? [];
       if (selectedAlias && !findHostInGroups(view.groups, selectedAlias)) selectedAlias = '';
       globalError = '';
     } catch (err) {
@@ -88,6 +100,43 @@
     } finally {
       loading = false;
     }
+  }
+
+  // Neuer SMB-Server: Freigaben laden; fehlen Zugangsdaten, erscheint der Anmeldedialog.
+  async function handleSmbServerCreated(host) {
+    await refresh();
+    try {
+      await api.smbShares(host);
+      await refresh();
+    } catch (err) {
+      if (needsLogin(err)) {
+        const server = smb.find((s) => s.host === host);
+        smbLogin = { host, share: null, user: server?.user ?? '', domain: server?.domain ?? '', error: '' };
+      } else {
+        globalError = err.message || 'Freigaben konnten nicht geladen werden.';
+      }
+    }
+  }
+
+  // Wirft bei falschen Zugangsdaten, damit der Dialog offen bleibt und die Meldung zeigt.
+  async function submitSmbLogin(creds) {
+    const req = smbLogin;
+    if (!req) return;
+    try {
+      if (req.share) {
+        const res = await api.smbMount(req.host, req.share, creds);
+        if (res?.note) globalError = res.note;
+      } else {
+        await api.smbShares(req.host, creds);
+      }
+    } catch (err) {
+      if (needsLogin(err)) throw err;
+      smbLogin = null;
+      globalError = err.message || 'SMB-Aktion fehlgeschlagen.';
+      return;
+    }
+    smbLogin = null;
+    await refresh();
   }
 
   async function setTheme(theme) {
@@ -209,6 +258,7 @@
           },
           { label: '✎ Bearbeiten', checked: editMode, disabled: !view.complete, onSelect: toggleEditMode },
           { label: '＋ Neuer Server', disabled: !view.complete, onSelect: () => (showNewServer = true) },
+          { label: '＋ SMB-Server', onSelect: () => (showSmbServer = true) },
           ...(editMode
             ? [{ label: 'Gruppe anlegen', disabled: !view.complete, onSelect: () => (showGroupInput = true) }]
             : []),
@@ -259,6 +309,16 @@
     {/if}
   {/if}
 
+  <SmbSection
+    {smb}
+    buttonStyle={view.settings.buttons}
+    {editMode}
+    {api}
+    onRefresh={refresh}
+    onError={(msg) => (globalError = msg)}
+    onLogin={(req) => (smbLogin = req)}
+  />
+
   <SettingsDialog
     open={showSettings}
     settings={view.settings}
@@ -275,6 +335,15 @@
     onClose={() => (showNewServer = false)}
     onCreated={refresh}
   />
+
+  <SmbServerDialog
+    open={showSmbServer}
+    {api}
+    onClose={() => (showSmbServer = false)}
+    onCreated={handleSmbServerCreated}
+  />
+
+  <SmbLoginDialog request={smbLogin} onSubmit={submitSmbLogin} onCancel={() => (smbLogin = null)} />
 
   <CodeOpenDialog request={codeRequest} defaultMode={view.settings.codeOpen} onChoose={settleCodeRequest} />
 

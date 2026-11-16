@@ -21,10 +21,13 @@ import {
   isFavoritePath,
   isKeyboardTriggered,
   mountedHosts,
+  needsLogin,
   orderedCodeModes,
   pathActions,
   resolveTheme,
-  sameAlias
+  sameAlias,
+  smbEndpoint,
+  smbShareKey
 } from '../ui/src/lib/viewModel.js';
 
 const groups = [
@@ -247,5 +250,20 @@ describe('Anordnungslogik', () => {
     d[0].hosts.splice(1, 0, { id: PH });
     d.splice(1, 0, { id: PH, name: '', hosts: [] });
     assert.equal(sameLayout(a, d), true);
+  });
+});
+
+describe('SMB-Helfer', () => {
+  it('needsLogin erkennt AUTH_REQUIRED und AUTH_FAILED', () => {
+    assert.equal(needsLogin({ code: 'AUTH_REQUIRED' }), true);
+    assert.equal(needsLogin({ code: 'AUTH_FAILED' }), true);
+    assert.equal(needsLogin({ code: 'TIMEOUT' }), false);
+    assert.equal(needsLogin(null), false);
+  });
+
+  it('smbShareKey und smbEndpoint', () => {
+    assert.equal(smbShareKey('NAS.local', 'Meine Fotos'), 'nas.local/meine fotos');
+    assert.equal(smbEndpoint({ host: 'nas', user: 'max' }), 'max@nas');
+    assert.equal(smbEndpoint({ host: 'nas' }), 'nas');
   });
 });

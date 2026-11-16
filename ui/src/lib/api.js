@@ -6,6 +6,15 @@ export class ApiError extends Error {
   }
 }
 
+// Zugangsdaten nur mitsenden, wenn gesetzt.
+function smbCreds(creds = {}) {
+  const out = {};
+  for (const key of ['user', 'domain', 'password']) {
+    if (creds[key]) out[key] = creds[key];
+  }
+  return out;
+}
+
 export function createApi(fetchImpl = fetch) {
   async function request(url, method = 'GET', body) {
     const init = { method };
@@ -44,6 +53,13 @@ export function createApi(fetchImpl = fetch) {
         kind,
         ...(opts.path !== undefined ? { path: opts.path } : {}),
         ...(opts.mode !== undefined ? { mode: opts.mode } : {})
-      })
+      }),
+    smb: () => request('/api/smb'),
+    addSmbServer: ({ host, user, domain }) => request('/api/smb/servers', 'POST', { host, user, domain }),
+    removeSmbServer: (host) => request('/api/smb/servers/delete', 'POST', { host }),
+    smbShares: (host, creds) => request('/api/smb/shares', 'POST', { host, ...smbCreds(creds) }),
+    smbMount: (host, share, creds) => request('/api/smb/mount', 'POST', { host, share, ...smbCreds(creds) }),
+    smbUnmount: (host, share) => request('/api/smb/unmount', 'POST', { host, share }),
+    smbOpen: (host, share) => request('/api/smb/open', 'POST', { host, share })
   };
 }

@@ -90,3 +90,56 @@ describe('createApi', () => {
     assert.equal(typeof api.setDefaultPath, 'undefined');
   });
 });
+
+describe('createApi SMB', () => {
+  function recorder(respond = () => new Response('{}', { status: 200 })) {
+    const calls = [];
+    const fakeFetch = async (url, init = {}) => {
+      calls.push({ url, method: init.method, body: init.body });
+      return respond(url);
+    };
+    return { calls, api: createApi(fakeFetch) };
+  }
+
+  it('smbMount sendet Zugangsdaten nur, wenn gesetzt', async () => {
+    const { calls, api } = recorder();
+    await api.smbMount('nas', 'Filme');
+    assert.equal(calls[0].url, '/api/smb/mount');
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].body, '{"host":"nas","share":"Filme"}');
+    await api.smbMount('nas', 'Filme', { password: 'x', user: 'm' });
+    const body = JSON.parse(calls[1].body);
+    assert.deepEqual(body, { host: 'nas', share: 'Filme', user: 'm', password: 'x' });
+  });
+
+  it('die übrigen SMB-Methoden nutzen die Routen', async () => {
+    const { calls, api } = recorder();
+    await api.smb();
+    await api.addSmbServer({ host: 'nas', user: 'max', domain: '' });
+    await api.removeSmbServer('nas');
+    await api.smbShares('nas');
+    await api.smbUnmount('nas', 'Filme');
+    await api.smbOpen('nas', 'Filme');
+    assert.deepEqual(
+      calls.map((c) => [c.method, c.url]),
+      [
+        ['GET', '/api/smb'],
+        ['POST', '/api/smb/servers'],
+        ['POST', '/api/smb/servers/delete'],
+        ['POST', '/api/smb/shares'],
+        ['POST', '/api/smb/unmount'],
+        ['POST', '/api/smb/open']
+      ]
+    );
+    assert.equal(calls[3].body, '{"host":"nas"}');
+    assert.equal(calls[2].body, '{"host":"nas"}');
+  });
+
+  it('401 mit AUTH_REQUIRED wirft ApiError mit code', async () => {
+    const { api } = recorder(() => new Response(JSON.stringify({ error: 'Anmeldung nötig', code: 'AUTH_REQUIRED' }), { status: 401 }));
+    await assert.rejects(
+      () => api.smbShares('nas'),
+      (err) => err instanceof ApiError && err.code === 'AUTH_REQUIRED'
+    );
+  });
+});

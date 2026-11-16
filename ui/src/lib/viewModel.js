@@ -167,3 +167,15 @@ export function sameLayout(a, b) {
     return ha.length === hb.length && ha.every((h, j) => h.id === hb[j].id);
   });
 }
+
+export function needsLogin(err) {
+  return err?.code === 'AUTH_REQUIRED' || err?.code === 'AUTH_FAILED';
+}
+
+export function smbShareKey(host, share) {
+  return `${host}/${share}`.toLowerCase();
+}
+
+export function smbEndpoint(server) {
+  return server.user ? `${server.user}@${server.host}` : server.host;
+}
