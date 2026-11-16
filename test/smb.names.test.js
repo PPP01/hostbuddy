@@ -27,7 +27,7 @@ describe('isValidShare', () => {
     for (const s of ['Filme', 'Meine Fotos', 'Hörspiele', '100%']) assert.equal(isValidShare(s), true, s);
   });
   it('lehnt ungültige Namen ab', () => {
-    for (const s of ['', '-x', 'a/b', 'a\\b', 'a\nb', 'a\0b', 'a'.repeat(81), 5, null]) {
+    for (const s of ['', '.', '..', '-x', 'a/b', 'a\\b', 'a\nb', 'a\0b', 'a'.repeat(81), 5, null]) {
       assert.equal(isValidShare(s), false, JSON.stringify(s));
     }
   });

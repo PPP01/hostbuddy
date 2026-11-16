@@ -1,3 +1,8 @@
+import net from 'node:net';
+import path from 'node:path';
+import fs from 'node:fs';
+import { run as defaultRun } from './run.js';
+
 // SMB-Freigaben über gvfs (`gio`): Namensprüfung und Pfad-Helfer.
 // Host-, Freigaben- und Zugangsdatennamen gelangen in eine Mount-URL und in
 // stdin-Zeilen von gio – deshalb werden sie streng geprüft.
@@ -15,11 +20,12 @@ export function isValidHost(host) {
   return !host.includes('..');
 }
 
-/** Freigabename: nicht leer, höchstens 80 Zeichen, keine Steuerzeichen, kein `/` oder `\`, kein führendes `-`. */
+/** Freigabename: nicht leer, höchstens 80 Zeichen, keine Steuerzeichen, kein `/` oder `\`, kein führendes `-`, nicht `.`/`..`. */
 export function isValidShare(name) {
   if (typeof name !== 'string') return false;
   if (name.length < 1 || name.length > 80) return false;
   if (CONTROL.test(name) || /[/\\]/.test(name)) return false;
+  if (name === '.' || name === '..') return false;
   return !name.startsWith('-');
 }
 
@@ -75,4 +81,188 @@ export function parseGvfsNames(names) {
 export function gvfsDirFromEnv(env = process.env, uid = process.getuid?.()) {
   const base = env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
   return `${base}/gvfs`;
+}
+
+const PROMPT_RE = /(Domain \[|Password:|User \[)/;
+const MAX_SHARES = 500;
+
+function makeSmbError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+/** TCP-Erreichbarkeit des SMB-Ports; wirft nie. */
+export function defaultProbe(host, { port = 445, timeoutMs = 3000 } = {}) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
+/** Steuerung der SMB-Freigaben über `gio` mit injizierbaren Abhängigkeiten. */
+export function createSmb(deps = {}) {
+  const runFn = deps.run ?? defaultRun;
+  const gvfsDir = deps.gvfsDir ?? gvfsDirFromEnv();
+  const readGvfsDir = deps.readGvfsDir ?? (() => fs.readdirSync(gvfsDir));
+  const probe = deps.probe ?? defaultProbe;
+
+  const queues = new Map();
+  const shareCache = new Map();
+
+  function enqueue(key, fn) {
+    const prev = queues.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    queues.set(key, next.catch(() => {}));
+    return next;
+  }
+
+  function list() {
+    let names;
+    try {
+      names = readGvfsDir();
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(names)) return [];
+    return parseGvfsNames(names)
+      .filter((e) => isValidHost(e.host) && isValidShare(e.share))
+      .map((e) => ({ host: e.host, share: e.share, mountpoint: path.join(gvfsDir, e.entry) }));
+  }
+
+  function findMounted(host, share) {
+    const h = host.toLowerCase();
+    const s = share.toLowerCase();
+    return list().find((m) => m.host.toLowerCase() === h && m.share.toLowerCase() === s);
+  }
+
+  function checkCreds({ user, domain, password }) {
+    if (user !== undefined && !isValidCredField(user)) return 'Ungültiger Benutzername.';
+    if (domain !== undefined && !isValidCredField(domain)) return 'Ungültige Domain.';
+    if (password !== undefined && !isValidPassword(password)) return 'Ungültiges Passwort.';
+    return null;
+  }
+
+  function stdinFor({ user, domain, password }) {
+    if (password === undefined) return '';
+    return `${user ? '' : '\n'}${domain ?? ''}\n${password}\n`;
+  }
+
+  function failure(res, password, fallback) {
+    if (res.timedOut) return makeSmbError('TIMEOUT', 'Zeitüberschreitung.');
+    if (res.spawnError === 'ENOENT') return makeSmbError('MOUNT_FAILED', 'gio nicht gefunden');
+    const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+    if (PROMPT_RE.test(text)) {
+      return password !== undefined
+        ? makeSmbError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
+        : makeSmbError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+    }
+    let msg = (res.stderr ?? '').trim() || (res.stdout ?? '').trim() || res.spawnError || fallback;
+    if (password) msg = msg.split(password).join('***');
+    return makeSmbError('MOUNT_FAILED', msg);
+  }
+
+  function mount({ host, share, user, domain, password } = {}) {
+    const bad = !isValidHost(host)
+      ? 'Ungültiger Host.'
+      : !isValidShare(share)
+        ? 'Ungültiger Freigabename.'
+        : checkCreds({ user, domain, password });
+    if (bad) return Promise.reject(makeSmbError('INVALID', bad));
+    return enqueue(`${host}/${share}`.toLowerCase(), async () => {
+      const existing = findMounted(host, share);
+      if (existing) return existing;
+      if (!(await probe(host))) {
+        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+      }
+      const res = await runFn('gio', ['mount', buildMountUrl({ host, share, user })], {
+        timeoutMs: 20000,
+        input: stdinFor({ user, domain, password })
+      });
+      const found = findMounted(host, share);
+      if (res.code === 0 || found) {
+        return found ?? { host, share: share.toLowerCase(), mountpoint: path.join(gvfsDir, `smb-share:server=${host.toLowerCase()},share=${encodeURIComponent(share.toLowerCase())}`) };
+      }
+      throw failure(res, password, 'Einhängen fehlgeschlagen.');
+    });
+  }
+
+  function unmount({ host, share } = {}) {
+    if (!isValidHost(host) || !isValidShare(share)) {
+      return Promise.reject(makeSmbError('INVALID', 'Ungültiger Host oder Freigabename.'));
+    }
+    return enqueue(`${host}/${share}`.toLowerCase(), async () => {
+      if (!findMounted(host, share)) {
+        throw makeSmbError('NOT_MOUNTED', `Freigabe ${share} auf ${host} ist nicht eingehängt.`);
+      }
+      const res = await runFn('gio', ['mount', '-u', buildMountUrl({ host, share })], { timeoutMs: 10000 });
+      if (res.timedOut) throw makeSmbError('TIMEOUT', 'Zeitüberschreitung beim Aushängen.');
+      if (findMounted(host, share)) {
+        const msg = (res.stderr ?? '').trim() || (res.stdout ?? '').trim() || res.spawnError || 'Aushängen fehlgeschlagen.';
+        throw makeSmbError('MOUNT_FAILED', res.spawnError === 'ENOENT' ? 'gio nicht gefunden' : msg);
+      }
+    });
+  }
+
+  function listShares({ host, user, domain, password } = {}) {
+    const bad = !isValidHost(host) ? 'Ungültiger Host.' : checkCreds({ user, domain, password });
+    if (bad) return Promise.reject(makeSmbError('INVALID', bad));
+    return enqueue(`list:${host}`.toLowerCase(), async () => {
+      if (!(await probe(host))) {
+        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+      }
+      const res = await runFn('gio', ['list', buildMountUrl({ host, user })], {
+        timeoutMs: 10000,
+        input: stdinFor({ user, domain, password })
+      });
+      if (res.code !== 0) throw failure(res, password, 'Freigaben konnten nicht gelesen werden.');
+      const names = [...new Set(
+        res.stdout
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((n) => n && !n.endsWith('$') && isValidShare(n))
+      )]
+        .sort((a, b) => a.localeCompare(b, 'de'))
+        .slice(0, MAX_SHARES);
+      shareCache.set(host.toLowerCase(), names);
+      return names;
+    });
+  }
+
+  function cachedShares(host) {
+    return [...(shareCache.get(String(host).toLowerCase()) ?? [])];
+  }
+
+  return { list, mount, unmount, listShares, cachedShares };
+}
+
+/** Rein: Ansicht je Server aus gemerkten und eingehängten Freigaben. */
+export function buildSmbView(servers, mounted, cached) {
+  return {
+    servers: servers.map(({ host, user, domain }) => {
+      const h = host.toLowerCase();
+      const byKey = new Map();
+      for (const name of cached(host)) byKey.set(name.toLowerCase(), { name, mounted: false });
+      for (const m of mounted) {
+        if (m.host.toLowerCase() !== h) continue;
+        const key = m.share.toLowerCase();
+        const entry = byKey.get(key) ?? { name: m.share };
+        byKey.set(key, { name: entry.name, mounted: true, mountpoint: m.mountpoint });
+      }
+      const shares = [...byKey.values()].sort(
+        (a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de')
+      );
+      return { host, user, domain, shares };
+    })
+  };
 }
