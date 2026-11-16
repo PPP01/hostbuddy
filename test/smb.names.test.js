@@ -50,8 +50,8 @@ describe('isValidCredField und isValidPassword', () => {
   });
   it('lehnt / \\ ; @ und zu lange Felder ab', () => {
     for (const c of ['a/b', 'a\\b', 'a;b', 'a@b', 'a'.repeat(65), 5]) assert.equal(isValidCredField(c), false);
-    assert.equal(isValidPassword('x'.repeat(257)), false);
-    assert.equal(isValidPassword('x'.repeat(256)), true);
+    assert.equal(isValidPassword('x'.repeat(255)), false);
+    assert.equal(isValidPassword('x'.repeat(254)), true);
   });
 });
 

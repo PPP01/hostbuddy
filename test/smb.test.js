@@ -171,9 +171,18 @@ describe('createSmb.unmount', () => {
     await smb.unmount({ host: 'nashome.local', share: 'Filme' });
     assert.deepEqual(state.calls[0], {
       cmd: 'gio',
-      args: ['mount', '-u', 'smb://nashome.local/Filme'],
+      args: ['mount', '-u', `/g/${FILME}`],
       opts: { timeoutMs: 10000 }
     });
+  });
+  it('nutzt den gvfs-Pfad auch bei Mounts mit user= im Namen', async () => {
+    const entry = 'smb-share:server=nashome.local,share=filme,user=max';
+    const { smb, state } = setup({
+      names: [entry],
+      runImpl: (s) => { s.names.length = 0; return { code: 0, stdout: '', stderr: '' }; }
+    });
+    await smb.unmount({ host: 'nashome.local', share: 'Filme' });
+    assert.deepEqual(state.calls[0].args, ['mount', '-u', `/g/${entry}`]);
   });
   it('Fehler, wenn noch eingehängt, und TIMEOUT', async () => {
     const a = setup({ names: [FILME], runImpl: () => ({ code: 1, stdout: '', stderr: 'busy' }) });
@@ -212,7 +221,7 @@ describe('createSmb.listShares', () => {
             ? { code: 2, stdout: '', stderr: 'nicht eingehängt' }
             : { code: 0, stdout: 'Filme\n', stderr: '' };
         }
-        return { code: 0, stdout: '', stderr: '' };
+        return { code: 0, stdout: 'Anmeldung erforderlich\nDomain [WORKGROUP]: Password: ', stderr: '' };
       }
     });
     const res = await smb.listShares({ host: 'nashome.local', user: 'max' });
@@ -228,7 +237,7 @@ describe('createSmb.listShares', () => {
     const runImpl = (s, cmd, args) =>
       args[0] === 'list'
         ? { code: 2, stdout: '', stderr: 'nicht eingehängt' }
-        : { code: 2, stdout: 'Password: ', stderr: '' };
+        : { code: 2, stdout: 'Anmeldung erforderlich\nDomain [WORKGROUP]: Password: ', stderr: '' };
     const a = setup({ runImpl });
     await rejectsWith(a.smb.listShares({ host: 'nashome.local' }), 'AUTH_REQUIRED');
     await rejectsWith(a.smb.listShares({ host: 'nashome.local', user: 'm', password: 'pw' }), 'AUTH_FAILED');
@@ -239,10 +248,46 @@ describe('createSmb.listShares', () => {
     assert.equal(last.opts.env, undefined);
     assert.equal(a.state.calls.slice(2).filter((c) => c.args[0] === 'list').length, 0);
   });
+  it('Login-Schritt: Prompts bei Exit 0 sind Erfolg (richtiges Passwort), auch nach vorherigem Mount', async () => {
+    const { smb, state } = setup({
+      runImpl: (s, cmd, args) =>
+        args[0] === 'list'
+          ? { code: 0, stdout: 'Filme\n', stderr: '' }
+          : { code: 0, stdout: 'Anmeldung erforderlich\nDomain [WORKGROUP]: Password: ', stderr: '' }
+    });
+    assert.deepEqual(await smb.listShares({ host: 'nashome.local', user: 'm', password: 'pw' }), ['Filme']);
+    assert.deepEqual(state.calls.map((c) => c.args[0]), ['mount', 'list']);
+  });
+  it('Login-Schritt: Timeout → TIMEOUT, ENOENT → gio nicht gefunden', async () => {
+    const t = setup({
+      runImpl: (s, cmd, args) =>
+        args[0] === 'list'
+          ? { code: 2, stdout: '', stderr: 'nicht eingehängt' }
+          : { code: null, stdout: '', stderr: '', timedOut: true }
+    });
+    await rejectsWith(t.smb.listShares({ host: 'nashome.local' }), 'TIMEOUT');
+    const e = setup({
+      runImpl: (s, cmd, args) =>
+        args[0] === 'list'
+          ? { code: 2, stdout: '', stderr: 'nicht eingehängt' }
+          : { code: null, stdout: '', stderr: '', spawnError: 'ENOENT' }
+    });
+    await assert.rejects(e.smb.listShares({ host: 'nashome.local' }), (x) => x.code === 'MOUNT_FAILED' && x.message === 'gio nicht gefunden');
+  });
+  it('erstes gio list mit Timeout oder ENOENT scheitert sofort ohne Login-Schritt', async () => {
+    const t = setup({ runImpl: () => ({ code: null, stdout: '', stderr: '', timedOut: true }) });
+    await rejectsWith(t.smb.listShares({ host: 'nashome.local' }), 'TIMEOUT');
+    assert.deepEqual(t.state.calls.map((c) => c.args[0]), ['list']);
+    const e = setup({ runImpl: () => ({ code: null, stdout: '', stderr: '', spawnError: 'ENOENT' }) });
+    await assert.rejects(e.smb.listShares({ host: 'nashome.local' }), (x) => x.code === 'MOUNT_FAILED' && x.message === 'gio nicht gefunden');
+    assert.deepEqual(e.state.calls.map((c) => c.args[0]), ['list']);
+  });
   it('mit Passwort: erst Login, dann list; zweites list scheitert → MOUNT_FAILED', async () => {
     const { smb, state } = setup({
       runImpl: (s, cmd, args) =>
-        args[0] === 'list' ? { code: 2, stdout: '', stderr: 'Fehler pw123 kaputt' } : { code: 0, stdout: '', stderr: '' }
+        args[0] === 'list'
+          ? { code: 2, stdout: '', stderr: 'Fehler pw123 kaputt' }
+          : { code: 0, stdout: 'Anmeldung erforderlich\nDomain [WORKGROUP]: Password: ', stderr: '' }
     });
     await assert.rejects(
       smb.listShares({ host: 'nashome.local', user: 'm', password: 'pw123' }),

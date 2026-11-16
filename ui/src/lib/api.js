@@ -6,12 +6,14 @@ export class ApiError extends Error {
   }
 }
 
-// Zugangsdaten nur mitsenden, wenn gesetzt.
+// Benutzer und Domain auch leer mitsenden (leer überschreibt den gespeicherten Wert);
+// ein leeres Passwort wird weggelassen.
 function smbCreds(creds = {}) {
   const out = {};
-  for (const key of ['user', 'domain', 'password']) {
-    if (creds[key]) out[key] = creds[key];
+  for (const key of ['user', 'domain']) {
+    if (creds[key] !== undefined) out[key] = creds[key];
   }
+  if (creds.password) out.password = creds.password;
   return out;
 }
 

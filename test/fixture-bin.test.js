@@ -242,7 +242,9 @@ describe('Fake-gio', () => {
     const t = setupGio();
     try {
       const url = 'smb://admin@nas.test/Meine%20Fotos';
-      assert.equal(t.gio(['mount', url], '\ngeheim\n').code, 0);
+      const ok = t.gio(['mount', url], '\ngeheim\n');
+      assert.equal(ok.code, 0);
+      assert.match(ok.stdout, /Password:/);
       assert.equal(fs.statSync(t.dir).isDirectory(), true);
       const again = t.gio(['mount', url]);
       assert.equal(again.code, 2);
@@ -254,6 +256,35 @@ describe('Fake-gio', () => {
       assert.match(gone.stderr, /nicht eingehängt/);
       assert.equal(t.gio(['mount', url]).code, 0);
       assert.equal(fs.statSync(t.dir).isDirectory(), true);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Aushängen über den gvfs-Pfad; Pfade außerhalb von gvfsDir und Pfad-Ausbrüche werden abgewiesen', () => {
+    const t = setupGio();
+    try {
+      assert.equal(t.gio(['mount', 'smb://admin@nas.test/Meine%20Fotos'], '\ngeheim\n').code, 0);
+      const outside = t.gio(['mount', '-u', path.join(t.gvfsDir, '..', 'x')]);
+      assert.equal(outside.code, 1);
+      assert.match(outside.stderr, /ungültiger Ort/);
+      assert.equal(fs.existsSync(t.dir), true);
+      assert.equal(t.gio(['mount', '-u', t.dir]).code, 0);
+      assert.equal(fs.existsSync(t.dir), false);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Freigabe mit / oder .. wird abgewiesen', () => {
+    const t = setupGio();
+    try {
+      for (const url of ['smb://nas.test/..', 'smb://nas.test/a/b', 'smb://nas.test/../x']) {
+        const res = t.gio(['mount', url], '\ngeheim\n');
+        assert.equal(res.code, 1, url);
+        assert.match(res.stderr, /ungültiger Ort/);
+      }
+      assert.deepEqual(fs.readdirSync(t.gvfsDir), []);
     } finally {
       t.cleanup();
     }
@@ -297,7 +328,9 @@ describe('Fake-gio', () => {
       assert.equal(bad.code, 2);
       assert.match(bad.stdout, /Domain \[/);
       assert.match(bad.stdout, /Password:/);
-      assert.equal(t.gio(['mount', 'smb://nas.test'], 'admin\n\ngeheim\n').code, 0);
+      const good = t.gio(['mount', 'smb://nas.test'], 'admin\n\ngeheim\n');
+      assert.equal(good.code, 0);
+      assert.match(good.stdout, /Password:/);
       assert.equal(fs.existsSync(path.join(t.gvfsDir, '..', 'smb-saved')), true);
       assert.deepEqual(fs.readdirSync(t.gvfsDir), []);
       const list = t.gio(['list', 'smb://nas.test']);

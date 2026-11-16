@@ -110,6 +110,8 @@ describe('createApi SMB', () => {
     await api.smbMount('nas', 'Filme', { password: 'x', user: 'm' });
     const body = JSON.parse(calls[1].body);
     assert.deepEqual(body, { host: 'nas', share: 'Filme', user: 'm', password: 'x' });
+    await api.smbMount('nas', 'Filme', { user: '', domain: '', password: '' });
+    assert.deepEqual(JSON.parse(calls[2].body), { host: 'nas', share: 'Filme', user: '', domain: '' });
   });
 
   it('die übrigen SMB-Methoden nutzen die Routen', async () => {

@@ -36,10 +36,10 @@ export function isValidCredField(value) {
   return !CONTROL.test(value) && !/[/\\;@]/.test(value);
 }
 
-/** Passwort: 1–256 Zeichen, keine Steuerzeichen (insbesondere kein Zeilenumbruch, da stdin zeilenweise gelesen wird). */
+/** Passwort: 1–254 Zeichen (gio liest die Zeile mit 256-Byte-Puffer), keine Steuerzeichen (insbesondere kein Zeilenumbruch, da stdin zeilenweise gelesen wird). */
 export function isValidPassword(value) {
   if (typeof value !== 'string') return false;
-  if (value.length < 1 || value.length > 256) return false;
+  if (value.length < 1 || value.length > 254) return false;
   return !CONTROL.test(value);
 }
 
@@ -203,10 +203,11 @@ export function createSmb(deps = {}) {
       return Promise.reject(makeSmbError('INVALID', 'Ungültiger Host oder Freigabename.'));
     }
     return enqueue(`${host}/${share}`.toLowerCase(), async () => {
-      if (!findMounted(host, share)) {
+      const target = findMounted(host, share);
+      if (!target) {
         throw makeSmbError('NOT_MOUNTED', `Freigabe ${share} auf ${host} ist nicht eingehängt.`);
       }
-      const res = await runFn('gio', ['mount', '-u', buildMountUrl({ host, share })], { timeoutMs: 10000 });
+      const res = await runFn('gio', ['mount', '-u', target.mountpoint], { timeoutMs: 10000 });
       if (res.timedOut) throw makeSmbError('TIMEOUT', 'Zeitüberschreitung beim Aushängen.');
       if (findMounted(host, share)) {
         const msg = (res.stderr ?? '').trim() || (res.stdout ?? '').trim() || res.spawnError || 'Aushängen fehlgeschlagen.';
@@ -228,13 +229,16 @@ export function createSmb(deps = {}) {
       if (password === undefined) {
         res = await gioList();
         if (res.code === 0) return remember(host, res);
+        if (res.timedOut || res.spawnError === 'ENOENT') throw failure(res, password, 'Freigaben konnten nicht gelesen werden.');
       }
       // gio list fragt nie nach Zugangsdaten; der Login läuft über den Server-Mount.
       const login = await runFn('gio', ['mount', buildMountUrl({ host, user })], {
         timeoutMs: 20000,
         input: stdinFor(creds)
       });
-      if (login.timedOut || login.spawnError === 'ENOENT' || PROMPT_RE.test(`${login.stdout ?? ''}\n${login.stderr ?? ''}`)) {
+      // gio druckt die Prompts immer, auch bei Erfolg: AUTH_* erst bei Exit ≠ 0 und Marker.
+      const loginText = `${login.stdout ?? ''}\n${login.stderr ?? ''}`;
+      if (login.timedOut || login.spawnError === 'ENOENT' || (login.code !== 0 && PROMPT_RE.test(loginText))) {
         throw failure(login, password, 'Anmeldung fehlgeschlagen.');
       }
       res = await gioList();
