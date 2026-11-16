@@ -122,10 +122,10 @@
   async function submitSmbLogin(creds) {
     const req = smbLogin;
     if (!req) return;
+    let note = '';
     try {
       if (req.share) {
-        const res = await api.smbMount(req.host, req.share, creds);
-        if (res?.note) globalError = res.note;
+        note = (await api.smbMount(req.host, req.share, creds))?.note ?? '';
       } else {
         await api.smbShares(req.host, creds);
       }
@@ -137,6 +137,8 @@
     }
     smbLogin = null;
     await refresh();
+    // Nach dem Neuladen setzen: refresh() leert globalError.
+    if (note) globalError = note;
   }
 
   async function setTheme(theme) {

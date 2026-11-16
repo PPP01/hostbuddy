@@ -1,4 +1,6 @@
 <script>
+  import { tick } from 'svelte';
+
   // request = { host, share|null, user, domain, error } oder null (geschlossen).
   // Das Passwort lebt nur hier im Zustand: es wird nach dem Absenden und beim Schließen gelöscht.
   let { request = null, onSubmit, onCancel } = $props();
@@ -8,6 +10,8 @@
   let password = $state('');
   let submitting = $state(false);
   let localError = $state('');
+  let attempted = $state(false);
+  let passwordInput = $state();
 
   // Beim Öffnen (neue Anfrage) Felder vorbelegen; das Passwort startet immer leer.
   $effect(() => {
@@ -16,18 +20,21 @@
       domain = request.domain ?? '';
       password = '';
       localError = '';
+      attempted = false;
     } else {
       password = '';
     }
   });
 
-  const shownError = $derived(localError || request?.error || '');
+  // Nach dem ersten Absenden zählt nur noch der Fehler des aktuellen Versuchs.
+  const shownError = $derived(attempted ? localError : request?.error || '');
 
   async function handleSubmit(e) {
     e.preventDefault();
     const creds = { user: user.trim(), domain: domain.trim(), password };
     password = '';
     submitting = true;
+    attempted = true;
     localError = '';
     try {
       await onSubmit(creds);
@@ -35,6 +42,9 @@
       localError = err.message || 'Anmeldung fehlgeschlagen.';
     } finally {
       submitting = false;
+      // Das Feld war beim Absenden gesperrt: nach einem Fehler sofort wieder tippbar machen.
+      await tick();
+      passwordInput?.focus();
     }
   }
 
@@ -65,7 +75,7 @@
         <label>
           <span>Passwort</span>
           <!-- svelte-ignore a11y_autofocus -->
-          <input type="password" bind:value={password} disabled={submitting} autocomplete="off" autofocus />
+          <input type="password" bind:this={passwordInput} bind:value={password} disabled={submitting} autocomplete="off" autofocus />
         </label>
 
         {#if shownError}
