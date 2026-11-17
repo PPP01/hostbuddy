@@ -23,7 +23,7 @@
   let loadError = $state('');
 
   const data = $derived(smb.find((s) => s.host.toLowerCase() === host.host.toLowerCase()));
-  const sharesKnown = $derived((data?.shares?.length ?? 0) > 0);
+  const sharesKnown = $derived(data?.loaded === true);
   const rows = $derived(smbServerRows(host, smb, { browserOpen }));
   const sections = $derived(smbPanelSections(rows));
   const favoriteRows = $derived(sections.favorites);
@@ -85,18 +85,8 @@
     {host.title ?? host.host}
   </h2>
   <p class="endpoint">{smbEndpoint(host)}</p>
-  <div class="tools">
-    <button
-      type="button"
-      class="small"
-      title="Freigaben laden"
-      aria-label={`Freigaben von ${host.host} laden`}
-      aria-disabled={loading ? 'true' : undefined}
-      onclick={() => !loading && reload()}
-    >
-      ↻ Freigaben laden
-    </button>
-    {#if editMode}
+  {#if editMode}
+    <div class="tools">
       <button
         type="button"
         class="small danger"
@@ -106,8 +96,8 @@
       >
         Server entfernen
       </button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 
   {#if loading}
     <p class="note" role="status">Lade Freigaben…</p>
@@ -143,11 +133,23 @@
   </section>
 
   <section class="part">
-    <h3>
-      <button type="button" class="toggle" aria-expanded={browserOpen} onclick={toggleBrowser}>
-        <span aria-hidden="true">{browserOpen ? '▾' : '▸'}</span> Freigaben
+    <div class="head">
+      <h3>
+        <button type="button" class="toggle" aria-expanded={browserOpen} onclick={toggleBrowser}>
+          <span aria-hidden="true">{browserOpen ? '▾' : '▸'}</span> Freigaben
+        </button>
+      </h3>
+      <button
+        type="button"
+        class="small"
+        title="Freigaben laden"
+        aria-label={`Freigaben von ${host.host} laden`}
+        aria-disabled={loading ? 'true' : undefined}
+        onclick={() => !loading && reload()}
+      >
+        <span aria-hidden="true">↻</span>
       </button>
-    </h3>
+    </div>
     {#if shareRows.length > 0}
       <ul class="rows">
         {#each shareRows as row (row.host.alias.toLowerCase())}
@@ -203,6 +205,12 @@
   .part {
     display: flex;
     flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
     gap: 0.4rem;
   }
 

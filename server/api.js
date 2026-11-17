@@ -397,7 +397,7 @@ export function createApp(deps) {
     ['GET /api/smb', async (_req, res) => {
       try {
         const state = stateStore.load();
-        sendJson(res, 200, buildSmbView(state.smb ?? [], smb.list(), (h) => smb.cachedShares(h)));
+        sendJson(res, 200, buildSmbView(state.smb ?? [], smb.list(), (h) => smb.cachedShares(h), (h) => smb.isLoaded(h)));
       } catch (err) {
         sendJson(res, 200, { servers: [], error: err?.message || 'SMB-Status nicht lesbar.' });
       }

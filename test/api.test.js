@@ -69,6 +69,7 @@ function makeHarness(overrides = {}) {
       unmount: async (a) => { smbCalls.push({ fn: 'unmount', ...a }); },
       listShares: async (a) => { smbCalls.push({ fn: 'listShares', ...a }); return ['daten']; },
       cachedShares: () => [],
+      isLoaded: () => false,
       ...overrides.smb
     },
     loadHosts: () => overrides.hostsResult ?? {
@@ -1027,6 +1028,16 @@ describe('SMB-Routen', () => {
       assert.equal(data.servers[0].host, 'nas');
       assert.equal(data.servers[0].shares[0].name, 'daten');
       assert.equal(data.servers[0].shares[0].mounted, true);
+    });
+  });
+
+  it('GET /api/smb: loaded unabhängig von eingehängten Freigaben', async () => {
+    const list = () => [{ host: 'nas', share: 'incoming', mountpoint: '/g/x' }];
+    await withHarness({ smb: { list } }, async ({ get }) => {
+      assert.equal((await (await get('/api/smb')).json()).servers[0].loaded, false);
+    });
+    await withHarness({ smb: { list, isLoaded: () => true } }, async ({ get }) => {
+      assert.equal((await (await get('/api/smb')).json()).servers[0].loaded, true);
     });
   });
 

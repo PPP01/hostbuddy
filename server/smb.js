@@ -264,11 +264,16 @@ export function createSmb(deps = {}) {
     return [...(shareCache.get(String(host).toLowerCase()) ?? [])];
   }
 
-  return { list, mount, unmount, listShares, cachedShares };
+  // Eine geladene Liste zählt auch dann, wenn der Server sie leer lieferte.
+  function isLoaded(host) {
+    return shareCache.has(String(host).toLowerCase());
+  }
+
+  return { list, mount, unmount, listShares, cachedShares, isLoaded };
 }
 
 /** Rein: Ansicht je Server aus gemerkten und eingehängten Freigaben. */
-export function buildSmbView(servers, mounted, cached) {
+export function buildSmbView(servers, mounted, cached, isLoaded = (host) => cached(host).length > 0) {
   return {
     servers: servers.map(({ host, user, domain, favorites }) => {
       const h = host.toLowerCase();
@@ -283,7 +288,7 @@ export function buildSmbView(servers, mounted, cached) {
       const shares = [...byKey.values()].sort(
         (a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de')
       );
-      return { host, user, domain, favorites: [...(favorites ?? [])], shares };
+      return { host, user, domain, favorites: [...(favorites ?? [])], loaded: Boolean(isLoaded(host)), shares };
     })
   };
 }

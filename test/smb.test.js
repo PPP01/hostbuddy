@@ -192,6 +192,26 @@ describe('createSmb.unmount', () => {
   });
 });
 
+describe('createSmb.isLoaded', () => {
+  it('false ohne Laden, true danach (auch leere Liste), Schreibweise egal', async () => {
+    const { smb } = setup({ runImpl: () => ({ code: 0, stdout: 'A\n', stderr: '' }) });
+    assert.equal(smb.isLoaded('NasHome.local'), false);
+    await smb.listShares({ host: 'nashome.local' });
+    assert.equal(smb.isLoaded('NASHOME.local'), true);
+    const empty = setup({ runImpl: () => ({ code: 0, stdout: '', stderr: '' }) });
+    await empty.smb.listShares({ host: 'h' });
+    assert.equal(empty.smb.isLoaded('h'), true);
+  });
+  it('buildSmbView liefert loaded; ohne vierten Parameter gilt cached(host).length > 0', () => {
+    const servers = [{ host: 'nas', user: '', domain: '', favorites: [] }];
+    const mounted = [{ host: 'nas', share: 'incoming', mountpoint: '/g' }];
+    assert.equal(buildSmbView(servers, mounted, () => [], () => false).servers[0].loaded, false);
+    assert.equal(buildSmbView(servers, mounted, () => [], () => true).servers[0].loaded, true);
+    assert.equal(buildSmbView(servers, mounted, () => []).servers[0].loaded, false);
+    assert.equal(buildSmbView(servers, [], () => ['A']).servers[0].loaded, true);
+  });
+});
+
 describe('createSmb.listShares', () => {
   it('filtert, sortiert und merkt', async () => {
     const { smb, state } = setup({
