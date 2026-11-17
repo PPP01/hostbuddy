@@ -108,17 +108,6 @@
     <p class="err" role="alert">{loadError}</p>
   {/if}
 
-  {#if mountedRows.length > 0}
-    <section class="part">
-      <h3>Eingehängt</h3>
-      <ul class="rows">
-        {#each mountedRows as row (row.host.alias.toLowerCase())}
-          {@render shareRow(row)}
-        {/each}
-      </ul>
-    </section>
-  {/if}
-
   <section class="part">
     <h3>Favoriten</h3>
     {#if favoriteRows.length === 0}
@@ -131,6 +120,17 @@
       </ul>
     {/if}
   </section>
+
+  {#if mountedRows.length > 0}
+    <section class="part">
+      <h3>Eingehängt</h3>
+      <ul class="rows">
+        {#each mountedRows as row (row.host.alias.toLowerCase())}
+          {@render shareRow(row)}
+        {/each}
+      </ul>
+    </section>
+  {/if}
 
   <section class="part">
     <div class="head">
