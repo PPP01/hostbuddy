@@ -2,7 +2,7 @@
   import { hostActions } from './viewModel.js';
   import ActionButton from './ActionButton.svelte';
 
-  let { host, actions, buttonStyle = 'both' } = $props();
+  let { host, actions, buttonStyle = 'both', detail = '' } = $props();
 
   const st = $derived(actions.stateFor(host.alias));
   const showError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
@@ -22,6 +22,7 @@
       <ActionButton
         {action}
         {buttonStyle}
+        {detail}
         primary={action === 'mount'}
         disabled={st.busy}
         onclick={() => actions.run(host.alias, action)}

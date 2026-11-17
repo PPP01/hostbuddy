@@ -32,7 +32,7 @@
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    {#if smbServer}<SmbIcon />{/if}
+    {#if smbServer}<SmbIcon decorative />{/if}
     <span class="alias">{label ?? (smbServer ? (host.title ?? host.host) : host.alias)}</span>
     {#if hasError}
       <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>

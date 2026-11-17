@@ -265,6 +265,14 @@ export function smbServerRows(serverHost, smbData, { browserOpen = false } = {})
   return result.sort((a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de'));
 }
 
+// Aufteilung der Panel-Zeilen: »Favoriten« (plus eingehängte, solange der Browser zu ist) und »Freigaben« (nur bei offenem Browser).
+export function smbPanelSections(rows, browserOpen) {
+  return {
+    favorites: rows.filter((r) => r.favorite || (!browserOpen && r.mounted)),
+    shares: browserOpen ? rows.filter((r) => !r.favorite) : []
+  };
+}
+
 export function smbBrowserOpenByDefault(serverHost, smbData) {
   const data = (smbData ?? []).find((s) => s.host.toLowerCase() === String(serverHost.host).toLowerCase());
   const favorites = (serverHost.favorites?.length ?? 0) + (data?.favorites?.length ?? 0);

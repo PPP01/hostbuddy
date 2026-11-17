@@ -1,6 +1,6 @@
 <script>
-  import { onMount } from 'svelte';
-  import { smbEndpoint, smbServerRows, smbBrowserOpenByDefault } from './viewModel.js';
+  import { onMount, untrack } from 'svelte';
+  import { smbEndpoint, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import HostActions from './HostActions.svelte';
   import SmbIcon from './SmbIcon.svelte';
 
@@ -17,7 +17,7 @@
   } = $props();
 
   // Anfangszustand nach den Favoriten; danach nur noch per Knopf.
-  let browserOpen = $state(false);
+  let browserOpen = $state(untrack(() => smbBrowserOpenByDefault(host, smb)));
   let loading = $state(false);
   let loginHint = $state(false);
   let loadError = $state('');
@@ -25,13 +25,13 @@
   const data = $derived(smb.find((s) => s.host.toLowerCase() === host.host.toLowerCase()));
   const sharesKnown = $derived((data?.shares?.length ?? 0) > 0);
   const rows = $derived(smbServerRows(host, smb, { browserOpen }));
-  const favoriteRows = $derived(rows.filter((r) => r.favorite));
-  const shareRows = $derived(rows.filter((r) => !r.favorite));
+  const sections = $derived(smbPanelSections(rows, browserOpen));
+  const favoriteRows = $derived(sections.favorites);
+  const shareRows = $derived(sections.shares);
   const server = $derived({ host: host.host, user: host.user, domain: host.domain });
 
   // Beim Auswählen nie ein Anmeldedialog: ein stilles Laden, bei fehlender Anmeldung nur ein Hinweis.
   onMount(async () => {
-    browserOpen = smbBrowserOpenByDefault(host, smb);
     if (!browserOpen || sharesKnown || !onAutoLoad) return;
     loading = true;
     try {
@@ -62,23 +62,23 @@
       class="star"
       class:on={row.favorite}
       title={row.favorite ? 'Favorit entfernen' : 'Als Favorit setzen'}
-      aria-label={row.favorite ? `Favorit entfernen: ${row.name}` : `Als Favorit setzen: ${row.name}`}
+      aria-label={`Favorit: ${row.name}`}
       aria-pressed={row.favorite}
-      {disabled}
-      onclick={() => actions.run(row.host.alias, 'favorite', { favorite: !row.favorite })}
+      aria-disabled={disabled ? 'true' : undefined}
+      onclick={() => !disabled && actions.run(row.host.alias, 'favorite', { favorite: !row.favorite })}
     >
       {row.favorite ? '★' : '☆'}
     </button>
     <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="name">{row.name}</span>
-    <HostActions host={row.host} {actions} {buttonStyle} />
+    <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
   </li>
 {/snippet}
 
 <div class="panel">
   <h2>
     <span class="dot big" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    <SmbIcon size="1.1em" />
+    <SmbIcon size="1.1em" decorative />
     {host.title ?? host.host}
   </h2>
   <p class="endpoint">{smbEndpoint(host)}</p>
@@ -251,7 +251,7 @@
     color: var(--accent);
   }
 
-  .star:disabled {
+  .star[aria-disabled='true'] {
     opacity: 0.55;
     cursor: not-allowed;
   }

@@ -43,7 +43,7 @@
     {@render handle?.()}
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     {#if smbServer}
-      <SmbIcon />
+      <SmbIcon decorative />
       <strong class="alias">{label ?? host.title ?? host.host}</strong>
       <span class="endpoint">{smbEndpoint(host)}</span>
       <button
