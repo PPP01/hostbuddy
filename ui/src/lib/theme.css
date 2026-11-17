@@ -18,11 +18,6 @@
   --err-fg: #b91c1c;
   --backdrop: rgba(15, 23, 42, 0.45);
   --shadow: rgba(0, 0, 0, 0.2);
-  --smb-folder: #f08a1c;
-  --smb-folder-light: #fbbf5a;
-  --smb-paper: #f8fafc;
-  --smb-paper-edge: #cbd5e1;
-  --smb-wire: #64748b;
 }
 
 :root[data-theme='dark'] {
@@ -45,11 +40,4 @@
   --err-fg: #fca5a5;
   --backdrop: rgba(0, 0, 0, 0.6);
   --shadow: rgba(0, 0, 0, 0.5);
-  --smb-folder: #c98a35;
-  --smb-folder-light: #dfaa5e;
-  --smb-paper: #cdd6e4;
-  --smb-paper-edge: #64748b;
-  --smb-wire: #7f8ca3;
-  --smb-bar: #7f8ca3;
-  --smb-bar-opacity: 1;
 }
