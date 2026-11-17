@@ -27,6 +27,7 @@
   const rows = $derived(smbServerRows(host, smb, { browserOpen }));
   const sections = $derived(smbPanelSections(rows));
   const favoriteRows = $derived(sections.favorites);
+  const mountedRows = $derived(sections.mounted);
   const shareRows = $derived(sections.shares);
   const server = $derived({ host: host.host, user: host.user, domain: host.domain });
 
@@ -71,6 +72,9 @@
     <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="name">{row.name}</span>
     <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
+    {#if row.mounted && row.host.mountpoint}
+      <span class="mountpoint">Eingehängt unter <code>{row.host.mountpoint}</code></span>
+    {/if}
   </li>
 {/snippet}
 
@@ -112,6 +116,17 @@
   {/if}
   {#if loadError}
     <p class="err" role="alert">{loadError}</p>
+  {/if}
+
+  {#if mountedRows.length > 0}
+    <section class="part">
+      <h3>Eingehängt</h3>
+      <ul class="rows">
+        {#each mountedRows as row (row.host.alias.toLowerCase())}
+          {@render shareRow(row)}
+        {/each}
+      </ul>
+    </section>
   {/if}
 
   <section class="part">
@@ -217,6 +232,14 @@
   .name {
     flex: 1;
     min-width: 8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .mountpoint {
+    flex-basis: 100%;
+    padding-left: 2rem;
+    font-size: 0.8rem;
+    color: var(--muted);
     overflow-wrap: anywhere;
   }
 

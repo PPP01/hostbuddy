@@ -383,16 +383,18 @@ describe('SMB-Server als Einträge', () => {
     assert.deepEqual(mountedItems([], two, 'single').map((h) => h.alias), ['nas1/Filme', 'nas2/Filme']);
   });
 
-  it('smbPanelSections: Favoriten und Eingehängte oben, übrige Freigaben unten (unabhängig vom Browser)', () => {
-    const rows = [
-      { name: 'A', favorite: true, mounted: false },
-      { name: 'B', favorite: false, mounted: true },
-      { name: 'C', favorite: false, mounted: false }
-    ];
-    for (const open of [false, true]) {
-      const sec = smbPanelSections(rows);
-      assert.deepEqual(sec.favorites.map((r) => r.name), ['A', 'B']);
-      assert.deepEqual(sec.shares.map((r) => r.name), ['C']);
-    }
+  it('smbPanelSections: jede Freigabe genau in Favoriten, Eingehängt oder Freigaben', () => {
+    const fm = { name: 'FM', favorite: true, mounted: true };
+    const mo = { name: 'MO', favorite: false, mounted: true };
+    const sh = { name: 'SH', favorite: false, mounted: false };
+    const fo = { name: 'FO', favorite: true, mounted: false };
+    const rows = [fm, mo, sh, fo];
+    const sec = smbPanelSections(rows);
+    assert.deepEqual(sec.favorites, [fm, fo]);
+    assert.deepEqual(sec.mounted, [mo]);
+    assert.deepEqual(sec.shares, [sh]);
+    const all = [...sec.favorites, ...sec.mounted, ...sec.shares];
+    assert.equal(all.length, rows.length);
+    assert.deepEqual(new Set(all), new Set(rows));
   });
 });

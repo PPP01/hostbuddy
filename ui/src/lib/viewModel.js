@@ -265,10 +265,11 @@ export function smbServerRows(serverHost, smbData, { browserOpen = false } = {})
   return result.sort((a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de'));
 }
 
-// Aufteilung der Panel-Zeilen: »Favoriten« (plus eingehängte Nicht-Favoriten) und die übrigen Freigaben des Browsers.
+// Aufteilung der Panel-Zeilen, jede Freigabe in genau einer Liste: Favoriten, eingehängte Nicht-Favoriten, Browser.
 export function smbPanelSections(rows) {
   return {
-    favorites: rows.filter((r) => r.favorite || r.mounted),
+    favorites: rows.filter((r) => r.favorite),
+    mounted: rows.filter((r) => r.mounted && !r.favorite),
     shares: rows.filter((r) => !r.favorite && !r.mounted)
   };
 }
