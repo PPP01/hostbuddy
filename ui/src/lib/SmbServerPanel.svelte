@@ -81,7 +81,7 @@
 <div class="panel">
   <h2>
     <span class="dot big" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    <SmbIcon size="1.1em" decorative />
+    <SmbIcon decorative />
     {host.title ?? host.host}
   </h2>
   <p class="endpoint">{smbEndpoint(host)}</p>
