@@ -31,7 +31,6 @@ import {
   smbAlias,
   parseSmbAlias,
   smbEntries,
-  mountedAll,
   findEntry,
   isSmbServer,
   smbServerRows,
@@ -315,17 +314,6 @@ describe('SMB-Pseudo-Hosts', () => {
     const anon = smbEntries([{ host: 'nas', shares: [{ name: 'A' }] }]);
     assert.equal(endpointLabel(anon[0].hosts[0]), 'nas');
     assert.deepEqual(hostActions({ alias: 'a', mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount']);
-  });
-
-  it('mountedAll mischt SSH und SMB sortiert', () => {
-    const ssh = [{ name: '', hosts: [{ alias: 'b', mounted: true }, { alias: 'a', mounted: false }] }];
-    const res = mountedAll(ssh, smbEntries(smb));
-    assert.deepEqual(res.map((h) => h.alias), ['b', 'nas/Filme']);
-    const two = smbEntries([
-      { host: 'nas1', shares: [{ name: 'Filme', mounted: true }] },
-      { host: 'nas2', shares: [{ name: 'Filme', mounted: true }] }
-    ]);
-    assert.deepEqual(mountedAll([], two).map((h) => h.alias), ['nas1/Filme', 'nas2/Filme']);
   });
 
   it('findEntry findet SSH- und SMB-Hosts', () => {

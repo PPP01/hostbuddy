@@ -74,7 +74,7 @@
   });
 
   const toEntries = (servers) => smbEntries(servers.map((s) => ({ ...s, shares: s.shares ?? [] })));
-  const smbEntryList = $derived(toEntries(smb));
+  const smbServers = $derived(smb.map((s) => ({ ...s, shares: s.shares ?? [] })));
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -139,6 +139,23 @@
         else globalError = err.message || 'Freigaben konnten nicht geladen werden.';
       }
     });
+  }
+
+  // Stilles Laden beim Auswählen: nie ein Anmeldedialog; das Panel zeigt Hinweis oder Fehler.
+  async function onSmbAutoLoad(server) {
+    const key = `load:${server.host}`;
+    if (smbBusy.has(key)) return null;
+    smbBusy.add(key);
+    try {
+      await api.smbShares(server.host);
+      await refresh();
+      return null;
+    } catch (err) {
+      if (needsLogin(err)) return { login: true };
+      return { message: err.message || 'Freigaben konnten nicht geladen werden.' };
+    } finally {
+      smbBusy.delete(key);
+    }
   }
 
   function onSmbRemove(server) {
@@ -335,9 +352,10 @@
         {api}
         onRefresh={refresh}
         onError={(msg) => (globalError = msg)}
-        smbEntries={smbEntryList}
+        smb={smbServers}
         {onSmbLoad}
         {onSmbRemove}
+        {onSmbAutoLoad}
         bind:selectedAlias
       />
     {:else}
@@ -350,9 +368,10 @@
         {api}
         onRefresh={refresh}
         onError={(msg) => (globalError = msg)}
-        smbEntries={smbEntryList}
+        smb={smbServers}
         {onSmbLoad}
         {onSmbRemove}
+        {onSmbAutoLoad}
       />
     {/if}
   {/if}

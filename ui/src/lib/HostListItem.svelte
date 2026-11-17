@@ -1,9 +1,11 @@
 <script>
-  import { ACTIONS, actionMenuItems, hostActions } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, hostActions, isSmbServer } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
+  import SmbIcon from './SmbIcon.svelte';
 
   let { host, label, selected = false, actions, onSelect, handle } = $props();
 
+  const smbServer = $derived(isSmbServer(host));
   const st = $derived(actions.stateFor(host.alias));
   const hasError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
 
@@ -19,6 +21,7 @@
   }
 
   function hostMenu(event) {
+    if (smbServer) return;
     openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
   }
 </script>
@@ -29,11 +32,13 @@
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    <span class="alias">{label ?? host.alias}</span>
+    {#if smbServer}<SmbIcon />{/if}
+    <span class="alias">{label ?? (smbServer ? (host.title ?? host.host) : host.alias)}</span>
     {#if hasError}
       <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
     {/if}
   </button>
+  {#if !smbServer}
   <button
     type="button"
     class="toggle"
@@ -44,6 +49,7 @@
   >
     <span aria-hidden="true">{toggleDef.icon}</span>
   </button>
+  {/if}
 </div>
 
 <style>

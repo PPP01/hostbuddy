@@ -1,41 +1,69 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, isSmbServer } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
+  import SmbServerPanel from './SmbServerPanel.svelte';
 
-  let { host, disabled = false, actions, buttonStyle = 'both', api } = $props();
+  let {
+    host,
+    disabled = false,
+    actions,
+    buttonStyle = 'both',
+    api,
+    smb = [],
+    editMode = false,
+    onSmbLoad,
+    onSmbRemove,
+    onSmbAutoLoad
+  } = $props();
 
   function hostMenu(event) {
     openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
   }
 </script>
 
-<div class="panel">
-  <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <h2 oncontextmenu={hostMenu}>
-    <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    {host.title ?? host.alias}
-  </h2>
-  <p class="endpoint">{endpointLabel(host)}</p>
-  {#if host.mounted}
-    <p class="mountpoint">Eingehängt unter <code>{host.mountpoint}</code></p>
-  {/if}
-  <div class="actions">
-    <HostActions {host} {actions} {buttonStyle} />
+{#if isSmbServer(host)}
+  {#key host.alias}
+    <SmbServerPanel
+      {host}
+      {smb}
+      {buttonStyle}
+      {disabled}
+      {editMode}
+      {actions}
+      onLoad={onSmbLoad}
+      onRemove={onSmbRemove}
+      onAutoLoad={onSmbAutoLoad}
+    />
+  {/key}
+{:else}
+  <div class="panel">
+    <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <h2 oncontextmenu={hostMenu}>
+      <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+      {host.title ?? host.alias}
+    </h2>
+    <p class="endpoint">{endpointLabel(host)}</p>
+    {#if host.mounted}
+      <p class="mountpoint">Eingehängt unter <code>{host.mountpoint}</code></p>
+    {/if}
+    <div class="actions">
+      <HostActions {host} {actions} {buttonStyle} />
+    </div>
+    {#if host.kind !== 'smb'}
+      <section class="favorites">
+        <h3>Favoriten</h3>
+        <FavoriteList {host} {actions} {buttonStyle} {disabled} />
+        {#key host.alias}
+          <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
+        {/key}
+      </section>
+    {/if}
   </div>
-  {#if host.kind !== 'smb'}
-    <section class="favorites">
-      <h3>Favoriten</h3>
-      <FavoriteList {host} {actions} {buttonStyle} {disabled} />
-      {#key host.alias}
-        <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
-      {/key}
-    </section>
-  {/if}
-</div>
+{/if}
 
 <style>
   .panel {

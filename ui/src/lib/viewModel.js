@@ -218,20 +218,6 @@ export function smbEntries(smb) {
   }));
 }
 
-export function mountedAll(groups, entries) {
-  const seen = new Set();
-  const result = [];
-  const all = [...mountedHosts(groups), ...entries.flatMap((e) => e.hosts.filter((h) => h.mounted))];
-  for (const host of all) {
-    const key = aliasKey(host.alias);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(host);
-  }
-  const label = (h) => h.title ?? h.alias;
-  return result.sort((a, b) => label(a).localeCompare(label(b), 'de'));
-}
-
 // Zeilen eines SMB-Servers: Favoriten ∪ eingehängte Freigaben ∪ (Browser offen) alle geladenen.
 export function smbServerRows(serverHost, smbData, { browserOpen = false } = {}) {
   const data = (smbData ?? []).find((s) => s.host.toLowerCase() === String(serverHost.host).toLowerCase());

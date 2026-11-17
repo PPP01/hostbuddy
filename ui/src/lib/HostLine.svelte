@@ -1,18 +1,37 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, smbEndpoint } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
+  import SmbIcon from './SmbIcon.svelte';
+  import SmbServerPanel from './SmbServerPanel.svelte';
 
-  let { host, disabled = false, actions, buttonStyle = 'both', api, handle } = $props();
+  let {
+    host,
+    label,
+    disabled = false,
+    actions,
+    buttonStyle = 'both',
+    api,
+    handle,
+    smb = [],
+    editMode = false,
+    onSmbLoad,
+    onSmbRemove,
+    onSmbAutoLoad
+  } = $props();
 
   let favoritesOpen = $state(false);
   let browserOpen = $state(false);
+  let sharesOpen = $state(false);
+
+  const smbServer = $derived(isSmbServer(host));
 
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 
   function hostMenu(event) {
+    if (smbServer) return;
     openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
   }
 </script>
@@ -23,20 +42,52 @@
   <div class="main" oncontextmenu={hostMenu}>
     {@render handle?.()}
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    <strong class="alias">{host.alias}</strong>
-    <span class="endpoint">{endpointLabel(host)}</span>
-    <HostActions {host} {actions} {buttonStyle} />
-    <button
-      type="button"
-      class="edit-fav"
-      title="Favoriten bearbeiten"
-      aria-expanded={browserOpen}
-      onclick={() => (browserOpen = !browserOpen)}
-    >
-      ★ Favoriten
-    </button>
+    {#if smbServer}
+      <SmbIcon />
+      <strong class="alias">{label ?? host.title ?? host.host}</strong>
+      <span class="endpoint">{smbEndpoint(host)}</span>
+      <button
+        type="button"
+        class="edit-fav push"
+        aria-expanded={sharesOpen}
+        onclick={() => (sharesOpen = !sharesOpen)}
+      >
+        Freigaben
+      </button>
+    {:else}
+      <strong class="alias">{label ?? host.alias}</strong>
+      <span class="endpoint">{endpointLabel(host)}</span>
+      <HostActions {host} {actions} {buttonStyle} />
+      <button
+        type="button"
+        class="edit-fav"
+        title="Favoriten bearbeiten"
+        aria-expanded={browserOpen}
+        onclick={() => (browserOpen = !browserOpen)}
+      >
+        ★ Favoriten
+      </button>
+    {/if}
   </div>
-  {#if favoriteCount > 0}
+  {#if smbServer}
+    {#if sharesOpen}
+      <div class="browser-area">
+        {#key host.alias}
+          <SmbServerPanel
+            {host}
+            {smb}
+            {buttonStyle}
+            {disabled}
+            {editMode}
+            {actions}
+            onLoad={onSmbLoad}
+            onRemove={onSmbRemove}
+            onAutoLoad={onSmbAutoLoad}
+          />
+        {/key}
+      </div>
+    {/if}
+  {:else if favoriteCount > 0}
     <div class="fav-section">
       <button type="button" class="fav-toggle" aria-expanded={favoritesOpen} onclick={() => (favoritesOpen = !favoritesOpen)}>
         {favoritesOpen ? '▾' : '▸'} {favoriteCount} {favoriteCount === 1 ? 'Favorit' : 'Favoriten'}
@@ -46,7 +97,7 @@
       {/if}
     </div>
   {/if}
-  {#if browserOpen}
+  {#if !smbServer && browserOpen}
     <div class="browser-area">
       {#key host.alias}
         <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} startOpen />
@@ -91,6 +142,10 @@
     color: var(--muted);
     font-size: 0.9rem;
     font-family: monospace;
+  }
+
+  .push {
+    margin-left: auto;
   }
 
   .main :global(.host-actions) {

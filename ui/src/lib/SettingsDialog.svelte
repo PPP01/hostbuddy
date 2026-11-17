@@ -34,6 +34,14 @@
       key: 'codeOpen',
       legend: 'Standard beim Öffnen in VS Code',
       options: CODE_MODES
+    },
+    {
+      key: 'mountedView',
+      legend: 'Anzeige im Bereich ›Eingehängt‹',
+      options: [
+        { value: 'compact', label: 'Kompakt' },
+        { value: 'single', label: 'Einzeln' }
+      ]
     }
   ];
 

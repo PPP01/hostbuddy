@@ -1,10 +1,9 @@
 <script>
-  import { mountedAll, findEntry, sameAlias } from './viewModel.js';
+  import { mountedItems, findEntry, sameAlias, smbEntries, isSmbServer } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
   import HostListItem from './HostListItem.svelte';
   import HostPanel from './HostPanel.svelte';
-  import SmbGroup from './SmbGroup.svelte';
 
   let {
     view,
@@ -15,14 +14,15 @@
     api,
     onRefresh,
     onError,
-    smbEntries = [],
+    smb = [],
     onSmbLoad,
     onSmbRemove,
+    onSmbAutoLoad,
     selectedAlias = $bindable('')
   } = $props();
 
-  const mounted = $derived(mountedAll(view.groups, smbEntries));
-  const selectedHost = $derived(findEntry(view.groups, smbEntries, selectedAlias));
+  const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
+  const selectedHost = $derived(findEntry(view.groups, smbEntries(smb), selectedAlias));
 
   function select(alias) {
     selectedAlias = alias;
@@ -35,7 +35,7 @@
       {#each mounted as host (host.alias)}
         <HostListItem
           {host}
-          label={host.kind === 'smb' ? host.title : host.alias}
+          label={host.kind === 'smb' || isSmbServer(host) ? host.title : host.alias}
           selected={sameAlias(host.alias, selectedAlias)}
           {actions}
           onSelect={select}
@@ -48,26 +48,22 @@
         <HostListItem {host} {handle} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
       {/snippet}
     </SortableLayout>
-
-    {#each smbEntries as entry (entry.server.host)}
-      <SmbGroup
-        {entry}
-        variant="columns"
-        {selectedAlias}
-        onSelect={select}
-        {actions}
-        {buttonStyle}
-        {disabled}
-        {editMode}
-        onLoad={onSmbLoad}
-        onRemove={onSmbRemove}
-      />
-    {/each}
   </div>
 
   <div class="right">
     {#if selectedHost}
-      <HostPanel host={selectedHost} {disabled} {actions} {buttonStyle} {api} />
+      <HostPanel
+        host={selectedHost}
+        {disabled}
+        {actions}
+        {buttonStyle}
+        {api}
+        {smb}
+        {editMode}
+        {onSmbLoad}
+        {onSmbRemove}
+        {onSmbAutoLoad}
+      />
     {:else}
       <p class="hint">Links einen Server auswählen.</p>
     {/if}

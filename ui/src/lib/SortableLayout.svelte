@@ -42,6 +42,9 @@
 
   const FLIP_MS = 150;
 
+  // Beschriftung für Bedienhilfen: SMB-Server heißen »smb:host«, angezeigt wird der Hostname.
+  const hostLabel = (host) => (host.kind === 'smb-server' ? host.host : host.alias);
+
   // Lokale Kopie der Anordnung; die Bibliothek verlangt, dass jede Zone ihre Items aus consider/finalize übernimmt.
   let layout = $state([]);
   let dragging = $state(false);
@@ -304,13 +307,13 @@
     onfinalize={(e) => onFinalize((items) => setHostItems(group.id, items), e)}
   >
     {#each group.hosts as item (item.id)}
-      <div class="sortable-item" data-sortable-item aria-label={item.host.alias} animate:flip={{ duration: FLIP_MS }}>
+      <div class="sortable-item" data-sortable-item aria-label={hostLabel(item.host)} animate:flip={{ duration: FLIP_MS }}>
         {#snippet grip()}
           <span
             class="grip"
             data-grip={item.id}
-            aria-label={`Server ${item.host.alias} verschieben`}
-            title={`Server ${item.host.alias} verschieben`}
+            aria-label={`Server ${hostLabel(item.host)} verschieben`}
+            title={`Server ${hostLabel(item.host)} verschieben`}
             use:dragHandle>⠿</span
           >
         {/snippet}

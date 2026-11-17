@@ -1,10 +1,9 @@
 <script>
-  import { mountedAll } from './viewModel.js';
+  import { mountedItems, isSmbServer } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
   import HostLine from './HostLine.svelte';
   import SmbLine from './SmbLine.svelte';
-  import SmbGroup from './SmbGroup.svelte';
 
   let {
     view,
@@ -15,12 +14,13 @@
     api,
     onRefresh,
     onError,
-    smbEntries = [],
+    smb = [],
     onSmbLoad,
-    onSmbRemove
+    onSmbRemove,
+    onSmbAutoLoad
   } = $props();
 
-  const mounted = $derived(mountedAll(view.groups, smbEntries));
+  const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
 </script>
 
 <div class="list">
@@ -29,29 +29,24 @@
       {#if host.kind === 'smb'}
         <SmbLine {host} {actions} {buttonStyle} />
       {:else}
-        <HostLine {host} {disabled} {actions} {buttonStyle} {api} />
+        <HostLine
+          {host}
+          label={isSmbServer(host) ? host.title : undefined}
+          {disabled}
+          {actions}
+          {buttonStyle}
+          {api}
+          {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad}
+        />
       {/if}
     {/each}
   </MountedSection>
 
   <SortableLayout {view} {editMode} {disabled} {api} {onRefresh} {onError}>
     {#snippet row(host, handle)}
-      <HostLine {host} {handle} {disabled} {actions} {buttonStyle} {api} />
+      <HostLine {host} {handle} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
     {/snippet}
   </SortableLayout>
-
-  {#each smbEntries as entry (entry.server.host)}
-    <SmbGroup
-      {entry}
-      variant="list"
-      {actions}
-      {buttonStyle}
-      {disabled}
-      {editMode}
-      onLoad={onSmbLoad}
-      onRemove={onSmbRemove}
-    />
-  {/each}
 </div>
 
 <style>

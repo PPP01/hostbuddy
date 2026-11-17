@@ -1,0 +1,307 @@
+<script>
+  import { onMount } from 'svelte';
+  import { smbEndpoint, smbServerRows, smbBrowserOpenByDefault } from './viewModel.js';
+  import HostActions from './HostActions.svelte';
+  import SmbIcon from './SmbIcon.svelte';
+
+  let {
+    host,
+    smb = [],
+    buttonStyle = 'both',
+    disabled = false,
+    editMode = false,
+    actions,
+    onLoad,
+    onRemove,
+    onAutoLoad
+  } = $props();
+
+  // Anfangszustand nach den Favoriten; danach nur noch per Knopf.
+  let browserOpen = $state(false);
+  let loading = $state(false);
+  let loginHint = $state(false);
+  let loadError = $state('');
+
+  const data = $derived(smb.find((s) => s.host.toLowerCase() === host.host.toLowerCase()));
+  const sharesKnown = $derived((data?.shares?.length ?? 0) > 0);
+  const rows = $derived(smbServerRows(host, smb, { browserOpen }));
+  const favoriteRows = $derived(rows.filter((r) => r.favorite));
+  const shareRows = $derived(rows.filter((r) => !r.favorite));
+  const server = $derived({ host: host.host, user: host.user, domain: host.domain });
+
+  // Beim Auswählen nie ein Anmeldedialog: ein stilles Laden, bei fehlender Anmeldung nur ein Hinweis.
+  onMount(async () => {
+    browserOpen = smbBrowserOpenByDefault(host, smb);
+    if (!browserOpen || sharesKnown || !onAutoLoad) return;
+    loading = true;
+    try {
+      const result = await onAutoLoad(server);
+      loginHint = result?.login === true;
+      loadError = result?.message ?? '';
+    } finally {
+      loading = false;
+    }
+  });
+
+  function reload() {
+    loginHint = false;
+    loadError = '';
+    return onLoad?.(server);
+  }
+
+  function toggleBrowser() {
+    browserOpen = !browserOpen;
+    if (browserOpen && !sharesKnown) reload();
+  }
+</script>
+
+{#snippet shareRow(row)}
+  <li class="row">
+    <button
+      type="button"
+      class="star"
+      class:on={row.favorite}
+      title={row.favorite ? 'Favorit entfernen' : 'Als Favorit setzen'}
+      aria-label={row.favorite ? `Favorit entfernen: ${row.name}` : `Als Favorit setzen: ${row.name}`}
+      aria-pressed={row.favorite}
+      {disabled}
+      onclick={() => actions.run(row.host.alias, 'favorite', { favorite: !row.favorite })}
+    >
+      {row.favorite ? '★' : '☆'}
+    </button>
+    <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+    <span class="name">{row.name}</span>
+    <HostActions host={row.host} {actions} {buttonStyle} />
+  </li>
+{/snippet}
+
+<div class="panel">
+  <h2>
+    <span class="dot big" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+    <SmbIcon size="1.1em" />
+    {host.title ?? host.host}
+  </h2>
+  <p class="endpoint">{smbEndpoint(host)}</p>
+  <div class="tools">
+    <button
+      type="button"
+      class="small"
+      title="Freigaben laden"
+      aria-label={`Freigaben von ${host.host} laden`}
+      aria-disabled={disabled || loading ? 'true' : undefined}
+      onclick={() => !disabled && !loading && reload()}
+    >
+      ↻ Freigaben laden
+    </button>
+    {#if editMode}
+      <button
+        type="button"
+        class="small danger"
+        aria-label={`Server ${host.host} entfernen`}
+        aria-disabled={disabled ? 'true' : undefined}
+        onclick={() => !disabled && onRemove?.(server)}
+      >
+        Server entfernen
+      </button>
+    {/if}
+  </div>
+
+  {#if loading}
+    <p class="note" role="status">Lade Freigaben…</p>
+  {:else if loginHint}
+    <p class="note" role="status">Anmeldung nötig – mit ↻ laden.</p>
+  {/if}
+  {#if loadError}
+    <p class="err" role="alert">{loadError}</p>
+  {/if}
+
+  <section class="part">
+    <h3>Favoriten</h3>
+    {#if favoriteRows.length === 0}
+      <p class="empty">Noch keine Favoriten – im Browser mit ☆ setzen.</p>
+    {:else}
+      <ul class="rows">
+        {#each favoriteRows as row (row.host.alias.toLowerCase())}
+          {@render shareRow(row)}
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <section class="part">
+    <h3>
+      <button type="button" class="toggle" aria-expanded={browserOpen} onclick={toggleBrowser}>
+        <span aria-hidden="true">{browserOpen ? '▾' : '▸'}</span> Freigaben
+      </button>
+    </h3>
+    {#if shareRows.length > 0}
+      <ul class="rows">
+        {#each shareRows as row (row.host.alias.toLowerCase())}
+          {@render shareRow(row)}
+        {/each}
+      </ul>
+    {:else if browserOpen && !loading && !loginHint}
+      <p class="empty">{sharesKnown ? 'Keine weiteren Freigaben.' : 'Noch keine Freigaben geladen – mit ↻ laden.'}</p>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 1rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+  }
+
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+    font-size: 1.2rem;
+    overflow-wrap: anywhere;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .endpoint {
+    color: var(--muted);
+    font-family: monospace;
+  }
+
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .part {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.4rem;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+
+  .row :global(.host-actions) {
+    margin-left: auto;
+  }
+
+  .name {
+    flex: 1;
+    min-width: 8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .dot.big {
+    width: 12px;
+    height: 12px;
+  }
+
+  .dot.mounted {
+    background: var(--ok);
+  }
+
+  .star {
+    padding: 0.15rem 0.4rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1rem;
+  }
+
+  .star.on {
+    color: var(--accent);
+  }
+
+  .star:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .small,
+  .toggle {
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 4px;
+    background: var(--btn);
+    color: var(--fg);
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+
+  .toggle {
+    font-size: 1rem;
+    font-weight: 600;
+    border-color: transparent;
+    background: transparent;
+    padding-left: 0;
+  }
+
+  .small[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .small.danger {
+    color: var(--err-fg);
+  }
+
+  .note {
+    padding: 0.35rem 0.5rem;
+    border-radius: 4px;
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    font-size: 0.85rem;
+  }
+
+  .err {
+    padding: 0.35rem 0.5rem;
+    border-radius: 4px;
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-size: 0.85rem;
+  }
+
+  .empty {
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+</style>
