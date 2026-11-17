@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { createSmb, buildSmbView, defaultProbe } from '../server/smb.js';
+import { createSmb, buildSmbView, buildSmbHosts, defaultProbe } from '../server/smb.js';
 
 const FILME = 'smb-share:server=nashome.local,share=filme';
 
@@ -337,5 +337,35 @@ describe('defaultProbe', () => {
     assert.equal(await defaultProbe('127.0.0.1', { port }), true);
     await new Promise((r) => server.close(r));
     assert.equal(await defaultProbe('127.0.0.1', { port, timeoutMs: 1000 }), false);
+  });
+});
+
+describe('buildSmbHosts', () => {
+  it('liefert Server-Einträge mit Zähler, Schlüssel und Favoriten', () => {
+    const hosts = buildSmbHosts(
+      [
+        { host: 'nas.local', user: 'max', domain: 'WG', favorites: ['Filme'] },
+        { host: 'leer', user: '', domain: '', favorites: [] }
+      ],
+      [
+        { host: 'NAS.local', share: 'a', mountpoint: '/g/a' },
+        { host: 'nas.local', share: 'b', mountpoint: '/g/b' },
+        { host: 'anderer', share: 'x', mountpoint: '/g/c' }
+      ]
+    );
+    assert.deepEqual(hosts[0], {
+      kind: 'smb-server', alias: 'smb:nas.local', host: 'nas.local', user: 'max', domain: 'WG',
+      hostName: 'nas.local', mounted: true, mountedCount: 2, favorites: ['Filme']
+    });
+    assert.equal(hosts[1].user, undefined);
+    assert.equal(hosts[1].mounted, false);
+    assert.equal(hosts[1].mountedCount, 0);
+  });
+});
+
+describe('buildSmbView favorites', () => {
+  it('reicht favorites je Server durch', () => {
+    const view = buildSmbView([{ host: 'nas', user: '', domain: '', favorites: ['Filme'] }], [], () => []);
+    assert.deepEqual(view.servers[0].favorites, ['Filme']);
   });
 });

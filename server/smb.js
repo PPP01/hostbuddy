@@ -270,7 +270,7 @@ export function createSmb(deps = {}) {
 /** Rein: Ansicht je Server aus gemerkten und eingehängten Freigaben. */
 export function buildSmbView(servers, mounted, cached) {
   return {
-    servers: servers.map(({ host, user, domain }) => {
+    servers: servers.map(({ host, user, domain, favorites }) => {
       const h = host.toLowerCase();
       const byKey = new Map();
       for (const name of cached(host)) byKey.set(name.toLowerCase(), { name, mounted: false });
@@ -283,7 +283,26 @@ export function buildSmbView(servers, mounted, cached) {
       const shares = [...byKey.values()].sort(
         (a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de')
       );
-      return { host, user, domain, shares };
+      return { host, user, domain, favorites, shares };
     })
   };
+}
+
+/** Rein: Server-Einträge für die Server-Liste (Alias `smb:<host>`, Zähler eingehängter Freigaben). */
+export function buildSmbHosts(servers, mounted) {
+  return servers.map((server) => {
+    const h = server.host.toLowerCase();
+    const mountedCount = mounted.filter((m) => m.host.toLowerCase() === h).length;
+    return {
+      kind: 'smb-server',
+      alias: `smb:${h}`,
+      host: server.host,
+      user: server.user || undefined,
+      domain: server.domain,
+      hostName: server.host,
+      mounted: mountedCount > 0,
+      mountedCount,
+      favorites: server.favorites
+    };
+  });
 }

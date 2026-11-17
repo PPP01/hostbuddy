@@ -1,9 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isValidHost, isValidCredField } from './smb.js';
+import { isValidHost, isValidCredField, isValidShare } from './smb.js';
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+
+export const SMB_DEFAULT_GROUP = 'Samba';
+
+/** Schlüssel eines SMB-Servers in hostGroup und order (wie ein SSH-Alias). */
+export function smbKey(host) {
+  return `smb:${host.toLowerCase()}`;
+}
 
 export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace' });
 
@@ -74,9 +81,22 @@ export function normalizeOrder(raw) {
   return out;
 }
 
+// Favorisierte Freigaben: nur gültige Namen, ohne Doppelte (ohne Beachtung der Schreibweise), sortiert.
+function normalizeShareFavorites(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const name of raw) {
+    if (!isValidShare(name) || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'de'));
+}
+
 /**
  * Normalisiert SMB-Server: nur gültige Hosts, ohne Doppelte (ohne Beachtung der Schreibweise),
- * Benutzer und Domain mit Voreinstellung ''; die Reihenfolge bleibt erhalten. Passwörter gehören nie in den Zustand.
+ * Benutzer und Domain mit Voreinstellung '', Favoriten bereinigt; die Reihenfolge bleibt erhalten. Passwörter gehören nie in den Zustand.
  */
 export function normalizeSmbServers(raw) {
   if (!Array.isArray(raw)) return [];
@@ -88,7 +108,8 @@ export function normalizeSmbServers(raw) {
     out.push({
       host: entry.host,
       user: isValidCredField(entry.user) ? entry.user : '',
-      domain: isValidCredField(entry.domain) ? entry.domain : ''
+      domain: isValidCredField(entry.domain) ? entry.domain : '',
+      favorites: normalizeShareFavorites(entry.favorites)
     });
   }
   return out;
@@ -101,12 +122,13 @@ function carry(state) {
     settings: normalizeSettings(state.settings),
     collapsed: normalizeCollapsed(state.collapsed),
     order: normalizeOrder(state.order),
-    smb: normalizeSmbServers(state.smb)
+    smb: normalizeSmbServers(state.smb),
+    smbGrouped: state.smbGrouped === true
   };
 }
 
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [] };
+  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false };
 }
 
 function makeStateError(code, message) {
@@ -183,7 +205,8 @@ export function loadState(statePath, now = () => new Date()) {
       settings: normalizeSettings(parsed.settings),
       collapsed: normalizeCollapsed(parsed.collapsed),
       order: normalizeOrder(parsed.order),
-      smb: normalizeSmbServers(parsed.smb)
+      smb: normalizeSmbServers(parsed.smb),
+      smbGrouped: parsed.smbGrouped === true
     };
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
@@ -248,7 +271,12 @@ function pruneOrder(order, allowedLower, groups) {
  * Entfernt Einträge für Aliase, die nicht mehr in der SSH-Konfiguration stehen.
  */
 export function pruneState(state, aliases) {
-  const allowed = new Set(aliases.map((a) => a.toLowerCase()));
+  const carriedSmb = normalizeSmbServers(state.smb);
+  // smb:-Schlüssel gelten nur für gespeicherte SMB-Server, alle übrigen Schlüssel für SSH-Aliase.
+  const allowed = new Set([
+    ...aliases.map((a) => a.toLowerCase()).filter((a) => !a.startsWith('smb:')),
+    ...carriedSmb.map((s) => smbKey(s.host))
+  ]);
   const hostGroup = {};
   for (const [k, v] of Object.entries(state.hostGroup)) {
     if (allowed.has(k.toLowerCase())) hostGroup[k] = v;
@@ -266,7 +294,8 @@ export function pruneState(state, aliases) {
     settings: carried.settings,
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),
-    smb: carried.smb
+    smb: carried.smb,
+    smbGrouped: carried.smbGrouped
   };
 }
 
@@ -354,8 +383,17 @@ export function applyLayout(state, layout, knownAliases) {
       seenAliases.add(alias.toLowerCase());
     }
   }
+  // Eine leere Samba (kein bekannter Alias zugeordnet) fehlt in einer aus der Ansicht erzeugten Anordnung und darf fehlen.
+  const sambaOmitted =
+    state.groups.includes(SMB_DEFAULT_GROUP) &&
+    !names.has(SMB_DEFAULT_GROUP) &&
+    !knownAliases.some((a) => {
+      const key = findKeyInsensitive(state.hostGroup, a);
+      return key !== undefined && state.hostGroup[key] === SMB_DEFAULT_GROUP;
+    });
+  const required = sambaOmitted ? state.groups.filter((g) => g !== SMB_DEFAULT_GROUP) : state.groups;
   const named = [...names].filter((n) => n !== '');
-  if (named.length !== state.groups.length || !state.groups.every((g) => names.has(g))) {
+  if (named.length !== required.length || !required.every((g) => names.has(g))) {
     throw makeStateError('LAYOUT_STALE', 'Die Gruppen haben sich geändert.');
   }
 
@@ -402,9 +440,12 @@ export function applyLayout(state, layout, knownAliases) {
     order[group] = [...(Object.hasOwn(order, group) ? order[group] : []), ...missing];
   }
 
+  const groups = layout.filter((e) => e.name !== '').map((e) => e.name);
+  if (sambaOmitted) groups.splice(Math.min(state.groups.indexOf(SMB_DEFAULT_GROUP), groups.length), 0, SMB_DEFAULT_GROUP);
+
   return {
     ...state,
-    groups: layout.filter((e) => e.name !== '').map((e) => e.name),
+    groups,
     hostGroup,
     ...carry(state),
     order
@@ -505,7 +546,14 @@ export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
   if (smb.some((s) => s.host.toLowerCase() === host.toLowerCase())) {
     throw makeStateError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
   }
-  return { ...state, ...carry(state), smb: [...smb, { host, user, domain }] };
+  const key = smbKey(host);
+  const groups = [...state.groups];
+  const hostGroup = { ...state.hostGroup };
+  if (findKeyInsensitive(hostGroup, key) === undefined) {
+    if (!groups.includes(SMB_DEFAULT_GROUP)) groups.push(SMB_DEFAULT_GROUP);
+    hostGroup[key] = SMB_DEFAULT_GROUP;
+  }
+  return { ...state, ...carry(state), groups, hostGroup, smb: [...smb, { host, user, domain, favorites: [] }] };
 }
 
 export function updateSmbServer(state, host, { user = '', domain = '' } = {}) {
@@ -517,7 +565,7 @@ export function updateSmbServer(state, host, { user = '', domain = '' } = {}) {
   if (!isValidCredField(user) || !isValidCredField(domain)) {
     throw makeStateError('INVALID', 'Ungültige SMB-Serverdaten.');
   }
-  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { host: s.host, user, domain } : s)) };
+  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { host: s.host, user, domain, favorites: s.favorites } : s)) };
 }
 
 export function removeSmbServer(state, host) {
@@ -526,13 +574,54 @@ export function removeSmbServer(state, host) {
   if (index < 0) {
     throw makeStateError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
   }
-  return { ...state, ...carry(state), smb: smb.filter((_, i) => i !== index) };
+  const key = smbKey(smb[index].host);
+  const hostGroup = {};
+  for (const [k, v] of Object.entries(state.hostGroup)) {
+    if (k.toLowerCase() !== key) hostGroup[k] = v;
+  }
+  const order = {};
+  for (const [group, list] of Object.entries(normalizeOrder(state.order))) {
+    const kept = list.filter((a) => a.toLowerCase() !== key);
+    if (kept.length > 0) order[group] = kept;
+  }
+  return { ...state, ...carry(state), hostGroup, order, smb: smb.filter((_, i) => i !== index) };
+}
+
+export function setSmbFavorite(state, host, share, favorite) {
+  const smb = normalizeSmbServers(state.smb);
+  const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
+  if (index < 0) {
+    throw makeStateError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
+  }
+  if (!isValidShare(share) || typeof favorite !== 'boolean') {
+    throw makeStateError('INVALID', 'Ungültiger Favorit.');
+  }
+  const rest = smb[index].favorites.filter((f) => f.toLowerCase() !== share.toLowerCase());
+  const favorites = favorite ? [...rest, smb[index].favorites.find((f) => f.toLowerCase() === share.toLowerCase()) ?? share] : rest;
+  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { ...s, favorites } : s)) };
+}
+
+/**
+ * Einmalige Migration: SMB-Server ohne Gruppenzuordnung kommen in die Gruppe Samba.
+ */
+export function migrateSmbGroups(state) {
+  if (state.smbGrouped === true) return state;
+  const smb = normalizeSmbServers(state.smb);
+  const groups = [...state.groups];
+  const hostGroup = { ...state.hostGroup };
+  for (const server of smb) {
+    const key = smbKey(server.host);
+    if (findKeyInsensitive(hostGroup, key) !== undefined) continue;
+    if (!groups.includes(SMB_DEFAULT_GROUP)) groups.push(SMB_DEFAULT_GROUP);
+    hostGroup[key] = SMB_DEFAULT_GROUP;
+  }
+  return { ...state, ...carry(state), groups, hostGroup, smb, smbGrouped: true };
 }
 
 /**
  * Erzeugt das gruppierte Ansichtsmodell für die Oberfläche.
  */
-export function buildView(hosts, state, mounted) {
+export function buildView(hosts, state, mounted, smbHosts = []) {
   const mountMap = new Map();
   for (const m of mounted) {
     mountMap.set(m.alias.toLowerCase(), m);
@@ -546,20 +635,23 @@ export function buildView(hosts, state, mounted) {
   }
   const ungrouped = [];
 
-  for (const host of hosts) {
+  for (const host of [...hosts, ...smbHosts]) {
     const groupKey = findKeyInsensitive(state.hostGroup, host.alias);
     const groupName = groupKey !== undefined ? state.hostGroup[groupKey] : '';
     const favKey = findKeyInsensitive(favorites, host.alias);
     const mount = mountMap.get(host.alias.toLowerCase());
 
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
-    const viewEntry = {
-      ...host,
-      group: inGroup ? groupName : '',
-      mounted: Boolean(mount),
-      ...(mount ? { mountpoint: mount.mountpoint } : {}),
-      favorites: favKey !== undefined ? [...favorites[favKey]] : []
-    };
+    // SMB-Server bringen mounted und favorites selbst mit.
+    const viewEntry = host.kind === 'smb-server'
+      ? { ...host, group: inGroup ? groupName : '' }
+      : {
+          ...host,
+          group: inGroup ? groupName : '',
+          mounted: Boolean(mount),
+          ...(mount ? { mountpoint: mount.mountpoint } : {}),
+          favorites: favKey !== undefined ? [...favorites[favKey]] : []
+        };
 
     if (inGroup) {
       buckets.get(groupName).push(viewEntry);
@@ -584,11 +676,14 @@ export function buildView(hosts, state, mounted) {
     });
   };
   const collapsedSet = new Set(normalizeCollapsed(state.collapsed));
-  const groups = state.groups.map((name) => ({
-    name,
-    collapsed: collapsedSet.has(name),
-    hosts: sortHosts(buckets.get(name), name)
-  }));
+  // Eine leere Gruppe Samba wird nicht angezeigt.
+  const groups = state.groups
+    .map((name) => ({
+      name,
+      collapsed: collapsedSet.has(name),
+      hosts: sortHosts(buckets.get(name), name)
+    }))
+    .filter((g) => g.name !== SMB_DEFAULT_GROUP || g.hosts.length > 0);
 
   if (ungrouped.length > 0) {
     groups.push({
