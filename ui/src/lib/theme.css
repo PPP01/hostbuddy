@@ -1,5 +1,6 @@
 :root {
   color-scheme: light;
+  --page-bg: #e9eef5;
   --bg: #f8fafc;
   --card: #ffffff;
   --line: #e2e8f0;
@@ -22,6 +23,7 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --page-bg: #080d1a;
   --bg: #0f172a;
   --card: #1e293b;
   --line: #334155;

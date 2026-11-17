@@ -282,7 +282,7 @@
   }}
 />
 
-<main>
+<main class:wide={effectiveView(view.settings.view, narrow) === 'columns'}>
   <header class="topbar">
     <h1>ssh-mounter</h1>
     <div class="topbar-actions">
@@ -411,7 +411,7 @@
   :global(body) {
     margin: 0;
     font-family: system-ui, -apple-system, sans-serif;
-    background: var(--bg);
+    background: var(--page-bg);
     color: var(--fg);
   }
 
@@ -419,9 +419,18 @@
     max-width: 1100px;
     margin: 0 auto;
     padding: 1rem;
+    box-sizing: border-box;
+    min-height: 100vh;
+    background: var(--bg);
+    border-inline: 1px solid var(--line);
+    box-shadow: 0 0 40px -10px var(--shadow);
     display: flex;
     flex-direction: column;
     gap: 1rem;
+  }
+
+  main.wide {
+    max-width: 1600px;
   }
 
   .topbar {
