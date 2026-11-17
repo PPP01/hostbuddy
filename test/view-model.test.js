@@ -32,7 +32,11 @@ import {
   parseSmbAlias,
   smbEntries,
   mountedAll,
-  findEntry
+  findEntry,
+  isSmbServer,
+  smbServerRows,
+  smbBrowserOpenByDefault,
+  mountedItems
 } from '../ui/src/lib/viewModel.js';
 
 const groups = [
@@ -330,5 +334,63 @@ describe('SMB-Pseudo-Hosts', () => {
     assert.equal(findEntry(ssh, entries, 'b').alias, 'b');
     assert.equal(findEntry(ssh, entries, 'NAS/filme').alias, 'nas/Filme');
     assert.equal(findEntry(ssh, entries, 'x'), undefined);
+  });
+});
+
+describe('SMB-Server als Einträge', () => {
+  const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', user: 'max', mounted: true, mountedCount: 1, favorites: ['Musik'] };
+  const data = [{ host: 'nas', user: 'max', favorites: ['Musik'], shares: [{ name: 'Filme', mounted: true, mountpoint: '/m/Filme' }, { name: 'Musik', mounted: false }] }];
+
+  it('isSmbServer und Aktionen', () => {
+    assert.equal(isSmbServer(server), true);
+    assert.equal(isSmbServer({ kind: 'smb' }), false);
+    assert.equal(isSmbServer(undefined), false);
+    assert.deepEqual(hostActions({ kind: 'smb-server' }), []);
+    assert.deepEqual(pathActions({ kind: 'smb-server' }), []);
+    assert.deepEqual(hostActions({ kind: 'smb', mounted: false }), ['mount']);
+    assert.equal(parseSmbAlias('smb:nas'), null);
+  });
+
+  it('smbServerRows ohne Browser: Favoriten und Eingehängte', () => {
+    const rows = smbServerRows(server, data, { browserOpen: false });
+    assert.deepEqual(rows.map((r) => [r.name, r.mounted, r.favorite]), [['Filme', true, false], ['Musik', false, true]]);
+    assert.equal(rows[0].host.alias, 'nas/Filme');
+    assert.equal(rows[0].host.kind, 'smb');
+    assert.equal(rows[0].mountpoint, '/m/Filme');
+  });
+
+  it('smbServerRows mit Browser, Waisen-Favorit und Schreibweise', () => {
+    const more = [{ host: 'nas', favorites: ['Musik'], shares: [{ name: 'Filme', mounted: true }, { name: 'Musik', mounted: false }, { name: 'Zeug', mounted: false }] }];
+    assert.deepEqual(smbServerRows(server, more, { browserOpen: true }).map((r) => r.name), ['Filme', 'Musik', 'Zeug']);
+    assert.equal(smbServerRows(server, more, { browserOpen: false }).some((r) => r.name === 'Zeug'), false);
+    const weg = { ...server, favorites: ['Weg'] };
+    const rows = smbServerRows(weg, [{ host: 'nas', favorites: ['Weg'], shares: [] }], { browserOpen: false });
+    assert.deepEqual(rows.map((r) => [r.name, r.mounted, r.favorite]), [['Weg', false, true]]);
+    const dup = smbServerRows({ ...server, favorites: ['filme'] }, data, { browserOpen: true });
+    assert.equal(dup.filter((r) => r.name.toLowerCase() === 'filme').length, 1);
+    assert.equal(dup.find((r) => r.name.toLowerCase() === 'filme').name, 'filme');
+    assert.equal(dup.find((r) => r.name.toLowerCase() === 'filme').favorite, true);
+  });
+
+  it('smbServerRows ohne Serverdaten nutzt serverHost.favorites', () => {
+    const rows = smbServerRows(server, [], { browserOpen: true });
+    assert.deepEqual(rows.map((r) => [r.name, r.mounted, r.favorite]), [['Musik', false, true]]);
+  });
+
+  it('smbBrowserOpenByDefault', () => {
+    assert.equal(smbBrowserOpenByDefault({ favorites: [], mountedCount: 0 }, []), true);
+    assert.equal(smbBrowserOpenByDefault({ favorites: ['A'], mountedCount: 0 }, []), false);
+    assert.equal(smbBrowserOpenByDefault({ favorites: [], mountedCount: 1 }, []), false);
+  });
+
+  it('mountedItems compact und single', () => {
+    const g = [{ name: '', hosts: [{ alias: 'b', mounted: true }, { alias: 'a', mounted: false }, { ...server, mountedCount: 2 }, { ...server, alias: 'smb:leer', host: 'leer', mounted: false, mountedCount: 0 }] }];
+    const compact = mountedItems(g, [], 'compact');
+    assert.deepEqual(compact.map((h) => h.title ?? h.alias), ['b', 'nas · 2 eingehängt']);
+    const smb2 = [{ host: 'nas', shares: [{ name: 'Filme', mounted: true }, { name: 'KVM', mounted: true }] }];
+    const single = mountedItems(g, smb2, 'single');
+    assert.deepEqual(single.map((h) => h.alias), ['b', 'nas/Filme', 'nas/KVM']);
+    const two = [{ host: 'nas1', shares: [{ name: 'Filme', mounted: true }] }, { host: 'nas2', shares: [{ name: 'Filme', mounted: true }] }];
+    assert.deepEqual(mountedItems([], two, 'single').map((h) => h.alias), ['nas1/Filme', 'nas2/Filme']);
   });
 });

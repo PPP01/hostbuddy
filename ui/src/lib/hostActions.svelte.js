@@ -19,6 +19,8 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       case 'unmount':
       case 'lazyUnmount':
         return api.smbUnmount(host, share);
+      case 'favorite':
+        return api.smbFavorite(host, share, opts.favorite);
       case 'code':
         return api.smbOpen(host, share, { kind: 'code', mode: opts.mode });
       case 'files':
