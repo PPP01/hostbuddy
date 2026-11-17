@@ -220,7 +220,12 @@ export function createApp(deps) {
         state = pruneState(state, aliases);
       }
       if (JSON.stringify(state) !== before) {
-        stateStore.save(state);
+        // Ein nicht beschreibbarer Zustandsordner darf die Liste nicht blockieren; alles wird pro Request neu berechnet.
+        try {
+          stateStore.save(state);
+        } catch {
+          // Ansicht stimmt auch ohne erfolgreichen Save.
+        }
       }
       let smbMounted = [];
       try {

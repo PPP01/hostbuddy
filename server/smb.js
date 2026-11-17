@@ -302,7 +302,7 @@ export function buildSmbHosts(servers, mounted) {
       hostName: server.host,
       mounted: mountedCount > 0,
       mountedCount,
-      favorites: [...server.favorites]
+      favorites: [...(server.favorites ?? [])]
     };
   });
 }

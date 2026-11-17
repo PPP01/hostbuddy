@@ -1355,6 +1355,20 @@ describe('SMB-Server in der Serverliste', () => {
       assert.equal(view.complete, false);
       assert.equal(samba(view).hosts[0].alias, 'smb:nas.local');
       assert.equal(h.getState().smbGrouped, true);
+      assert.equal(h.getState().hostGroup.docker1, 'Docker');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('liefert die Serverliste auch wenn das Speichern scheitert', async () => {
+    const { h, get } = await setup({ saveError: new Error('Platte voll') });
+    try {
+      const res = await get('/api/hosts');
+      assert.equal(res.status, 200);
+      const view = await res.json();
+      assert.ok(view.groups.find((g) => g.name === 'Docker'));
+      assert.equal(samba(view).hosts[0].alias, 'smb:nas.local');
     } finally {
       await h.stop();
     }
@@ -1369,7 +1383,7 @@ describe('SMB-Server in der Serverliste', () => {
       assert.equal(ok.status, 200);
       assert.equal(h.getState().hostGroup['smb:nas.local'], 'Docker');
       assert.equal('smb:x.local' in h.getState().hostGroup, false);
-      // Leere Gruppe Samba, nicht im Layout: kein LAYOUT_STALE.
+      // Erneutes Layout mit denselben Gruppen: weiterhin 200.
       const stale = await post('/api/layout', {
         groups: [{ name: 'Docker', hosts: ['docker1', 'smb:nas.local'] }, { name: '', hosts: [] }]
       });

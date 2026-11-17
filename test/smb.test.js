@@ -362,6 +362,10 @@ describe('buildSmbHosts', () => {
     assert.equal(hosts[1].mountedCount, 0);
   });
 
+  it('toleriert fehlende Favoriten', () => {
+    assert.deepEqual(buildSmbHosts([{ host: 'nas', user: '', domain: '' }], [])[0].favorites, []);
+  });
+
   it('kopiert die Favoriten statt sie zu teilen', () => {
     const servers = [{ host: 'nas', user: '', domain: '', favorites: ['A'] }];
     buildSmbHosts(servers, [])[0].favorites.push('X');
