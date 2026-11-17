@@ -361,6 +361,13 @@ describe('buildSmbHosts', () => {
     assert.equal(hosts[1].mounted, false);
     assert.equal(hosts[1].mountedCount, 0);
   });
+
+  it('kopiert die Favoriten statt sie zu teilen', () => {
+    const servers = [{ host: 'nas', user: '', domain: '', favorites: ['A'] }];
+    buildSmbHosts(servers, [])[0].favorites.push('X');
+    buildSmbView(servers, [], () => []).servers[0].favorites.push('Y');
+    assert.deepEqual(servers[0].favorites, ['A']);
+  });
 });
 
 describe('buildSmbView favorites', () => {

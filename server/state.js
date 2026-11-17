@@ -12,13 +12,14 @@ export function smbKey(host) {
   return `smb:${host.toLowerCase()}`;
 }
 
-export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace' });
+export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact' });
 
 const SETTING_VALUES = {
   view: ['columns', 'list'],
   buttons: ['both', 'icon', 'text'],
   theme: ['system', 'light', 'dark'],
-  codeOpen: ['replace', 'add', 'new']
+  codeOpen: ['replace', 'add', 'new'],
+  mountedView: ['compact', 'single']
 };
 
 function isPlainObject(v) {
@@ -268,7 +269,7 @@ function pruneOrder(order, allowedLower, groups) {
 }
 
 /**
- * Entfernt Einträge für Aliase, die nicht mehr in der SSH-Konfiguration stehen.
+ * Entfernt Einträge für Aliase, die nicht mehr in der SSH-Konfiguration stehen; Schlüssel `smb:<host>` bleiben nur für gespeicherte SMB-Server erhalten.
  */
 export function pruneState(state, aliases) {
   const carriedSmb = normalizeSmbServers(state.smb);
@@ -597,8 +598,10 @@ export function setSmbFavorite(state, host, share, favorite) {
     throw makeStateError('INVALID', 'Ungültiger Favorit.');
   }
   const rest = smb[index].favorites.filter((f) => f.toLowerCase() !== share.toLowerCase());
-  const favorites = favorite ? [...rest, smb[index].favorites.find((f) => f.toLowerCase() === share.toLowerCase()) ?? share] : rest;
-  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { ...s, favorites } : s)) };
+  const list = favorite ? [...rest, smb[index].favorites.find((f) => f.toLowerCase() === share.toLowerCase()) ?? share] : rest;
+  // Durch die Normalisierung sofort sortiert und bereinigt.
+  const [updated] = normalizeSmbServers([{ ...smb[index], favorites: list }]);
+  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? updated : s)) };
 }
 
 /**

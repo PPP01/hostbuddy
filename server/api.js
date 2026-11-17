@@ -18,9 +18,12 @@ import {
   buildView,
   addSmbServer,
   updateSmbServer,
-  removeSmbServer
+  removeSmbServer,
+  setSmbFavorite,
+  migrateSmbGroups,
+  smbKey
 } from './state.js';
-import { buildSmbView } from './smb.js';
+import { buildSmbView, buildSmbHosts } from './smb.js';
 
 const AUTH_MAX_BYTES = 4 * 1024;
 const JSON_MAX_BYTES = 64 * 1024;
@@ -207,17 +210,25 @@ export function createApp(deps) {
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
       const { hosts, groupHints, complete } = loadHosts();
-      let state = stateStore.load();
+      const loaded = stateStore.load();
+      const before = JSON.stringify(loaded);
+      // Die Migration der SMB-Gruppen läuft immer, Seeding und Pruning nur bei vollständiger SSH-Konfiguration.
+      let state = migrateSmbGroups(loaded);
       if (complete) {
         const aliases = hosts.map((h) => h.alias);
-        const before = JSON.stringify(state);
         state = seedFromHints(state, groupHints, aliases);
         state = pruneState(state, aliases);
-        if (JSON.stringify(state) !== before) {
-          stateStore.save(state);
-        }
       }
-      const view = buildView(hosts, state, mounts.list());
+      if (JSON.stringify(state) !== before) {
+        stateStore.save(state);
+      }
+      let smbMounted = [];
+      try {
+        smbMounted = smb.list();
+      } catch {
+        smbMounted = [];
+      }
+      const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
       sendJson(res, 200, { ...view, complete, codeOpened: workspace.hasOpened() });
     }],
 
@@ -334,7 +345,10 @@ export function createApp(deps) {
 
     ['POST /api/layout', async (_req, res, body) => {
       mutateState(res, (s, data) =>
-        applyLayout(s, body.groups, data.hosts.map((h) => h.alias)));
+        applyLayout(s, body.groups, [
+          ...data.hosts.map((h) => h.alias),
+          ...(s.smb ?? []).map((server) => smbKey(server.host))
+        ]));
     }],
 
     ['POST /api/groups/collapse', async (_req, res, body) => {
@@ -386,6 +400,12 @@ export function createApp(deps) {
 
     ['POST /api/smb/servers', async (_req, res, body) => {
       mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
+    }],
+
+    ['POST /api/smb/favorites', async (_req, res, body) => {
+      const server = requireSmbServer(res, body.host);
+      if (!server) return;
+      mutateStateLocal(res, (s) => setSmbFavorite(s, server.host, body.share, body.favorite));
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {

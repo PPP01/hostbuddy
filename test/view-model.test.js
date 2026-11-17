@@ -85,8 +85,9 @@ describe('viewModel', () => {
     assert.deepEqual(ACTIONS.terminal, { icon: '>_', label: 'Terminal', title: 'Terminal öffnen' });
   });
 
-  it('DEFAULT_SETTINGS hat genau die vier Schlüssel', () => {
-    assert.deepEqual(DEFAULT_SETTINGS, { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace' });
+  it('DEFAULT_SETTINGS hat genau die fünf Schlüssel', () => {
+    assert.deepEqual(DEFAULT_SETTINGS, { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact' });
+    assert.equal(DEFAULT_SETTINGS.mountedView, 'compact');
   });
 
   it('orderedCodeModes setzt den Standard nach vorn', () => {

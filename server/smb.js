@@ -283,7 +283,7 @@ export function buildSmbView(servers, mounted, cached) {
       const shares = [...byKey.values()].sort(
         (a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de')
       );
-      return { host, user, domain, favorites, shares };
+      return { host, user, domain, favorites: [...(favorites ?? [])], shares };
     })
   };
 }
@@ -302,7 +302,7 @@ export function buildSmbHosts(servers, mounted) {
       hostName: server.host,
       mounted: mountedCount > 0,
       mountedCount,
-      favorites: server.favorites
+      favorites: [...server.favorites]
     };
   });
 }

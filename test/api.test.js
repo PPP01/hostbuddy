@@ -214,7 +214,8 @@ describe('HTTP-Schnittstelle', () => {
 
   it('sperrt Änderungen bei complete: false und speichert nicht unnötig', async () => {
     const h = makeHarness({
-      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: false }
+      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: false },
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {}, smb: [], smbGrouped: true }
     });
     const baseUrl = await h.start();
     try {
@@ -925,7 +926,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace' }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: false };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', mountedView: 'compact' }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true };
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();
@@ -1278,6 +1279,145 @@ describe('JSON-Fehlertext', () => {
       const text = await res.text();
       assert.ok(!text.includes('geheim-pw'));
       assert.equal(JSON.parse(text).error, 'Ungültiges JSON.');
+    } finally {
+      await h.stop();
+    }
+  });
+});
+
+describe('SMB-Server in der Serverliste', () => {
+  const NAS = { host: 'nas.local', user: '', domain: '', favorites: [] };
+  const state = (extra = {}) => ({
+    seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {}, smb: [NAS], ...extra
+  });
+
+  async function setup(overrides = {}) {
+    const h = makeHarness({ initialState: state(), ...overrides });
+    const baseUrl = await h.start();
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body, headers = { 'X-SSM': '1' }) =>
+      fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body)
+      });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    return { h, post, get };
+  }
+
+  const samba = (view) => view.groups.find((g) => g.name === 'Samba');
+
+  it('GET /api/hosts liefert SMB-Server in der Gruppe Samba und speichert die Migration einmalig', async () => {
+    const { h, get } = await setup();
+    try {
+      const view = await (await get('/api/hosts')).json();
+      assert.deepEqual(samba(view).hosts, [{
+        kind: 'smb-server', alias: 'smb:nas.local', host: 'nas.local', domain: '', hostName: 'nas.local', group: 'Samba',
+        mounted: false, mountedCount: 0, favorites: []
+      }]);
+      assert.equal(h.getState().smbGrouped, true);
+      assert.equal(h.getState().hostGroup['smb:nas.local'], 'Samba');
+      const saves = h.getSaveCalls();
+      assert.equal(saves, 1);
+      await get('/api/hosts');
+      assert.equal(h.getSaveCalls(), saves);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('zählt eingehängte Freigaben und übersteht einen Fehler von smb.list', async () => {
+    const mountedSmb = { list: () => [{ host: 'NAS.local', share: 'a', mountpoint: '/g/a' }] };
+    const a = await setup({ smb: mountedSmb });
+    try {
+      const host = samba(await (await a.get('/api/hosts')).json()).hosts[0];
+      assert.equal(host.mounted, true);
+      assert.equal(host.mountedCount, 1);
+    } finally {
+      await a.h.stop();
+    }
+    const b = await setup({ smb: { list: () => { throw new Error('kaputt'); } } });
+    try {
+      const res = await b.get('/api/hosts');
+      assert.equal(res.status, 200);
+      const view = await res.json();
+      assert.ok(view.groups.find((g) => g.name === 'Docker'));
+      assert.equal(samba(view).hosts[0].mounted, false);
+    } finally {
+      await b.h.stop();
+    }
+  });
+
+  it('zeigt SMB-Server auch bei unvollständiger SSH-Konfiguration', async () => {
+    const { h, get } = await setup({ hostsResult: { hosts: [], groupHints: {}, complete: false } });
+    try {
+      const view = await (await get('/api/hosts')).json();
+      assert.equal(view.complete, false);
+      assert.equal(samba(view).hosts[0].alias, 'smb:nas.local');
+      assert.equal(h.getState().smbGrouped, true);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/layout kennt SMB-Schlüssel und ignoriert unbekannte', async () => {
+    const { h, post } = await setup();
+    try {
+      const ok = await post('/api/layout', {
+        groups: [{ name: 'Docker', hosts: ['docker1', 'smb:nas.local', 'smb:x.local'] }, { name: '', hosts: [] }]
+      });
+      assert.equal(ok.status, 200);
+      assert.equal(h.getState().hostGroup['smb:nas.local'], 'Docker');
+      assert.equal('smb:x.local' in h.getState().hostGroup, false);
+      // Leere Gruppe Samba, nicht im Layout: kein LAYOUT_STALE.
+      const stale = await post('/api/layout', {
+        groups: [{ name: 'Docker', hosts: ['docker1', 'smb:nas.local'] }, { name: '', hosts: [] }]
+      });
+      assert.equal(stale.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/layout nach der Migration mit leerer Samba-Gruppe liefert 200', async () => {
+    const { h, post, get } = await setup();
+    try {
+      await get('/api/hosts');
+      await post('/api/layout', {
+        groups: [{ name: 'Docker', hosts: ['docker1', 'smb:nas.local'] }, { name: 'Samba', hosts: [] }, { name: '', hosts: [] }]
+      });
+      const res = await post('/api/layout', {
+        groups: [{ name: 'Docker', hosts: ['docker1', 'smb:nas.local'] }, { name: '', hosts: [] }]
+      });
+      assert.equal(res.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/smb/favorites setzt und entfernt Favoriten', async () => {
+    const { h, post, get } = await setup();
+    try {
+      assert.deepEqual(await (await post('/api/smb/favorites', { host: 'NAS.local', share: 'Filme', favorite: true })).json(), { ok: true });
+      assert.deepEqual((await (await get('/api/smb')).json()).servers[0].favorites, ['Filme']);
+      assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'Filme', favorite: false })).status, 200);
+      assert.deepEqual((await (await get('/api/smb')).json()).servers[0].favorites, []);
+      assert.equal((await post('/api/smb/favorites', { host: 'fremd', share: 'a', favorite: true })).status, 404);
+      assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'a/b', favorite: true })).status, 400);
+      assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'a', favorite: true }, {})).status, 403);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/settings nimmt mountedView an und lehnt ungültige Werte ab', async () => {
+    const { h, post } = await setup();
+    try {
+      assert.equal((await post('/api/settings', { mountedView: 'single' })).status, 200);
+      assert.equal(h.getState().settings.mountedView, 'single');
+      const bad = await post('/api/settings', { mountedView: 'x' });
+      assert.equal(bad.status, 400);
+      assert.equal((await bad.json()).code, 'INVALID');
     } finally {
       await h.stop();
     }

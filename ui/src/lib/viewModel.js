@@ -2,7 +2,7 @@
 
 export const NARROW_QUERY = '(max-width: 799px)';
 
-export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace' };
+export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact' };
 
 export const CODE_MODES = [
   { value: 'replace', label: 'Im ssh-mounter-Fenster ersetzen' },
