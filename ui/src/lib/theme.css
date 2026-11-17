@@ -45,9 +45,11 @@
   --err-fg: #fca5a5;
   --backdrop: rgba(0, 0, 0, 0.6);
   --shadow: rgba(0, 0, 0, 0.5);
-  --smb-folder: #f59a2e;
-  --smb-folder-light: #fcc56d;
-  --smb-paper: #f1f5f9;
-  --smb-paper-edge: #94a3b8;
-  --smb-wire: #94a3b8;
+  --smb-folder: #c98a35;
+  --smb-folder-light: #dfaa5e;
+  --smb-paper: #cdd6e4;
+  --smb-paper-edge: #64748b;
+  --smb-wire: #7f8ca3;
+  --smb-bar: #7f8ca3;
+  --smb-bar-opacity: 1;
 }

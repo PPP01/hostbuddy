@@ -26,7 +26,7 @@
   <!-- Anschluss: Steg, Verbinderblock, Leiste -->
   <rect x="11" y="19.5" width="2" height="2" fill="var(--smb-wire, #64748b)" />
   <rect x="8.5" y="21" width="7" height="2.2" rx="0.6" fill="var(--smb-wire, #64748b)" />
-  <rect x="1" y="23.4" width="22" height="2" rx="1" fill="currentColor" fill-opacity="0.75" />
+  <rect x="1" y="23.4" width="22" height="2" rx="1" style="fill: var(--smb-bar, currentColor); fill-opacity: var(--smb-bar-opacity, 0.75)" />
 </svg>
 
 <style>
