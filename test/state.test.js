@@ -448,6 +448,15 @@ describe('Reihenfolge (order)', () => {
     assert.deepEqual(view.groups.find((g) => g.name === '').hosts.map((h) => h.alias), ['solo']);
   });
 
+  it('buildView sortiert SMB-Server ohne order nach Hostnamen, gespeicherte order gilt weiter', () => {
+    const hosts = [{ alias: 'router' }, { alias: 'docker1' }, { alias: 'web' }];
+    const smbHosts = [{ kind: 'smb-server', alias: 'smb:nas', host: 'nas' }];
+    const state = { ...base, groups: [], hostGroup: {}, order: {} };
+    const names = (st) => buildView(hosts, st, [], smbHosts).groups.find((g) => g.name === '').hosts.map((h) => h.alias);
+    assert.deepEqual(names(state), ['docker1', 'smb:nas', 'router', 'web']);
+    assert.deepEqual(names({ ...state, order: { '': ['web', 'smb:nas', 'docker1'] } }), ['web', 'smb:nas', 'docker1', 'router']);
+  });
+
   it('buildView vertraegt Gruppennamen constructor und toString', () => {
     const state = { ...base, groups: ['constructor', 'toString'], hostGroup: { b: 'constructor', a: 'constructor' }, order: { constructor: ['b'] } };
     const view = buildView([{ alias: 'a' }, { alias: 'b' }], state, []);
@@ -546,6 +555,12 @@ describe('Reihenfolge (order)', () => {
       };
       const r = applyLayout(s, [{ name: 'Home', hosts: ['c'] }], ['a', 'b', 'c', 'd', 'e']);
       assert.deepEqual(r.order, { Home: ['c', 'd', 'b', 'a', 'e'] });
+    });
+
+    it('sortiert fehlende SMB-Aliase nach Namen ohne Präfix smb:', () => {
+      const s = { ...base, groups: [], hostGroup: {}, order: {} };
+      const r = applyLayout(s, [{ name: '', hosts: [] }], ['web', 'smb:nas', 'docker1', 'router']);
+      assert.deepEqual(r.order, { '': ['docker1', 'smb:nas', 'router', 'web'] });
     });
 
     it('ignoriert unbekannte Aliase und nutzt die Schreibweise aus knownAliases', () => {

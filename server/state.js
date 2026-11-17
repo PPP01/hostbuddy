@@ -436,7 +436,7 @@ export function applyLayout(state, layout, knownAliases) {
       if (ra !== undefined && rb !== undefined) return ra - rb;
       if (ra !== undefined) return -1;
       if (rb !== undefined) return 1;
-      return a.localeCompare(b, 'de');
+      return a.replace(/^smb:/i, '').localeCompare(b.replace(/^smb:/i, ''), 'de');
     });
     order[group] = [...(Object.hasOwn(order, group) ? order[group] : []), ...missing];
   }
@@ -664,6 +664,8 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   }
 
   const order = normalizeOrder(state.order);
+  // SMB-Server sortieren nach Hostnamen, nicht nach dem Schlüssel »smb:host«.
+  const sortName = (h) => (h.kind === 'smb-server' ? h.host : h.alias);
   const sortHosts = (arr, groupName) => {
     const rank = new Map();
     if (Object.hasOwn(order, groupName)) {
@@ -675,7 +677,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
       if (ra !== undefined && rb !== undefined) return ra - rb;
       if (ra !== undefined) return -1;
       if (rb !== undefined) return 1;
-      return a.alias.localeCompare(b.alias, 'de');
+      return sortName(a).localeCompare(sortName(b), 'de');
     });
   };
   const collapsedSet = new Set(normalizeCollapsed(state.collapsed));

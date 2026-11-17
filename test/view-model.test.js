@@ -383,17 +383,16 @@ describe('SMB-Server als Einträge', () => {
     assert.deepEqual(mountedItems([], two, 'single').map((h) => h.alias), ['nas1/Filme', 'nas2/Filme']);
   });
 
-  it('smbPanelSections: eingehängte Nicht-Favoriten bei zugeklapptem Browser bei den Favoriten, offen nur einmal unter Freigaben', () => {
+  it('smbPanelSections: Favoriten und Eingehängte oben, übrige Freigaben unten (unabhängig vom Browser)', () => {
     const rows = [
       { name: 'A', favorite: true, mounted: false },
       { name: 'B', favorite: false, mounted: true },
       { name: 'C', favorite: false, mounted: false }
     ];
-    const closed = smbPanelSections(rows, false);
-    assert.deepEqual(closed.favorites.map((r) => r.name), ['A', 'B']);
-    assert.deepEqual(closed.shares, []);
-    const open = smbPanelSections(rows, true);
-    assert.deepEqual(open.favorites.map((r) => r.name), ['A']);
-    assert.deepEqual(open.shares.map((r) => r.name), ['B', 'C']);
+    for (const open of [false, true]) {
+      const sec = smbPanelSections(rows);
+      assert.deepEqual(sec.favorites.map((r) => r.name), ['A', 'B']);
+      assert.deepEqual(sec.shares.map((r) => r.name), ['C']);
+    }
   });
 });

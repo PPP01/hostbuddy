@@ -25,7 +25,7 @@
   const data = $derived(smb.find((s) => s.host.toLowerCase() === host.host.toLowerCase()));
   const sharesKnown = $derived((data?.shares?.length ?? 0) > 0);
   const rows = $derived(smbServerRows(host, smb, { browserOpen }));
-  const sections = $derived(smbPanelSections(rows, browserOpen));
+  const sections = $derived(smbPanelSections(rows));
   const favoriteRows = $derived(sections.favorites);
   const shareRows = $derived(sections.shares);
   const server = $derived({ host: host.host, user: host.user, domain: host.domain });
@@ -64,8 +64,7 @@
       title={row.favorite ? 'Favorit entfernen' : 'Als Favorit setzen'}
       aria-label={`Favorit: ${row.name}`}
       aria-pressed={row.favorite}
-      aria-disabled={disabled ? 'true' : undefined}
-      onclick={() => !disabled && actions.run(row.host.alias, 'favorite', { favorite: !row.favorite })}
+      onclick={() => actions.run(row.host.alias, 'favorite', { favorite: !row.favorite })}
     >
       {row.favorite ? '★' : '☆'}
     </button>
@@ -88,8 +87,8 @@
       class="small"
       title="Freigaben laden"
       aria-label={`Freigaben von ${host.host} laden`}
-      aria-disabled={disabled || loading ? 'true' : undefined}
-      onclick={() => !disabled && !loading && reload()}
+      aria-disabled={loading ? 'true' : undefined}
+      onclick={() => !loading && reload()}
     >
       ↻ Freigaben laden
     </button>
@@ -249,11 +248,6 @@
 
   .star.on {
     color: var(--accent);
-  }
-
-  .star[aria-disabled='true'] {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   .small,
