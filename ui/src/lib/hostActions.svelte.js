@@ -1,4 +1,4 @@
-import { aliasKey, needsLogin, parseSmbAlias } from './viewModel.js';
+import { aliasKey, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '' });
 
@@ -61,22 +61,11 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     if (action === 'password') {
       const h = opts.host;
       if (!h) return;
+      const base = { mode: 'store', hasPassword: h.hasPassword ?? false };
       if (h.kind === 'smb-server') {
-        onLogin?.({
-          kind: 'smb',
-          mode: 'store',
-          host: h.host,
-          user: h.user || '',
-          domain: h.domain || '',
-          hasPassword: h.hasPassword ?? false
-        });
+        onLogin?.({ ...base, kind: 'smb', host: h.host, user: h.user || '', domain: h.domain || '' });
       } else {
-        onLogin?.({
-          kind: 'ssh',
-          mode: 'store',
-          alias,
-          hasPassword: h.hasPassword ?? false
-        });
+        onLogin?.({ ...base, kind: 'ssh', alias });
       }
       return;
     }
@@ -105,14 +94,12 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
         const smb = parseSmbAlias(alias);
         states[key] = { ...EMPTY };
-        // Meldung zeigen bei AUTH_FAILED immer, bei AUTH_REQUIRED nur wenn
-        // eine spezifische Meldung vorliegt (nicht der generische Text).
-        const generic = err.message === 'Anmeldung erforderlich.';
-        const errorMsg = err.code === 'AUTH_FAILED' || (err.message && !generic) ? err.message : '';
+        const errorMsg = loginErrorText(err);
+        const base = { mode: 'auth', error: errorMsg };
         if (smb) {
-          onLogin?.({ kind: 'smb', mode: 'auth', host: smb.host, share: smb.share, error: errorMsg });
+          onLogin?.({ ...base, kind: 'smb', host: smb.host, share: smb.share });
         } else {
-          onLogin?.({ kind: 'ssh', mode: 'auth', alias, error: errorMsg });
+          onLogin?.({ ...base, kind: 'ssh', alias });
         }
         return;
       }

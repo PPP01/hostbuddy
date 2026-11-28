@@ -6,9 +6,10 @@ export class ApiError extends Error {
   }
 }
 
-// Benutzer und Domain auch leer mitsenden (leer überschreibt den gespeicherten Wert);
+// Benutzer, Domain, Passwort und save aus Zugangsdaten extrahieren.
+// Leer mitsenden (leer überschreibt den gespeicherten Wert);
 // ein leeres Passwort wird weggelassen. save nur, wenn definiert (als Boolean).
-function smbCreds(creds = {}) {
+function credsBody(creds = {}) {
   const out = {};
   for (const key of ['user', 'domain']) {
     if (creds[key] !== undefined) out[key] = creds[key];
@@ -17,6 +18,9 @@ function smbCreds(creds = {}) {
   if (creds.save !== undefined) out.save = Boolean(creds.save);
   return out;
 }
+
+/** Ergänzt ein body-Objekt um lazy: true, wenn gewünscht. */
+const withLazy = (body, lazy) => lazy ? { ...body, lazy: true } : body;
 
 export function createApi(fetchImpl = fetch) {
   async function request(url, method = 'GET', body) {
@@ -39,13 +43,8 @@ export function createApi(fetchImpl = fetch) {
   return {
     hosts: () => request('/api/hosts'),
     keys: () => request('/api/keys'),
-    mount: (alias, creds) => {
-      const body = { alias };
-      if (creds?.password) body.password = creds.password;
-      if (creds?.save !== undefined) body.save = Boolean(creds.save);
-      return request('/api/mount', 'POST', body);
-    },
-    unmount: (alias, lazy = false) => request('/api/unmount', 'POST', lazy ? { alias, lazy: true } : { alias }),
+    mount: (alias, creds) => request('/api/mount', 'POST', { alias, ...credsBody(creds) }),
+    unmount: (alias, lazy = false) => request('/api/unmount', 'POST', withLazy({ alias }, lazy)),
     addHost: (input) => request('/api/hosts', 'POST', input),
     createGroup: (name) => request('/api/groups', 'POST', { name }),
     renameGroup: (name, newName) => request('/api/groups/rename', 'POST', { name, newName }),
@@ -65,10 +64,10 @@ export function createApi(fetchImpl = fetch) {
     smb: () => request('/api/smb'),
     addSmbServer: ({ host, user, domain }) => request('/api/smb/servers', 'POST', { host, user, domain }),
     removeSmbServer: (host) => request('/api/smb/servers/delete', 'POST', { host }),
-    smbShares: (host, creds) => request('/api/smb/shares', 'POST', { host, ...smbCreds(creds) }),
-    smbMount: (host, share, creds) => request('/api/smb/mount', 'POST', { host, share, ...smbCreds(creds) }),
+    smbShares: (host, creds) => request('/api/smb/shares', 'POST', { host, ...credsBody(creds) }),
+    smbMount: (host, share, creds) => request('/api/smb/mount', 'POST', { host, share, ...credsBody(creds) }),
     smbUnmount: (host, share, { lazy } = {}) =>
-      request('/api/smb/unmount', 'POST', lazy ? { host, share, lazy: true } : { host, share }),
+      request('/api/smb/unmount', 'POST', withLazy({ host, share }, lazy)),
     setSmbPassword: ({ host, password, user, domain }) =>
       request('/api/smb/password', 'POST', { host, password, user, domain }),
     deleteSmbPassword: (host) => request('/api/smb/password/delete', 'POST', { host }),

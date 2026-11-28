@@ -8,6 +8,23 @@ import {
   resolveOpenPath
 } from '../server/mounts.js';
 
+/** Erstellt eine Mounts-Instanz mit Standardwerten und optionalen Überschreibungen. */
+function makeMounts(run, extra = {}) {
+  return createMounts({
+    base: '/m',
+    readProcMounts: () => '',
+    mkdir: async () => {},
+    rmdir: async () => {},
+    run,
+    ...extra
+  });
+}
+
+/** Erzeugt ein run-Ergebnisobjekt mit optionalen Überschreibungen. */
+function result(overrides = {}) {
+  return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false, ...overrides };
+}
+
 describe('parseProcMounts & toSshfsMounts', () => {
   it('parst direkte Kind-Mounts, dekodiert Oktal-Escapes und filtert fremde Mounts', () => {
     const text = [
@@ -79,17 +96,17 @@ describe('createMounts', () => {
     let mounted = false;
     const calls = [];
     const dirs = [];
-    const mounts = createMounts({
-      base: '/m',
-      readProcMounts: () => (mounted ? 'docker1:/ /m/docker1 fuse.sshfs rw 0 0\n' : ''),
-      mkdir: async (p) => { dirs.push(p); },
-      rmdir: async () => {},
-      run: async (cmd, args, opts) => {
+    const mounts = makeMounts(
+      async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
         mounted = true;
-        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+        return result();
+      },
+      {
+        readProcMounts: () => (mounted ? 'docker1:/ /m/docker1 fuse.sshfs rw 0 0\n' : ''),
+        mkdir: async (p) => { dirs.push(p); }
       }
-    });
+    );
 
     const info = await mounts.mount('docker1');
     assert.deepEqual(info, { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' });
@@ -105,13 +122,10 @@ describe('createMounts', () => {
   it('lehnt unzulässige Aliase ab, ohne etwas anzulegen oder zu starten', async () => {
     const calls = [];
     const dirs = [];
-    const mounts = createMounts({
-      base: '/m',
-      readProcMounts: () => '',
-      mkdir: async (p) => { dirs.push(p); },
-      rmdir: async () => {},
-      run: async (cmd, args) => { calls.push({ cmd, args }); return { code: 0, stdout: '', stderr: '', timedOut: false }; }
-    });
+    const mounts = makeMounts(
+      async (cmd, args) => { calls.push({ cmd, args }); return result(); },
+      { mkdir: async (p) => { dirs.push(p); } }
+    );
     for (const bad of ['a/b', '../x', '..', '-oProxyCommand=x', '', 'a b']) {
       await assert.rejects(() => mounts.mount(bad), { code: 'INVALID_ALIAS' }, bad);
       await assert.rejects(() => mounts.unmount(bad), { code: 'INVALID_ALIAS' }, bad);
@@ -122,13 +136,10 @@ describe('createMounts', () => {
 
   it('räumt bei Fehler und Timeout auf, erkennt nachträglichen Timeout-Mount', async () => {
     const rmdirs = [];
-    const mountsFail = createMounts({
-      base: '/m',
-      readProcMounts: () => '',
-      mkdir: async () => {},
-      rmdir: async (p) => { rmdirs.push(p); },
-      run: async () => ({ code: 1, signal: null, stdout: '', stderr: 'Host key verification failed', timedOut: false })
-    });
+    const mountsFail = makeMounts(
+      async () => result({ code: 1, stderr: 'Host key verification failed' }),
+      { rmdir: async (p) => { rmdirs.push(p); } }
+    );
     await assert.rejects(
       () => mountsFail.mount('a'),
       (e) => e.code === 'MOUNT_FAILED' && e.message.includes('Host key verification failed')
@@ -136,13 +147,10 @@ describe('createMounts', () => {
     assert.deepEqual(rmdirs, ['/m/a']);
 
     const rmdirsTimeout = [];
-    const mountsTimeout = createMounts({
-      base: '/m',
-      readProcMounts: () => '',
-      mkdir: async () => {},
-      rmdir: async (p) => { rmdirsTimeout.push(p); },
-      run: async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: true })
-    });
+    const mountsTimeout = makeMounts(
+      async () => result({ code: null, timedOut: true }),
+      { rmdir: async (p) => { rmdirsTimeout.push(p); } }
+    );
     await assert.rejects(() => mountsTimeout.mount('b'), (e) => e.code === 'TIMEOUT');
     assert.deepEqual(rmdirsTimeout, ['/m/b']);
     assert.deepEqual(mountsTimeout.list(), []);

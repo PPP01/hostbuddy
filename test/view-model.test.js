@@ -10,6 +10,7 @@ import {
   sameLayout,
   CODE_MODES,
   DEFAULT_SETTINGS,
+  GENERIC_AUTH_MESSAGE,
   NARROW_QUERY,
   actionMenuItems,
   aliasKey,
@@ -20,6 +21,7 @@ import {
   hostActions,
   isFavoritePath,
   isKeyboardTriggered,
+  loginErrorText,
   mountedHosts,
   needsLogin,
   orderedCodeModes,
@@ -271,6 +273,15 @@ describe('SMB-Helfer', () => {
     assert.equal(needsLogin({ code: 'AUTH_FAILED' }), true);
     assert.equal(needsLogin({ code: 'TIMEOUT' }), false);
     assert.equal(needsLogin(null), false);
+  });
+
+  it('loginErrorText liefert leer für generische AUTH_REQUIRED-Meldung und die Meldung sonst', () => {
+    assert.equal(loginErrorText({ code: 'AUTH_REQUIRED', message: GENERIC_AUTH_MESSAGE }), '');
+    assert.equal(loginErrorText({ code: 'AUTH_FAILED', message: 'Passwort falsch' }), 'Passwort falsch');
+    assert.equal(loginErrorText({ code: 'AUTH_REQUIRED', message: 'Schlüsselbund nicht erreichbar.' }), 'Schlüsselbund nicht erreichbar.');
+    assert.equal(loginErrorText(null), '');
+    assert.equal(loginErrorText({}), '');
+    assert.equal(loginErrorText({ message: '' }), '');
   });
 
   it('smbShareKey und smbEndpoint', () => {

@@ -1011,33 +1011,36 @@ describe('HTTP-Schnittstelle', () => {
   });
 });
 
-describe('SMB-Routen', () => {
-  const SMB_STATE = (smb = [{ host: 'nas', user: 'alt', domain: 'WG' }]) => ({
-    seeded: true, groups: [], hostGroup: {}, favorites: {}, smb
-  });
+const SMB_STATE = (extra = {}) => ({
+  seeded: true, groups: [], hostGroup: {}, favorites: {},
+  smb: [{ host: 'nas', user: 'alt', domain: 'WG' }],
+  ...extra
+});
 
-  async function withHarness(overrides, fn) {
-    const h = makeHarness({ initialState: SMB_STATE(), ...overrides });
-    const baseUrl = await h.start();
-    try {
-      const cookie = await authCookie(baseUrl);
-      const post = (route, body, headers = { 'X-SSM': '1' }) =>
-        fetch(`${baseUrl}${route}`, {
-          method: 'POST',
-          headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify(body)
-        });
-      const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
-      await fn({ h, post, get });
-    } finally {
-      await h.stop();
-    }
+async function withHarness(overrides, fn) {
+  const h = makeHarness({ initialState: SMB_STATE(), ...overrides });
+  const baseUrl = await h.start();
+  try {
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body, headers = { 'X-SSM': '1' }) =>
+      fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body)
+      });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    await fn({ h, post, get, baseUrl, cookie });
+  } finally {
+    await h.stop();
   }
+}
 
-  const smbErr = (code, message = 'Fehler') => Object.assign(new Error(message), { code });
+const smbErr = (code, message = 'Fehler') => Object.assign(new Error(message), { code });
+
+describe('SMB-Routen', () => {
 
   it('GET /api/smb liefert leere Liste ohne Server', async () => {
-    await withHarness({ initialState: SMB_STATE([]) }, async ({ get }) => {
+    await withHarness({ initialState: SMB_STATE({ smb: [] }) }, async ({ get }) => {
       const res = await get('/api/smb');
       assert.equal(res.status, 200);
       assert.deepEqual(await res.json(), { servers: [] });
@@ -1095,7 +1098,7 @@ describe('SMB-Routen', () => {
   });
 
   it('POST /api/smb/servers legt an, lehnt Duplikate und fehlenden X-SSM ab', async () => {
-    await withHarness({ initialState: SMB_STATE([]) }, async ({ post, get }) => {
+    await withHarness({ initialState: SMB_STATE({ smb: [] }) }, async ({ post, get }) => {
       const ok = await post('/api/smb/servers', { host: 'nas', user: 'u' });
       assert.equal(ok.status, 200);
       assert.deepEqual(await ok.json(), { ok: true });
@@ -1495,32 +1498,6 @@ describe('SMB-Server in der Serverliste', () => {
 });
 
 describe('Schlüsselbund-Verdrahtung', () => {
-  const SMB_STATE = (extra = {}) => ({
-    seeded: true, groups: [], hostGroup: {}, favorites: {},
-    smb: [{ host: 'nas', user: 'alt', domain: 'WG' }],
-    ...extra
-  });
-
-  async function withHarness(overrides, fn) {
-    const h = makeHarness({ initialState: SMB_STATE(), ...overrides });
-    const baseUrl = await h.start();
-    try {
-      const cookie = await authCookie(baseUrl);
-      const post = (route, body, headers = { 'X-SSM': '1' }) =>
-        fetch(`${baseUrl}${route}`, {
-          method: 'POST',
-          headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify(body)
-        });
-      const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
-      await fn({ h, post, get, baseUrl, cookie });
-    } finally {
-      await h.stop();
-    }
-  }
-
-  const smbErr = (code, message = 'Fehler') => Object.assign(new Error(message), { code });
-
   it('neue Passwort-Routen verlangen X-SSM, JSON und Host', async () => {
     await withHarness({}, async ({ post, baseUrl, cookie }) => {
       const routes = ['/api/smb/password', '/api/smb/password/delete', '/api/hosts/password', '/api/hosts/password/delete'];

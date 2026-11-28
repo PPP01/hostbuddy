@@ -183,6 +183,18 @@ export function needsLogin(err) {
   return err?.code === 'AUTH_REQUIRED' || err?.code === 'AUTH_FAILED';
 }
 
+/** Generischer AUTH_REQUIRED-Text, den der Server bei fehlenden Zugangsdaten sendet. */
+export const GENERIC_AUTH_MESSAGE = 'Anmeldung erforderlich.';
+
+/**
+ * Fehlermeldung für den Anmeldedialog: leer bei generischem AUTH_REQUIRED,
+ * sonst die Fehlermeldung.
+ */
+export function loginErrorText(err) {
+  if (!err?.message || err.message === GENERIC_AUTH_MESSAGE) return '';
+  return err.message;
+}
+
 export function smbShareKey(host, share) {
   return `${host}/${share}`.toLowerCase();
 }

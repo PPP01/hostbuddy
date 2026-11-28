@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, smbEntries, needsLogin, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, smbEntries, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -150,9 +150,7 @@
         await refresh();
       } catch (err) {
         if (needsLogin(err)) {
-          const generic = err.message === 'Anmeldung erforderlich.';
-          const errorMsg = err.code === 'AUTH_FAILED' || (err.message && !generic) ? err.message : '';
-          login = buildLoginRequest({ kind: 'smb', mode: 'auth', host: server.host, share: null, error: errorMsg });
+          login = buildLoginRequest({ kind: 'smb', mode: 'auth', host: server.host, share: null, error: loginErrorText(err) });
         } else {
           globalError = err.message || 'Freigaben konnten nicht geladen werden.';
         }
