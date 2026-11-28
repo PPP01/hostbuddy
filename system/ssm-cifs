@@ -17,6 +17,47 @@ fi
 # -- Hilfsfunktionen --
 die() { echo "ssm-cifs: $1" >&2; exit "$2"; }
 
+# Prüft ein Zugangsdaten-Feld (Benutzer oder Domain): höchstens 64 Byte,
+# keine Steuerzeichen, kein / \ ; @ % , = " ', keine führenden/endenden Leerzeichen.
+check_cred_field() {
+  local val="$1" label="$2"
+  if [[ ${#val} -gt 64 ]]; then
+    die "Ungültiger $label" 2
+  fi
+  if [[ -n "$val" ]]; then
+    if [[ "$val" =~ [[:cntrl:]] ]]; then
+      die "Ungültiger $label" 2
+    fi
+    if [[ "$val" == *[/\\';'@%,=]* || "$val" == *'"'* || "$val" == *"'"* ]]; then
+      die "Ungültiger $label" 2
+    fi
+    if [[ "$val" == " "* || "$val" == *" " ]]; then
+      die "Ungültiger $label" 2
+    fi
+  fi
+}
+
+# Prüft eine Baum-Komponente: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755.
+check_tree_dir() {
+  local dir="$1"
+  if [[ -L "$dir" ]]; then
+    die "Symlink im Baum: »$dir«" 3
+  fi
+  if [[ ! -d "$dir" ]]; then
+    die "Kein Verzeichnis: »$dir«" 3
+  fi
+  local owner
+  owner=$(stat -c %u "$dir")
+  if [[ "$owner" -ne $EUID ]]; then
+    die "Falscher Eigentümer: »$dir«" 3
+  fi
+  local mode
+  mode=$(stat -c %a "$dir")
+  if [[ "$mode" != "755" ]]; then
+    die "Falscher Modus $mode an »$dir«" 3
+  fi
+}
+
 # -- Unterbefehl und Argumentzahl prüfen --
 [[ $# -ge 1 ]] || die "Aufruf: ssm-cifs {mount|umount|--version|--probe} …" 2
 
@@ -107,37 +148,8 @@ if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
   fi
 
   # -- Felder prüfen --
-  # Benutzer: höchstens 64 Byte, keine Steuerzeichen, kein / \ ; @ % , = " ' , keine führenden/endenden Leerzeichen
-  if [[ ${#user} -gt 64 ]]; then
-    die "Ungültiger Benutzer" 2
-  fi
-  if [[ -n "$user" ]]; then
-    if [[ "$user" =~ [[:cntrl:]] ]]; then
-      die "Ungültiger Benutzer" 2
-    fi
-    if [[ "$user" == *[/\\';'@%,=]* || "$user" == *'"'* || "$user" == *"'"* ]]; then
-      die "Ungültiger Benutzer" 2
-    fi
-    if [[ "$user" == " "* || "$user" == *" " ]]; then
-      die "Ungültiger Benutzer" 2
-    fi
-  fi
-
-  # Domain: höchstens 64 Byte, gleiche Regeln wie Benutzer (inkl. " und ')
-  if [[ ${#domain} -gt 64 ]]; then
-    die "Ungültige Domain" 2
-  fi
-  if [[ -n "$domain" ]]; then
-    if [[ "$domain" =~ [[:cntrl:]] ]]; then
-      die "Ungültige Domain" 2
-    fi
-    if [[ "$domain" == *[/\\';'@%,=]* || "$domain" == *'"'* || "$domain" == *"'"* ]]; then
-      die "Ungültige Domain" 2
-    fi
-    if [[ "$domain" == " "* || "$domain" == *" " ]]; then
-      die "Ungültige Domain" 2
-    fi
-  fi
+  check_cred_field "$user" "Benutzer"
+  check_cred_field "$domain" "Domain"
 
   # Passwort: leer (Gast) oder 1–254 Byte, keine Steuerzeichen
   if [[ ${#pw} -gt 254 ]]; then
@@ -167,20 +179,7 @@ if [[ "$cmd" == "mount" ]]; then
 
   # Jede Komponente prüfen: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755
   for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host" "$mp"; do
-    if [[ -L "$check_dir" ]]; then
-      die "Symlink im Baum: »$check_dir«" 3
-    fi
-    if [[ ! -d "$check_dir" ]]; then
-      die "Kein Verzeichnis: »$check_dir«" 3
-    fi
-    owner=$(stat -c %u "$check_dir")
-    if [[ "$owner" -ne $EUID ]]; then
-      die "Falscher Eigentümer: »$check_dir«" 3
-    fi
-    mode=$(stat -c %a "$check_dir")
-    if [[ "$mode" != "755" ]]; then
-      die "Falscher Modus $mode an »$check_dir«" 3
-    fi
+    check_tree_dir "$check_dir"
   done
 
   # Wurzel darf kein Mountpunkt sein (-C = keine Pfadkanonisierung)
@@ -236,26 +235,13 @@ fi
 # -- Umount --
 if [[ "$cmd" == "umount" ]]; then
   lazy=""
-  if [[ $# -ge 1 && "${!#}" == "--lazy" ]]; then
+  if [[ ${3:-} == "--lazy" ]]; then
     lazy="-l"
   fi
 
   # Elternkomponenten prüfen: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755
   for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host"; do
-    if [[ -L "$check_dir" ]]; then
-      die "Symlink im Baum: »$check_dir«" 3
-    fi
-    if [[ ! -d "$check_dir" ]]; then
-      die "Kein Verzeichnis: »$check_dir«" 3
-    fi
-    owner=$(stat -c %u "$check_dir")
-    if [[ "$owner" -ne $EUID ]]; then
-      die "Falscher Eigentümer: »$check_dir«" 3
-    fi
-    mode=$(stat -c %a "$check_dir")
-    if [[ "$mode" != "755" ]]; then
-      die "Falscher Modus $mode an »$check_dir«" 3
-    fi
+    check_tree_dir "$check_dir"
   done
 
   # Der Mountpunkt selbst wird nicht mit stat/lstat angefasst: bei einem toten NAS

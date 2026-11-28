@@ -37,12 +37,11 @@ usage() {
 # -- Paketprüfung --
 check_packages() {
   local missing=0
-  local cmds=("mount.cifs" "smbclient" "secret-tool")
-  local pkgs=("cifs-utils" "smbclient" "libsecret-tools")
+  local pairs=("mount.cifs:cifs-utils" "smbclient:smbclient" "secret-tool:libsecret-tools")
 
-  for i in 0 1 2; do
-    local cmd="${cmds[$i]}"
-    local pkg="${pkgs[$i]}"
+  for pair in "${pairs[@]}"; do
+    local cmd="${pair%%:*}"
+    local pkg="${pair#*:}"
     local found=0
 
     if [[ $TEST_MODE -eq 1 ]]; then
@@ -119,12 +118,10 @@ fi
 
 # -- Logging-Warnung --
 warn_logging() {
-  local warned=0
   # Hauptdatei prüfen
   if [[ -f "$SUDOERS_FILE" ]]; then
     if grep -qE '(log_input|log_stdin)' "$SUDOERS_FILE" 2>/dev/null; then
       echo "Warnung: $SUDOERS_FILE enthält log_input/log_stdin – stdin wird protokolliert"
-      warned=1
     fi
   fi
   # sudoers.d/* prüfen
@@ -133,7 +130,6 @@ warn_logging() {
       [[ -f "$f" ]] || continue
       if grep -qE '(log_input|log_stdin)' "$f" 2>/dev/null; then
         echo "Warnung: $f enthält log_input/log_stdin – stdin wird protokolliert"
-        warned=1
       fi
     done
   fi

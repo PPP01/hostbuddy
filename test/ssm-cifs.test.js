@@ -4,13 +4,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { q } from '../scripts/fixture-bin.js';
 
 const HELPER = path.resolve('system/ssm-cifs');
 const uid = String(process.getuid());
 const gid = String(process.getgid());
-
-// Einfach-Anfuehrungszeichen fuer Bash
-const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
 /** Erzeugt ein temporaeres Verzeichnis mit gefaelschten Programmen. */
 function setup() {

@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** Das Passwort, das die Fakes (sshfs, ssm-cifs, smbclient) erwarten. */
+export const FIXTURE_PASSWORD = 'geheim';
+
 // Einfach-Anführungszeichen für Bash, damit eingesetzte Pfade nie ausgewertet werden.
-const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+export const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
 /**
  * Legt gefälschte Binaries an, die statt echter Systemwerkzeuge nur die
@@ -34,7 +37,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     '  if [ "$has_pw_stdin" = 1 ]; then',
     '    IFS= read -r pw',
     '  fi',
-    '  if [ "$has_pw_stdin" = 0 ] || [ "$pw" != "geheim" ]; then',
+    `  if [ "$has_pw_stdin" = 0 ] || [ "$pw" != ${q(FIXTURE_PASSWORD)} ]; then`,
     '    echo "Permission denied (publickey,password)." >&2',
     '    exit 1',
     '  fi',
@@ -161,7 +164,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     '      echo "mount error(13): Permission denied" >&2',
     '      exit 32',
     '    fi',
-    '  elif [ "$pw" != "geheim" ]; then',
+    `  elif [ "$pw" != ${q(FIXTURE_PASSWORD)} ]; then`,
     '    echo "mount error(13): Permission denied" >&2',
     '    exit 32',
     '  fi',
@@ -232,7 +235,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     'ok=0',
     'case "$host" in',
     '  nas.test)',
-    '    [ "$pw" = "geheim" ] && ok=1',
+    `    [ "$pw" = ${q(FIXTURE_PASSWORD)} ] && ok=1`,
     '    ;;',
     '  gast.test)',
     '    [ "$no_pass" = 1 ] && [ "$user" = "guest" ] && ok=1',
