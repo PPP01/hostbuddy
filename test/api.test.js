@@ -28,12 +28,34 @@ function makeHarness(overrides = {}) {
   const smbCalls = [];
   let codeOpened = false;
 
+  // Fake-Schlüsselbund mit Map-Speicher und Aufrufprotokoll
+  const secretStore = overrides.secretStore ?? new Map();
+  const secretCalls = [];
+  const secrets = {
+    get: async ({ kind, host }) => {
+      secretCalls.push({ fn: 'get', kind, host });
+      if (overrides.secretsGetError) throw overrides.secretsGetError;
+      return secretStore.get(`${kind}:${host.toLowerCase()}`) ?? null;
+    },
+    set: async ({ kind, host, password }) => {
+      secretCalls.push({ fn: 'set', kind, host, password });
+      if (overrides.secretsSetError) throw overrides.secretsSetError;
+      secretStore.set(`${kind}:${host.toLowerCase()}`, password);
+    },
+    remove: async ({ kind, host }) => {
+      secretCalls.push({ fn: 'remove', kind, host });
+      if (overrides.secretsRemoveError) throw overrides.secretsRemoveError;
+      secretStore.delete(`${kind}:${host.toLowerCase()}`);
+    },
+    ...overrides.secrets
+  };
+
   const deps = {
     guard: null,
     mounts: {
       list: () => overrides.mounted ?? [],
-      mount: async (alias) => {
-        mountCalls.push(alias);
+      mount: async (alias, opts) => {
+        mountCalls.push(opts !== undefined ? { mount: alias, ...opts } : alias);
         if (overrides.mountError) throw overrides.mountError;
         return { alias, remotePath: '/', mountpoint: `/m/${alias}` };
       },
@@ -90,6 +112,7 @@ function makeHarness(overrides = {}) {
         state = next;
       }
     },
+    secrets,
     listKeys: () => ['id_ed25519'],
     exists: overrides.exists ?? (async () => true),
     uiDir,
@@ -111,6 +134,8 @@ function makeHarness(overrides = {}) {
     workspaceCalls,
     browseCalls,
     smbCalls,
+    secretStore,
+    secretCalls,
     getSaveCalls: () => saveCalls,
     getState: () => state,
     async start() {
@@ -1084,7 +1109,11 @@ describe('SMB-Routen', () => {
     for (const [code, status] of table) {
       const smb = { mount: async () => { throw smbErr(code); } };
       await withHarness({ smb }, async ({ post }) => {
-        const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+        // AUTH_FAILED braucht ein Passwort im Body, damit die Quelle »body« ist
+        const body = code === 'AUTH_FAILED'
+          ? { host: 'nas', share: 'daten', user: 'u', password: 'pw' }
+          : { host: 'nas', share: 'daten' };
+        const res = await post('/api/smb/mount', body);
         assert.equal(res.status, status, code);
         assert.equal((await res.json()).code, code);
       });
@@ -1446,5 +1475,357 @@ describe('SMB-Server in der Serverliste', () => {
     } finally {
       await h.stop();
     }
+  });
+});
+
+describe('Schlüsselbund-Verdrahtung', () => {
+  const SMB_STATE = (extra = {}) => ({
+    seeded: true, groups: [], hostGroup: {}, favorites: {},
+    smb: [{ host: 'nas', user: 'alt', domain: 'WG' }],
+    ...extra
+  });
+
+  async function withHarness(overrides, fn) {
+    const h = makeHarness({ initialState: SMB_STATE(), ...overrides });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const post = (route, body, headers = { 'X-SSM': '1' }) =>
+        fetch(`${baseUrl}${route}`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(body)
+        });
+      const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+      await fn({ h, post, get, baseUrl, cookie });
+    } finally {
+      await h.stop();
+    }
+  }
+
+  const smbErr = (code, message = 'Fehler') => Object.assign(new Error(message), { code });
+
+  it('neue Passwort-Routen verlangen X-SSM', async () => {
+    await withHarness({}, async ({ post }) => {
+      for (const route of ['/api/smb/password', '/api/smb/password/delete', '/api/hosts/password', '/api/hosts/password/delete']) {
+        assert.equal((await post(route, {}, {})).status, 403, `${route} ohne X-SSM`);
+      }
+    });
+  });
+
+  it('GET /api/hosts und /api/smb liefern hasPassword aus state.passwords', async () => {
+    const initialState = SMB_STATE({ passwords: ['docker1', 'smb:nas'] });
+    await withHarness({ initialState }, async ({ get }) => {
+      const hosts = await (await get('/api/hosts')).json();
+      const ssh = hosts.groups.flatMap((g) => g.hosts).find((h) => h.alias === 'docker1');
+      assert.equal(ssh.hasPassword, true);
+      const smbHost = hosts.groups.flatMap((g) => g.hosts).find((h) => h.host === 'nas');
+      assert.equal(smbHost.hasPassword, true);
+
+      const smb = await (await get('/api/smb')).json();
+      assert.equal(smb.servers[0].hasPassword, true);
+    });
+  });
+
+  it('smb/password speichert, setzt das Merkzeichen und aktualisiert Benutzer/Domain', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/password', { host: 'nas', password: 'geheim', user: 'neu', domain: 'NEU' });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.ok(!text.includes('geheim'), 'Passwort darf nicht in der Antwort stehen');
+      // Schlüsselbund-Einträge
+      assert.equal(h.secretStore.get('smb:nas'), 'geheim');
+      assert.ok(h.secretCalls.some((c) => c.fn === 'set' && c.kind === 'smb'));
+      // Merkzeichen gesetzt
+      assert.ok(h.getState().passwords.includes('smb:nas'));
+      // Benutzer/Domain aktualisiert
+      assert.equal(h.getState().smb[0].user, 'neu');
+      assert.equal(h.getState().smb[0].domain, 'NEU');
+    });
+  });
+
+  it('smb/password ohne Benutzer bei gesetztem Passwort → 400', async () => {
+    const initialState = SMB_STATE();
+    initialState.smb = [{ host: 'nas', user: '', domain: '' }];
+    await withHarness({ initialState }, async ({ h, post }) => {
+      const res = await post('/api/smb/password', { host: 'nas', password: 'geheim' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).code, 'INVALID');
+      assert.equal(h.secretCalls.length, 0, 'Kein Schlüsselbund-Zugriff');
+    });
+  });
+
+  it('smb/password/delete entfernt Eintrag und Merkzeichen', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    const secretStore = new Map([['smb:nas', 'geheim']]);
+    await withHarness({ initialState, secretStore }, async ({ h, post }) => {
+      const res = await post('/api/smb/password/delete', { host: 'nas' });
+      assert.equal(res.status, 200);
+      assert.ok(!h.getState().passwords.includes('smb:nas'));
+      assert.ok(h.secretCalls.some((c) => c.fn === 'remove' && c.kind === 'smb'));
+      assert.equal(h.secretStore.has('smb:nas'), false);
+    });
+  });
+
+  it('smb/password/delete bei Schlüsselbund-Fehler: Merkzeichen trotzdem gelöscht', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    const err = Object.assign(new Error('Schlüsselbund-Fehler.'), { code: 'KEYRING_FAILED' });
+    await withHarness({ initialState, secretsRemoveError: err }, async ({ h, post }) => {
+      const res = await post('/api/smb/password/delete', { host: 'nas' });
+      // Fehlerantwort, aber Merkzeichen gelöscht
+      assert.equal(res.status, 502);
+      assert.ok(!h.getState().passwords.includes('smb:nas'));
+    });
+  });
+
+  it('hosts/password speichert für Aliase, 404 für Unbekannte', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const ok = await post('/api/hosts/password', { alias: 'docker1', password: 'ssh-pw' });
+      assert.equal(ok.status, 200);
+      const text = await ok.text();
+      assert.ok(!text.includes('ssh-pw'));
+      assert.equal(h.secretStore.get('ssh:docker1'), 'ssh-pw');
+      assert.ok(h.getState().passwords.includes('docker1'));
+
+      const nf = await post('/api/hosts/password', { alias: 'gibtsnicht', password: 'x' });
+      assert.equal(nf.status, 404);
+    });
+  });
+
+  it('hosts/password/delete entfernt Eintrag und Merkzeichen, 404 für Unbekannte', async () => {
+    const initialState = SMB_STATE({ passwords: ['docker1'] });
+    const secretStore = new Map([['ssh:docker1', 'ssh-pw']]);
+    await withHarness({ initialState, secretStore }, async ({ h, post }) => {
+      const ok = await post('/api/hosts/password/delete', { alias: 'docker1' });
+      assert.equal(ok.status, 200);
+      assert.ok(!h.getState().passwords.includes('docker1'));
+      assert.equal(h.secretStore.has('ssh:docker1'), false);
+
+      const nf = await post('/api/hosts/password/delete', { alias: 'gibtsnicht' });
+      assert.equal(nf.status, 404);
+    });
+  });
+
+  it('servers/delete entfernt auch den Schlüsselbund-Eintrag', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    const secretStore = new Map([['smb:nas', 'geheim']]);
+    await withHarness({ initialState, secretStore }, async ({ h, post }) => {
+      const res = await post('/api/smb/servers/delete', { host: 'nas' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().smb, []);
+      assert.ok(!h.getState().passwords.includes('smb:nas'));
+      assert.ok(h.secretCalls.some((c) => c.fn === 'remove' && c.kind === 'smb'));
+      assert.equal(h.secretStore.has('smb:nas'), false);
+    });
+  });
+
+  it('smb/mount ohne Body-Passwort und mit Merkzeichen nutzt den Schlüsselbund', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    const secretStore = new Map([['smb:nas', 'schluessel']]);
+    await withHarness({ initialState, secretStore }, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 200);
+      const call = h.smbCalls.find((c) => c.fn === 'mount');
+      assert.equal(call.password, 'schluessel');
+      assert.equal(call.user, 'alt');
+      assert.equal(call.domain, 'WG');
+      assert.ok(h.secretCalls.some((c) => c.fn === 'get'));
+      // Passwort nie in der Antwort
+      const text = JSON.stringify(await res.clone().json());
+      assert.ok(!text.includes('schluessel'));
+    });
+  });
+
+  it('smb/mount ohne Merkzeichen fragt den Schlüsselbund nicht', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 200);
+      assert.equal(h.secretCalls.length, 0, 'Kein Schlüsselbund-Zugriff ohne Merkzeichen');
+      const call = h.smbCalls.find((c) => c.fn === 'mount');
+      assert.equal(call.password, undefined, 'Gast-Mount ohne Passwort');
+    });
+  });
+
+  it('smb/mount mit Body-Passwort speichert nur bei save:true', async () => {
+    // Ohne save: kein Speichern
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'u', password: 'pw' });
+      assert.ok(!h.secretCalls.some((c) => c.fn === 'set'));
+      assert.ok(!h.getState().passwords.includes('smb:nas'));
+    });
+    // Mit save: true
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'u', password: 'pw', save: true });
+      assert.equal(res.status, 200);
+      assert.ok(h.secretCalls.some((c) => c.fn === 'set' && c.password === 'pw'));
+      assert.ok(h.getState().passwords.includes('smb:nas'));
+      assert.equal(h.secretStore.get('smb:nas'), 'pw');
+    });
+  });
+
+  it('smb/mount speichert Benutzer/Domain auch ohne save', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu', domain: 'NEU' });
+      assert.equal(h.getState().smb[0].user, 'neu');
+      assert.equal(h.getState().smb[0].domain, 'NEU');
+      // Kein Passwort-Speichern
+      assert.ok(!h.secretCalls.some((c) => c.fn === 'set'));
+    });
+  });
+
+  it('smb/shares merkt Benutzer/Domain nach Erfolg', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/shares', { host: 'nas', user: 'neu', domain: 'NEU', password: 'pw' });
+      assert.equal(res.status, 200);
+      assert.equal(h.getState().smb[0].user, 'neu');
+      assert.equal(h.getState().smb[0].domain, 'NEU');
+    });
+  });
+
+  it('smb/shares speichert Passwort bei save:true', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/smb/shares', { host: 'nas', user: 'u', password: 'pw', save: true });
+      assert.equal(res.status, 200);
+      assert.ok(h.secretCalls.some((c) => c.fn === 'set' && c.password === 'pw'));
+      assert.ok(h.getState().passwords.includes('smb:nas'));
+    });
+  });
+
+  it('smb/mount mit abgelehntem Schlüsselbund-Passwort → 401 mit Hinweis', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    const secretStore = new Map([['smb:nas', 'falsch']]);
+    const smb = { mount: async () => { throw smbErr('AUTH_FAILED', 'Anmeldung fehlgeschlagen.'); } };
+    await withHarness({ initialState, secretStore, smb }, async ({ post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 401);
+      const data = await res.json();
+      assert.equal(data.code, 'AUTH_FAILED');
+      assert.ok(data.error.includes('Gespeichertes Passwort wurde abgelehnt'));
+    });
+  });
+
+  it('smb/mount mit werfendem secrets.get → 401 AUTH_REQUIRED', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    const getError = Object.assign(new Error('Schlüsselbund-Fehler.'), { code: 'KEYRING_FAILED' });
+    await withHarness({ initialState, secretsGetError: getError }, async ({ post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 401);
+      const data = await res.json();
+      assert.equal(data.code, 'AUTH_REQUIRED');
+      assert.ok(data.error.includes('Schlüsselbund nicht erreichbar'));
+    });
+  });
+
+  it('smb/mount bei fehlgeschlagenem Speichern → 200 mit note', async () => {
+    const setError = Object.assign(new Error('Schlüsselbund-Fehler.'), { code: 'KEYRING_FAILED' });
+    await withHarness({ secretsSetError: setError }, async ({ post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'u', password: 'pw', save: true });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.equal(data.ok, true);
+      assert.ok(data.note.includes('Passwort konnte nicht gespeichert werden'));
+      assert.ok(!data.note.includes('stderr'), 'Kein stderr in der Meldung');
+    });
+  });
+
+  it('mount (SSH) nutzt den Schlüsselbund nur bei Merkzeichen und reicht das Passwort weiter', async () => {
+    // Ohne Merkzeichen: kein Schlüsselbund
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+      assert.equal(h.secretCalls.length, 0);
+      assert.deepEqual(h.mountCalls, ['docker1']);
+    });
+    // Mit Merkzeichen: Schlüsselbund-Passwort wird an mounts.mount durchgereicht
+    const initialState = SMB_STATE({ passwords: ['docker1'] });
+    const secretStore = new Map([['ssh:docker1', 'ssh-pw']]);
+    await withHarness({ initialState, secretStore }, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+      assert.ok(h.secretCalls.some((c) => c.fn === 'get' && c.kind === 'ssh'));
+      assert.deepEqual(h.mountCalls, [{ mount: 'docker1', password: 'ssh-pw' }]);
+      // Passwort nie in der Antwort
+      assert.ok(!(await res.clone().text()).includes('ssh-pw'));
+    });
+  });
+
+  it('mount (SSH) mit Body-Passwort speichert bei save:true', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1', password: 'body-pw', save: true });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.mountCalls, [{ mount: 'docker1', password: 'body-pw' }]);
+      assert.ok(h.secretCalls.some((c) => c.fn === 'set' && c.kind === 'ssh' && c.password === 'body-pw'));
+      assert.ok(h.getState().passwords.includes('docker1'));
+    });
+    // Ohne save: kein Speichern
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/mount', { alias: 'docker1', password: 'body-pw' });
+      assert.ok(!h.secretCalls.some((c) => c.fn === 'set'));
+    });
+  });
+
+  it('mount (SSH) mit abgelehntem Schlüsselbund-Passwort → 401 AUTH_FAILED', async () => {
+    const initialState = SMB_STATE({ passwords: ['docker1'] });
+    const secretStore = new Map([['ssh:docker1', 'falsch']]);
+    const mountError = Object.assign(new Error('Anmeldung fehlgeschlagen.'), { code: 'AUTH_FAILED' });
+    await withHarness({ initialState, secretStore, mountError }, async ({ post }) => {
+      const res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 401);
+      const data = await res.json();
+      assert.equal(data.code, 'AUTH_FAILED');
+      assert.ok(data.error.includes('Gespeichertes Passwort wurde abgelehnt'));
+    });
+  });
+
+  it('mount (SSH) mit werfendem secrets.get → 401 AUTH_REQUIRED', async () => {
+    const initialState = SMB_STATE({ passwords: ['docker1'] });
+    const getError = Object.assign(new Error('x'), { code: 'KEYRING_FAILED' });
+    await withHarness({ initialState, secretsGetError: getError }, async ({ post }) => {
+      const res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 401);
+      const data = await res.json();
+      assert.equal(data.code, 'AUTH_REQUIRED');
+      assert.ok(data.error.includes('Schlüsselbund nicht erreichbar'));
+    });
+  });
+
+  it('NOT_INSTALLED → 503, BUSY (SMB) → 409, KEYRING_FAILED → 502', async () => {
+    for (const [code, status] of [['NOT_INSTALLED', 503], ['BUSY', 409], ['KEYRING_FAILED', 502], ['NO_KEYRING', 503]]) {
+      const smb = { mount: async () => { throw smbErr(code); } };
+      await withHarness({ smb }, async ({ post }) => {
+        const res = await post('/api/smb/mount', { host: 'nas', share: 'daten' });
+        assert.equal(res.status, status, code);
+        assert.equal((await res.json()).code, code);
+      });
+    }
+  });
+
+  it('smb/unmount reicht lazy durch', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/smb/unmount', { host: 'nas', share: 'daten', lazy: true });
+      const call = h.smbCalls.find((c) => c.fn === 'unmount');
+      assert.equal(call.lazy, true);
+
+      await post('/api/smb/unmount', { host: 'nas', share: 'daten' });
+      const call2 = h.smbCalls.filter((c) => c.fn === 'unmount')[1];
+      assert.equal(call2.lazy, false);
+    });
+  });
+
+  it('Antworten enthalten nie das Passwort', async () => {
+    const pw = 'topsecret-123-pw';
+    await withHarness({}, async ({ post }) => {
+      for (const [route, body] of [
+        ['/api/smb/password', { host: 'nas', password: pw, user: 'u' }],
+        ['/api/smb/mount', { host: 'nas', share: 'daten', user: 'u', password: pw }],
+        ['/api/smb/shares', { host: 'nas', password: pw }],
+        ['/api/hosts/password', { alias: 'docker1', password: pw }],
+        ['/api/mount', { alias: 'docker1', password: pw }]
+      ]) {
+        const res = await post(route, body);
+        const text = await res.text();
+        assert.ok(!text.includes(pw), `${route} darf das Passwort nicht enthalten`);
+      }
+    });
   });
 });

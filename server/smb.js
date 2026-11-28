@@ -501,7 +501,7 @@ export function createSmb(deps = {}) {
 }
 
 /** Rein: Ansicht je Server aus gemerkten und eingehängten Freigaben. */
-export function buildSmbView(servers, mounted, cached, isLoaded = (host) => cached(host).length > 0) {
+export function buildSmbView(servers, mounted, cached, isLoaded = (host) => cached(host).length > 0, hasPassword = () => false) {
   return {
     servers: servers.map(({ host, user, domain, favorites }) => {
       const h = host.toLowerCase();
@@ -516,7 +516,7 @@ export function buildSmbView(servers, mounted, cached, isLoaded = (host) => cach
       const shares = [...byKey.values()].sort(
         (a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de')
       );
-      return { host, user, domain, favorites: [...(favorites ?? [])], loaded: Boolean(isLoaded(host)), shares };
+      return { host, user, domain, favorites: [...(favorites ?? [])], loaded: Boolean(isLoaded(host)), shares, hasPassword: Boolean(hasPassword(host)) };
     })
   };
 }

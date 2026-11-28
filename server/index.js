@@ -11,6 +11,7 @@ import { createMounts } from './mounts.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
+import { createSecrets } from './secrets.js';
 import { createSmb, defaultProbe } from './smb.js';
 import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
@@ -156,6 +157,7 @@ export function main() {
     appHandler = createApp({
       guard,
       mounts: createMounts({ base: mountsBase, readProcMounts: procMountsReader() }),
+      secrets: createSecrets(),
       launcher,
       workspace: createWorkspace({ file: path.join(cacheDir, 'ssh-mounter.code-workspace'), launcher }),
       remote: createRemote(),

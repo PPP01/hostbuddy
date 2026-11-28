@@ -21,9 +21,12 @@ import {
   removeSmbServer,
   setSmbFavorite,
   migrateSmbGroups,
-  smbKey
+  smbKey,
+  passwordKey,
+  setPasswordFlag,
+  hasPasswordFlag
 } from './state.js';
-import { buildSmbView, buildSmbHosts } from './smb.js';
+import { buildSmbView, buildSmbHosts, isValidPassword, isValidCredField } from './smb.js';
 
 const AUTH_MAX_BYTES = 4 * 1024;
 const JSON_MAX_BYTES = 64 * 1024;
@@ -85,8 +88,11 @@ function findHost(hosts, alias) {
 }
 
 function mapMountErrorStatus(code) {
-  if (code === 'INVALID_ALIAS') return 400;
+  if (code === 'INVALID_ALIAS' || code === 'INVALID') return 400;
+  if (code === 'AUTH_REQUIRED' || code === 'AUTH_FAILED') return 401;
   if (code === 'BUSY' || code === 'NOT_MOUNTED') return 409;
+  if (code === 'NOT_INSTALLED' || code === 'NO_KEYRING') return 503;
+  if (code === 'KEYRING_FAILED') return 502;
   if (code === 'TIMEOUT') return 504;
   return 502;
 }
@@ -123,10 +129,52 @@ function mapSmbErrorStatus(code) {
     case 'UNKNOWN_SERVER': return 404;
     case 'AUTH_REQUIRED':
     case 'AUTH_FAILED': return 401;
-    case 'NOT_MOUNTED': return 409;
+    case 'NOT_MOUNTED':
+    case 'BUSY': return 409;
+    case 'NOT_INSTALLED':
+    case 'NO_KEYRING': return 503;
     case 'TIMEOUT': return 504;
     default: return 502;
   }
+}
+
+/**
+ * Löst SMB-Zugangsdaten auf: Body-Passwort, Schlüsselbund oder Gast.
+ * Wirft bei Schlüsselbund-Fehler AUTH_REQUIRED; die Route antwortet dann 401.
+ */
+async function resolveSmbCreds(server, body, state, secrets) {
+  if (body.password !== undefined) {
+    return {
+      user: body.user ?? server.user,
+      domain: body.domain ?? server.domain,
+      password: body.password,
+      source: 'body'
+    };
+  }
+  if (hasPasswordFlag(state, passwordKey('smb', server.host))) {
+    let pw;
+    try {
+      pw = await secrets.get({ kind: 'smb', host: server.host });
+    } catch {
+      const err = new Error('Schlüsselbund nicht erreichbar.');
+      err.code = 'AUTH_REQUIRED';
+      throw err;
+    }
+    if (typeof pw === 'string' && pw !== '') {
+      return {
+        user: server.user,
+        domain: server.domain,
+        password: pw,
+        source: 'keyring'
+      };
+    }
+  }
+  return {
+    user: server.user,
+    domain: server.domain,
+    password: undefined,
+    source: 'none'
+  };
 }
 
 /**
@@ -140,6 +188,7 @@ export function createApp(deps) {
     workspace,
     remote,
     smb,
+    secrets,
     loadHosts,
     addHost,
     stateStore,
@@ -207,6 +256,41 @@ export function createApp(deps) {
     return server;
   }
 
+  // AUTH-Fehler nach Quelle zuordnen (beide SMB-Routen).
+  function sendSmbAuthError(res, err, source) {
+    if ((err.code === 'AUTH_FAILED' || err.code === 'AUTH_REQUIRED') && source === 'keyring') {
+      sendJson(res, 401, { error: 'Gespeichertes Passwort wurde abgelehnt.', code: 'AUTH_FAILED' });
+    } else if ((err.code === 'AUTH_FAILED' || err.code === 'AUTH_REQUIRED') && source === 'none') {
+      sendJson(res, 401, { error: err.message, code: 'AUTH_REQUIRED' });
+    } else {
+      sendSmbError(res, err);
+    }
+  }
+
+  // Nach erfolgreichem SMB-Mount oder -Auflisten: Benutzer/Domain merken und Passwort speichern.
+  async function afterSmbSuccess(body, server, creds, { memorize = true } = {}) {
+    let note;
+    if (memorize && (body.user !== undefined || body.domain !== undefined)) {
+      try {
+        stateStore.save(updateSmbServer(stateStore.load(), server.host, {
+          user: body.user ?? server.user,
+          domain: body.domain ?? server.domain
+        }));
+      } catch (err) {
+        if (err?.code !== 'UNKNOWN_SERVER') note = 'Zugangsdaten konnten nicht gespeichert werden.';
+      }
+    }
+    if (creds.source === 'body' && body.save === true) {
+      try {
+        await secrets.set({ kind: 'smb', host: server.host, password: creds.password });
+        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('smb', server.host), true));
+      } catch (err) {
+        note = note ?? `Passwort konnte nicht gespeichert werden: ${err.message}`;
+      }
+    }
+    return note;
+  }
+
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
       const { hosts, groupHints, complete } = loadHosts();
@@ -266,11 +350,46 @@ export function createApp(deps) {
         sendJson(res, 404, { error: 'Unbekannter Host.' });
         return;
       }
+      if (!passwordTypeOk(res, body)) return;
+
+      // Passwort auflösen: Body, Schlüsselbund oder keins
+      let password;
+      let source = 'none';
+      if (body.password !== undefined) {
+        password = body.password;
+        source = 'body';
+      } else if (hasPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias))) {
+        try {
+          const pw = await secrets.get({ kind: 'ssh', host: host.alias });
+          if (typeof pw === 'string' && pw !== '') {
+            password = pw;
+            source = 'keyring';
+          }
+        } catch {
+          sendJson(res, 401, { error: 'Schlüsselbund nicht erreichbar.', code: 'AUTH_REQUIRED' });
+          return;
+        }
+      }
+
       try {
-        const mount = await mounts.mount(host.alias);
-        sendJson(res, 200, { ok: true, mount });
+        const mount = await mounts.mount(host.alias, password !== undefined ? { password } : undefined);
+        // Nach Erfolg mit Body-Passwort und save === true: im Schlüsselbund speichern
+        let note;
+        if (source === 'body' && body.save === true) {
+          try {
+            await secrets.set({ kind: 'ssh', host: host.alias, password });
+            stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias), true));
+          } catch (err) {
+            note = `Passwort konnte nicht gespeichert werden: ${err.message}`;
+          }
+        }
+        sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
       } catch (err) {
-        sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
+        if ((err.code === 'AUTH_FAILED' || err.code === 'AUTH_REQUIRED') && source === 'keyring') {
+          sendJson(res, 401, { error: 'Gespeichertes Passwort wurde abgelehnt.', code: 'AUTH_FAILED' });
+        } else {
+          sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
+        }
       }
     }],
 
@@ -397,7 +516,13 @@ export function createApp(deps) {
     ['GET /api/smb', async (_req, res) => {
       try {
         const state = stateStore.load();
-        sendJson(res, 200, buildSmbView(state.smb ?? [], smb.list(), (h) => smb.cachedShares(h), (h) => smb.isLoaded(h)));
+        sendJson(res, 200, buildSmbView(
+          state.smb ?? [],
+          smb.list(),
+          (h) => smb.cachedShares(h),
+          (h) => smb.isLoaded(h),
+          (h) => hasPasswordFlag(state, passwordKey('smb', h))
+        ));
       } catch (err) {
         sendJson(res, 200, { servers: [], error: err?.message || 'SMB-Status nicht lesbar.' });
       }
@@ -414,66 +539,187 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {
+      // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)
+      try { await secrets.remove({ kind: 'smb', host: body.host }); } catch {}
       mutateStateLocal(res, (s) => removeSmbServer(s, body.host));
+    }],
+
+    ['POST /api/smb/password', async (_req, res, body) => {
+      const server = requireSmbServer(res, body.host);
+      if (!server) return;
+      if (!isValidPassword(body.password)) {
+        sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+        return;
+      }
+      if (body.user !== undefined && !isValidCredField(body.user)) {
+        sendJson(res, 400, { error: 'Ungültiger Benutzername.', code: 'INVALID' });
+        return;
+      }
+      if (body.domain !== undefined && !isValidCredField(body.domain)) {
+        sendJson(res, 400, { error: 'Ungültige Domain.', code: 'INVALID' });
+        return;
+      }
+      // Passwort ohne Benutzer nicht erlaubt
+      const effectiveUser = body.user !== undefined ? body.user : server.user;
+      if (!effectiveUser) {
+        sendJson(res, 400, { error: 'Benutzername fehlt.', code: 'INVALID' });
+        return;
+      }
+      try {
+        await secrets.set({ kind: 'smb', host: server.host, password: body.password });
+      } catch (err) {
+        sendSmbError(res, err);
+        return;
+      }
+      try {
+        let st = stateStore.load();
+        st = setPasswordFlag(st, passwordKey('smb', server.host), true);
+        if (body.user !== undefined || body.domain !== undefined) {
+          st = updateSmbServer(st, server.host, {
+            user: body.user ?? server.user,
+            domain: body.domain ?? server.domain
+          });
+        }
+        stateStore.save(st);
+      } catch {
+        // Passwort ist im Schlüsselbund, Zustand konnte nicht aktualisiert werden
+      }
+      sendJson(res, 200, { ok: true });
+    }],
+
+    ['POST /api/smb/password/delete', async (_req, res, body) => {
+      const server = requireSmbServer(res, body.host);
+      if (!server) return;
+      // Merkzeichen immer entfernen, auch wenn der Schlüsselbund-Zugriff scheitert
+      try {
+        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('smb', server.host), false));
+      } catch {
+        // Zustand nicht beschreibbar
+      }
+      try {
+        await secrets.remove({ kind: 'smb', host: server.host });
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendSmbError(res, err);
+      }
+    }],
+
+    ['POST /api/hosts/password', async (_req, res, body) => {
+      const { hosts } = loadHosts();
+      const host = findHost(hosts, body.alias);
+      if (!host) {
+        sendJson(res, 404, { error: 'Unbekannter Host.' });
+        return;
+      }
+      if (!isValidPassword(body.password)) {
+        sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+        return;
+      }
+      try {
+        await secrets.set({ kind: 'ssh', host: host.alias, password: body.password });
+      } catch (err) {
+        sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
+        return;
+      }
+      try {
+        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias), true));
+      } catch {
+        // Passwort ist im Schlüsselbund, Merkzeichen konnte nicht gespeichert werden
+      }
+      sendJson(res, 200, { ok: true });
+    }],
+
+    ['POST /api/hosts/password/delete', async (_req, res, body) => {
+      const { hosts } = loadHosts();
+      const host = findHost(hosts, body.alias);
+      if (!host) {
+        sendJson(res, 404, { error: 'Unbekannter Host.' });
+        return;
+      }
+      try {
+        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias), false));
+      } catch {
+        // Zustand nicht beschreibbar
+      }
+      try {
+        await secrets.remove({ kind: 'ssh', host: host.alias });
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
+      }
     }],
 
     ['POST /api/smb/shares', async (_req, res, body) => {
       const server = requireSmbServer(res, body.host);
       if (!server) return;
       if (!passwordTypeOk(res, body)) return;
+
+      const state = stateStore.load();
+      let creds;
       try {
-        const shares = await smb.listShares({
-          host: server.host,
-          user: body.user ?? server.user,
-          domain: body.domain ?? server.domain,
-          password: body.password
-        });
-        sendJson(res, 200, { ok: true, shares });
+        creds = await resolveSmbCreds(server, body, state, secrets);
       } catch (err) {
-        sendSmbError(res, err);
+        sendJson(res, 401, { error: err.message, code: 'AUTH_REQUIRED' });
+        return;
       }
+
+      let shares;
+      try {
+        shares = await smb.listShares({
+          host: server.host,
+          user: creds.user,
+          domain: creds.domain,
+          password: creds.password
+        });
+      } catch (err) {
+        sendSmbAuthError(res, err, creds.source);
+        return;
+      }
+
+      const note = await afterSmbSuccess(body, server, creds);
+      sendJson(res, 200, { ok: true, shares, ...(note ? { note } : {}) });
     }],
 
     ['POST /api/smb/mount', async (_req, res, body) => {
       const server = requireSmbServer(res, body.host);
       if (!server) return;
       if (!passwordTypeOk(res, body)) return;
+
+      const state = stateStore.load();
+      let creds;
+      try {
+        creds = await resolveSmbCreds(server, body, state, secrets);
+      } catch (err) {
+        sendJson(res, 401, { error: err.message, code: 'AUTH_REQUIRED' });
+        return;
+      }
+
       const wasMounted = smb.list().some(
         (m) => m.host.toLowerCase() === server.host.toLowerCase() &&
           typeof body.share === 'string' && m.share.toLowerCase() === body.share.toLowerCase()
       );
+
       let mount;
       try {
         mount = await smb.mount({
           host: server.host,
           share: body.share,
-          user: body.user ?? server.user,
-          domain: body.domain ?? server.domain,
-          password: body.password
+          user: creds.user,
+          domain: creds.domain,
+          password: creds.password
         });
       } catch (err) {
-        sendSmbError(res, err);
+        sendSmbAuthError(res, err, creds.source);
         return;
       }
-      // Neue Zugangsdaten (ohne Passwort) nach erfolgreichem Einhängen merken.
-      let note;
-      if (!wasMounted && (body.user !== undefined || body.domain !== undefined)) {
-        try {
-          stateStore.save(updateSmbServer(stateStore.load(), server.host, {
-            user: body.user ?? server.user,
-            domain: body.domain ?? server.domain
-          }));
-        } catch (err) {
-          // Server parallel gelöscht: nichts zu merken. Sonst dem Nutzer Bescheid geben.
-          if (err?.code !== 'UNKNOWN_SERVER') note = 'Zugangsdaten konnten nicht gespeichert werden.';
-        }
-      }
+
+      const note = await afterSmbSuccess(body, server, creds, { memorize: !wasMounted });
       sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
     }],
 
     ['POST /api/smb/unmount', async (_req, res, body) => {
       try {
-        await smb.unmount({ host: body.host, share: body.share });
+        await smb.unmount({ host: body.host, share: body.share, lazy: Boolean(body.lazy) });
         sendJson(res, 200, { ok: true });
       } catch (err) {
         sendSmbError(res, err);
@@ -502,13 +748,14 @@ export function createApp(deps) {
         sendJson(res, 409, { error: 'Freigabe ist nicht eingehängt.', code: 'NOT_MOUNTED' });
         return;
       }
+      const openPath = mounted.linkPath ?? mounted.mountpoint;
       try {
         if (kind === 'code') {
-          await workspace.open(mounted.mountpoint, mode);
+          await workspace.open(openPath, mode);
         } else {
-          await launcher.openInFileManager(mounted.mountpoint);
+          await launcher.openInFileManager(openPath);
         }
-        sendJson(res, 200, { ok: true, path: mounted.mountpoint });
+        sendJson(res, 200, { ok: true, path: openPath });
       } catch (err) {
         sendJson(res, 500, { error: err.message });
       }

@@ -883,3 +883,24 @@ describe('buildSmbView favorites', () => {
     assert.deepEqual(view.servers[0].favorites, ['Filme']);
   });
 });
+
+// ---------------------------------------------------------------------------
+// buildSmbView hasPassword
+// ---------------------------------------------------------------------------
+
+describe('buildSmbView hasPassword', () => {
+  it('buildSmbView setzt hasPassword', () => {
+    const servers = [
+      { host: 'nas', user: 'max', domain: '', favorites: [] },
+      { host: 'other', user: '', domain: '', favorites: [] }
+    ];
+    const hasPassword = (host) => host.toLowerCase() === 'nas';
+    const view = buildSmbView(servers, [], () => [], () => false, hasPassword);
+    assert.equal(view.servers[0].hasPassword, true);
+    assert.equal(view.servers[1].hasPassword, false);
+    // Ohne hasPassword-Funktion: false
+    const view2 = buildSmbView(servers, [], () => []);
+    assert.equal(view2.servers[0].hasPassword, false);
+    assert.equal(view2.servers[1].hasPassword, false);
+  });
+});
