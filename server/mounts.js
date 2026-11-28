@@ -4,7 +4,7 @@ import { run as defaultRun } from './run.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath } from './state.js';
 
-function decodeOctalEscapes(str) {
+export function decodeOctalEscapes(str) {
   return str.replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
 }
 

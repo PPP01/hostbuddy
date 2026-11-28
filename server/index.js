@@ -11,7 +11,7 @@ import { createMounts } from './mounts.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
-import { createSmb, defaultProbe, gvfsDirFromEnv } from './smb.js';
+import { createSmb, defaultProbe } from './smb.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
 import { createWorkspace } from './workspace.js';
 
@@ -39,10 +39,15 @@ export function procMountsNotice(env = process.env) {
   return `Hinweis: SSM_PROC_MOUNTS aktiv – Mount-Zustand kommt aus ${file}, nicht aus /proc/mounts.\n`;
 }
 
-export function gvfsDirNotice(env = process.env) {
-  const dir = env.SSM_GVFS_DIR;
-  if (!dir) return '';
-  return `Hinweis: SSM_GVFS_DIR aktiv – SMB-Freigaben werden in ${dir} gesucht, nicht im gvfs-Ordner.\n`;
+export function cifsNotice(env = process.env) {
+  let out = '';
+  if (env.SSM_CIFS_HELPER) {
+    out += `Hinweis: SSM_CIFS_HELPER aktiv – CIFS-Helfer: ${env.SSM_CIFS_HELPER}.\n`;
+  }
+  if (env.SSM_CIFS_MOUNT_ROOT) {
+    out += `Hinweis: SSM_CIFS_MOUNT_ROOT aktiv – Mount-Baum: ${env.SSM_CIFS_MOUNT_ROOT}.\n`;
+  }
+  return out;
 }
 
 export function main() {
@@ -54,8 +59,8 @@ export function main() {
 
   const procNotice = procMountsNotice();
   if (procNotice) process.stderr.write(procNotice);
-  const gvfsNotice = gvfsDirNotice();
-  if (gvfsNotice) process.stderr.write(gvfsNotice);
+  const cifsHints = cifsNotice();
+  if (cifsHints) process.stderr.write(cifsHints);
 
   const cacheDir = path.join(home, '.cache', 'ssh-mounter');
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
@@ -140,7 +145,10 @@ export function main() {
 
     const launcher = createLauncher();
     const smb = createSmb({
-      gvfsDir: process.env.SSM_GVFS_DIR || gvfsDirFromEnv(),
+      base: mountsBase,
+      mountRoot: process.env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${process.getuid()}`,
+      readProcMounts: procMountsReader(),
+      helper: process.env.SSM_CIFS_HELPER || '/usr/local/sbin/ssm-cifs',
       probe: process.env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe
     });
     appHandler = createApp({

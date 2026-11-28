@@ -65,7 +65,7 @@ function makeHarness(overrides = {}) {
     },
     smb: {
       list: () => { smbCalls.push({ fn: 'list' }); return []; },
-      mount: async (a) => { smbCalls.push({ fn: 'mount', ...a }); return { host: a.host, share: a.share, mountpoint: `/g/${a.host}/${a.share}` }; },
+      mount: async (a) => { smbCalls.push({ fn: 'mount', ...a }); return { host: a.host, share: a.share, mountpoint: `/r/${a.host}/${a.share}`, linkPath: `/m/${a.host}-${a.share}` }; },
       unmount: async (a) => { smbCalls.push({ fn: 'unmount', ...a }); },
       listShares: async (a) => { smbCalls.push({ fn: 'listShares', ...a }); return ['daten']; },
       cachedShares: () => [],

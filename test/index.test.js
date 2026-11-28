@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { gvfsDirNotice, pathExists, procMountsNotice, procMountsReader } from '../server/index.js';
+import { cifsNotice, pathExists, procMountsNotice, procMountsReader } from '../server/index.js';
 
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {
@@ -224,19 +224,30 @@ describe('procMountsNotice', () => {
   });
 });
 
-describe('gvfsDirNotice', () => {
-  it('ist ohne SSM_GVFS_DIR leer', () => {
-    assert.equal(gvfsDirNotice({}), '');
+describe('cifsNotice', () => {
+  it('ist leer wenn keine CIFS-Variablen gesetzt sind', () => {
+    assert.equal(cifsNotice({}), '');
   });
 
-  it('behandelt einen leeren Wert wie nicht gesetzt', () => {
-    assert.equal(gvfsDirNotice({ SSM_GVFS_DIR: '' }), '');
-  });
-
-  it('nennt den umgelenkten Ordner', () => {
-    const msg = gvfsDirNotice({ SSM_GVFS_DIR: '/tmp/x/gvfs' });
-    assert.match(msg, /SSM_GVFS_DIR aktiv/);
-    assert.match(msg, /\/tmp\/x\/gvfs/);
+  it('nennt SSM_CIFS_HELPER wenn gesetzt', () => {
+    const msg = cifsNotice({ SSM_CIFS_HELPER: '/usr/local/sbin/ssm-cifs' });
+    assert.match(msg, /SSM_CIFS_HELPER/);
+    assert.match(msg, /\/usr\/local\/sbin\/ssm-cifs/);
     assert.ok(msg.endsWith('\n'));
+  });
+
+  it('nennt SSM_CIFS_MOUNT_ROOT wenn gesetzt', () => {
+    const msg = cifsNotice({ SSM_CIFS_MOUNT_ROOT: '/run/ssm-cifs/mnt/1000' });
+    assert.match(msg, /SSM_CIFS_MOUNT_ROOT/);
+    assert.match(msg, /\/run\/ssm-cifs\/mnt\/1000/);
+    assert.ok(msg.endsWith('\n'));
+  });
+
+  it('gibt eine Zeile je gesetzter Variable aus', () => {
+    const msg = cifsNotice({
+      SSM_CIFS_HELPER: '/tmp/h',
+      SSM_CIFS_MOUNT_ROOT: '/tmp/m'
+    });
+    assert.equal(msg.split('\n').filter(Boolean).length, 2);
   });
 });

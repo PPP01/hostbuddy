@@ -5,9 +5,6 @@ import {
   isValidShare,
   isValidCredField,
   isValidPassword,
-  buildMountUrl,
-  parseGvfsNames,
-  gvfsDirFromEnv,
 } from '../server/smb.js';
 
 describe('isValidHost', () => {
@@ -76,43 +73,5 @@ describe('isValidCredField und isValidPassword', () => {
     // isValidPassword: 254-Byte-Grenze
     assert.equal(isValidPassword('ä'.repeat(128)), false); // 256 Byte > 254
     assert.equal(isValidPassword('ä'.repeat(127)), true);  // 254 Byte = 254
-  });
-});
-
-describe('buildMountUrl', () => {
-  it('kodiert Benutzer und Freigabe', () => {
-    assert.equal(
-      buildMountUrl({ host: 'nashome.local', share: 'Meine Fotos', user: 'max mustermann' }),
-      'smb://max%20mustermann@nashome.local/Meine%20Fotos',
-    );
-  });
-  it('lässt den Benutzer ohne Angabe weg', () => {
-    assert.equal(buildMountUrl({ host: 'nashome.local', share: 'Filme' }), 'smb://nashome.local/Filme');
-  });
-  it('liefert ohne Freigabe die Server-URL', () => {
-    assert.equal(buildMountUrl({ host: 'nashome.local', user: 'max' }), 'smb://max@nashome.local');
-  });
-});
-
-describe('parseGvfsNames', () => {
-  it('liest nur gültige smb-share-Einträge', () => {
-    const a = 'smb-share:server=nashome.local,share=meine%20fotos';
-    const b = 'smb-share:server=nas,share=x,user=max';
-    assert.deepEqual(
-      parseGvfsNames([a, b, 'sftp:host=a', 'smb-share:server=a,share=%ZZ']),
-      [
-        { host: 'nashome.local', share: 'meine fotos', entry: a },
-        { host: 'nas', share: 'x', entry: b },
-      ],
-    );
-  });
-});
-
-describe('gvfsDirFromEnv', () => {
-  it('nutzt XDG_RUNTIME_DIR', () => {
-    assert.equal(gvfsDirFromEnv({ XDG_RUNTIME_DIR: '/run/user/7' }), '/run/user/7/gvfs');
-  });
-  it('fällt auf /run/user/<uid> zurück', () => {
-    assert.equal(gvfsDirFromEnv({}, 1000), '/run/user/1000/gvfs');
   });
 });
