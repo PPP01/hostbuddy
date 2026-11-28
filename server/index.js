@@ -12,6 +12,7 @@ import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
 import { createSmb, defaultProbe } from './smb.js';
+import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
 import { createWorkspace } from './workspace.js';
 
@@ -149,6 +150,7 @@ export function main() {
       mountRoot: process.env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${process.getuid()}`,
       readProcMounts: procMountsReader(),
       helper: process.env.SSM_CIFS_HELPER || '/usr/local/sbin/ssm-cifs',
+      run: defaultRun,
       probe: process.env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe
     });
     appHandler = createApp({

@@ -2,6 +2,7 @@ import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
 import { decodeOctalEscapes } from './mounts.js';
+import { run as defaultRun } from './run.js';
 
 // SMB-Freigaben über CIFS-Kernel-Mounts: Validierung, Parsing, Symlinks.
 // Host-, Freigaben- und Zugangsdatennamen gelangen in Befehle und Pfade –
@@ -183,8 +184,10 @@ export function defaultProbe(host, { port = 445, timeoutMs = 3000 } = {}) {
 
 // Sudo-Fehlermuster, die auf eine fehlende/falsche sudoers-Konfiguration
 // hinweisen (in dieser Reihenfolge nach mount-error-Mustern prüfen).
+// Schreibweise-unabhängig, damit »Sorry, user … is not allowed to execute …«
+// und »Sorry, try again.« erfasst werden.
 const SUDO_DENIED_RE =
-  /sudo: a password is required|is not allowed to run sudo|is not in the sudoers|no tty present|\bsorry\b/;
+  /sudo: a password is required|is not allowed|is not in the sudoers|no tty present|sorry/i;
 
 /**
  * Ordnet das Ergebnis eines Helfer-Aufrufs einem Fehlerobjekt zu.
@@ -257,7 +260,7 @@ function hasForeignMount(text, mountpoint) {
  * `base` = ~/mnt (Symlinks), `mountRoot` = /run/ssm-cifs/mnt/<uid>.
  */
 export function createSmb(deps = {}) {
-  const runFn = deps.run ?? (async () => ({ code: 0, stdout: '', stderr: '' }));
+  const runFn = deps.run ?? defaultRun;
   const base = deps.base ?? '';
   const mountRoot = (deps.mountRoot ?? '').replace(/\/+$/, '');
   const readProcMounts = deps.readProcMounts ?? (() => fs.readFileSync('/proc/mounts', 'utf8'));

@@ -317,6 +317,34 @@ describe('createSmb.mount', () => {
         (e) => e.code === 'NOT_INSTALLED' && e.message.includes('install-cifs')
       );
     } finally { c2(); }
+
+    // Echte sudo-Meldung »Sorry, user … is not allowed to execute …« → NOT_INSTALLED
+    const { smb: s3, cleanup: c3 } = setup({
+      runImpl: () => ({
+        code: 1, stdout: '',
+        stderr: "Sorry, user patric is not allowed to execute '/usr/local/sbin/ssm-cifs mount nas x' as root on host."
+      })
+    });
+    try {
+      await assert.rejects(
+        s3.mount({ host: 'nas', share: 'x' }),
+        (e) => e.code === 'NOT_INSTALLED' && e.message.includes('install-cifs')
+      );
+    } finally { c3(); }
+
+    // Echte sudo-Meldung »Sorry, try again.« → NOT_INSTALLED
+    const { smb: s4, cleanup: c4 } = setup({
+      runImpl: () => ({ code: 1, stdout: '', stderr: 'Sorry, try again.' })
+    });
+    try {
+      await assert.rejects(
+        s4.mount({ host: 'nas', share: 'x' }),
+        (e) => e.code === 'NOT_INSTALLED' && e.message.includes('install-cifs')
+      );
+    } finally { c4(); }
+
+    // sudo-Warnung (kein Muster) + mount error(13) → AUTH_*, nicht NOT_INSTALLED
+    // (wird im test »mount ordnet mount error(13) nach Quelle zu« abgedeckt)
   });
 
   it('mount meldet TIMEOUT bei Exit 124 und bei timedOut', async () => {
@@ -403,6 +431,36 @@ describe('createSmb.mount', () => {
       assert.equal(state.calls.length, 1);
     } finally {
       cleanup();
+    }
+  });
+
+  it('verwendet ohne injiziertes run den echten Prozess-Starter', async () => {
+    // createSmb ohne run-Option muss den echten run aus ./run.js verwenden.
+    // Ein nicht existierender Helfer liefert über sudo einen Fehler →
+    // Ergebnis ist NOT_INSTALLED oder MOUNT_FAILED,
+    // aber nie die no-op-Meldung »erscheint nicht in /proc/mounts«.
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smb-real-run-'));
+    try {
+      const smb = createSmb({
+        base: baseDir,
+        mountRoot: '/r',
+        readProcMounts: () => '',
+        probe: async () => true,
+        helper: '/usr/local/sbin/ssm-cifs-existiert-nicht'
+      });
+      await assert.rejects(
+        smb.mount({ host: 'nas', share: 'x' }),
+        (e) => {
+          // Darf NICHT »erscheint nach dem Einhängen nicht in /proc/mounts« sein
+          assert.ok(
+            !e.message.includes('erscheint nach dem Einhängen'),
+            `Fehlermeldung deutet auf no-op-Stub hin: ${e.message}`
+          );
+          return true;
+        }
+      );
+    } finally {
+      fs.rmSync(baseDir, { recursive: true });
     }
   });
 });
