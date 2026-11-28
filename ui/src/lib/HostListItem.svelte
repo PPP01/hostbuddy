@@ -38,7 +38,7 @@
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     {#if smbServer || host.kind === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{label ?? (smbServer ? (host.title ?? host.host) : host.alias)}</span>
-    {#if host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
+    {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
     {#if hasError}
       <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
     {/if}

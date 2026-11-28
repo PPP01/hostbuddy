@@ -2301,6 +2301,17 @@ describe('Dauerhafte Mounts', () => {
     }
   });
 
+  it('Passwort-Hinweis erkennt SMB-Freigabe ohne Beachtung der Schreibweise', async () => {
+    const smb = { list: () => [{ host: 'nas.local', share: 'FILME', mountpoint: '/g/x' }] };
+    const a = await setup({ smb });
+    try {
+      const res = await a.post('/api/persistent', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true, note: HINT });
+    } finally {
+      await a.h.stop();
+    }
+  });
+
   it('reicht den Hinweis des Dienstes durch und verbindet beide mit Leerzeichen', async () => {
     const a = await setup({ syncResult: { note: 'Dienst-Hinweis.' } });
     try {

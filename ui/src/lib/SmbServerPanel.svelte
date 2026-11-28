@@ -87,7 +87,7 @@
     </button>
     <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="name">{row.name}</span>
-    {#if row.host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
+    {#if row.host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
     <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
     {#if row.mounted && (row.host.linkPath || row.host.mountpoint)}
       <span class="mountpoint">Eingehängt unter <code>{row.host.linkPath ?? row.host.mountpoint}</code></span>

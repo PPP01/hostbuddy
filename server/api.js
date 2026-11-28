@@ -211,7 +211,7 @@ export function createApp(deps) {
   function isMountedNow(entry) {
     try {
       if (entry.kind === 'ssh') return mounts.list().some((m) => m.alias.toLowerCase() === entry.alias.toLowerCase());
-      return smb.list().some((m) => m.host.toLowerCase() === entry.host.toLowerCase() && m.share === entry.share);
+      return smb.list().some((m) => m.host.toLowerCase() === entry.host.toLowerCase() && m.share.toLowerCase() === entry.share.toLowerCase());
     } catch {
       return false;
     }

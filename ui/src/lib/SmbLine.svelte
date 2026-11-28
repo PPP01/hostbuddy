@@ -22,7 +22,7 @@
     {@render handle?.()}
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <strong class="alias">{label ?? host.title}</strong>
-    {#if host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
+    {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
     <span class="endpoint">{endpointLabel(host)}</span>
     <HostActions {host} {actions} {buttonStyle} />
   </div>
