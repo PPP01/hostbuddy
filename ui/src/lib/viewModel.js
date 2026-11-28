@@ -2,7 +2,9 @@
 
 export const NARROW_QUERY = '(max-width: 799px)';
 
-export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact' };
+export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 };
+
+export const RECENT_LIMITS = [5, 10, 15, 20];
 
 export const CODE_MODES = [
   { value: 'replace', label: 'Im ssh-mounter-Fenster ersetzen' },
@@ -215,71 +217,70 @@ export function parseSmbAlias(alias) {
   return { host: alias.slice(0, i), share: alias.slice(i + 1) };
 }
 
-export function smbEntries(smb) {
-  return smb.map((server) => ({
-    server,
-    hosts: server.shares.map((share) => ({
-      kind: 'smb',
-      alias: smbAlias(server.host, share.name),
-      host: server.host,
-      share: share.name,
-      title: `${server.host} / ${share.name}`,
-      hostName: server.host,
-      user: server.user || undefined,
-      mounted: share.mounted,
-      mountpoint: share.mountpoint,
-      linkPath: share.linkPath,
-      favorites: []
-    }))
-  }));
+// Pseudo-Host einer SMB-Freigabe; `share` sind die geladenen Daten (sonst Suche in server.shares).
+export function smbShareHost(server, name, share) {
+  const key = String(name).toLowerCase();
+  const data = share ?? (server.shares ?? []).find((s) => s.name.toLowerCase() === key);
+  return {
+    kind: 'smb',
+    alias: smbAlias(server.host, name),
+    host: server.host,
+    share: name,
+    title: `${server.host} / ${name}`,
+    hostName: server.host,
+    user: server.user || undefined,
+    mounted: Boolean(data?.mounted),
+    mountpoint: data?.mountpoint,
+    linkPath: data?.linkPath,
+    favorites: [],
+    pinned: (server.favorites ?? []).some((f) => f.toLowerCase() === key)
+  };
 }
 
-// Zeilen eines SMB-Servers: Favoriten ∪ eingehängte Freigaben ∪ (Browser offen) alle geladenen.
-export function smbServerRows(serverHost, smbData, { browserOpen = false } = {}) {
-  const data = (smbData ?? []).find((s) => s.host.toLowerCase() === String(serverHost.host).toLowerCase());
-  const shares = data?.shares ?? [];
-  const favorites = [...(serverHost.favorites ?? []), ...(data?.favorites ?? [])];
-  const favoriteKeys = new Set(favorites.map((n) => n.toLowerCase()));
-  const rows = new Map();
-  const add = (name, share) => {
-    const key = name.toLowerCase();
-    const row = rows.get(key);
-    if (row) {
-      if (share && !row.share) row.share = share;
-      return;
+// Pro Server: geladene Freigaben plus nicht geladene Favoriten (nicht eingehängt).
+export function smbEntries(smb) {
+  return smb.map((server) => {
+    const loaded = new Set(server.shares.map((s) => s.name.toLowerCase()));
+    const hosts = server.shares.map((share) => smbShareHost(server, share.name, share));
+    for (const name of server.favorites ?? []) {
+      if (loaded.has(name.toLowerCase())) continue;
+      loaded.add(name.toLowerCase());
+      hosts.push(smbShareHost(server, name));
     }
-    rows.set(key, { name, share });
-  };
-  for (const name of favorites) add(name, undefined);
+    return { server, hosts };
+  });
+}
+
+function findSmbData(smbData, host) {
+  return (smbData ?? []).find((s) => s.host.toLowerCase() === String(host).toLowerCase());
+}
+
+// Zeilen eines SMB-Servers: Favoriten (in Reihenfolge von favorites) ∪ eingehängte Freigaben ∪ (Browser offen) alle geladenen.
+export function smbServerRows(serverHost, smbData, { browserOpen = false } = {}) {
+  const data = findSmbData(smbData, serverHost.host);
+  if (!data) return [];
+  const shares = data.shares ?? [];
+  const favorites = data.favorites ?? [];
+  const favoriteKeys = new Set(favorites.map((n) => n.toLowerCase()));
+  const names = new Map();
+  for (const name of favorites) {
+    if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
   for (const share of shares) {
-    if (share.mounted || browserOpen) add(share.name, share);
+    if ((share.mounted || browserOpen) && !names.has(share.name.toLowerCase())) names.set(share.name.toLowerCase(), share.name);
   }
-  const result = [];
-  for (const [key, { name }] of rows) {
+  const rows = [];
+  for (const [key, name] of names) {
     const share = shares.find((s) => s.name.toLowerCase() === key);
-    const mounted = Boolean(share?.mounted);
-    const row = {
-      name,
-      favorite: favoriteKeys.has(key),
-      mounted,
-      host: {
-        kind: 'smb',
-        alias: smbAlias(serverHost.host, name),
-        host: serverHost.host,
-        share: name,
-        title: `${serverHost.host} / ${name}`,
-        hostName: serverHost.host,
-        user: serverHost.user || undefined,
-        mounted,
-        mountpoint: share?.mountpoint,
-        linkPath: share?.linkPath,
-        favorites: []
-      }
-    };
-    if (share?.mountpoint) row.mountpoint = share.mountpoint;
-    result.push(row);
+    const host = smbShareHost(data, name, share);
+    rows.push({ name, favorite: favoriteKeys.has(key), mounted: host.mounted, host, ...(share?.mountpoint ? { mountpoint: share.mountpoint } : {}) });
   }
-  return result.sort((a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de'));
+  const order = (r) => (r.favorite ? favorites.findIndex((f) => f.toLowerCase() === r.name.toLowerCase()) : Infinity);
+  return rows.sort((a, b) => {
+    if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+    if (a.favorite) return order(a) - order(b);
+    return Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de');
+  });
 }
 
 // Aufteilung der Panel-Zeilen, jede Freigabe in genau einer Liste: Favoriten, eingehängte Nicht-Favoriten, Browser.
@@ -292,8 +293,7 @@ export function smbPanelSections(rows) {
 }
 
 export function smbBrowserOpenByDefault(serverHost, smbData) {
-  const data = (smbData ?? []).find((s) => s.host.toLowerCase() === String(serverHost.host).toLowerCase());
-  const favorites = (serverHost.favorites?.length ?? 0) + (data?.favorites?.length ?? 0);
+  const favorites = findSmbData(smbData, serverHost.host)?.favorites?.length ?? 0;
   return favorites === 0 && (serverHost.mountedCount ?? 0) === 0;
 }
 
@@ -330,5 +330,95 @@ export function findEntry(groups, entries, alias) {
     const found = entry.hosts.find((h) => sameAlias(h.alias, alias));
     if (found) return found;
   }
-  return undefined;
+  // Nicht geladene Freigabe (z. B. aus dem Verlauf): Server bekannt, Freigabe nicht.
+  const parsed = parseSmbAlias(alias);
+  if (!parsed) return undefined;
+  const entry = entries.find((e) => e.server.host.toLowerCase() === parsed.host.toLowerCase());
+  return entry ? smbShareHost(entry.server, parsed.share) : undefined;
+}
+
+// --- Favoriten, Verlauf und Filter ---
+
+export function entryAlias(entry) {
+  return entry.kind === 'smb' ? smbAlias(entry.host, entry.share) : entry.alias;
+}
+
+export function entryFromAlias(alias) {
+  const smb = parseSmbAlias(alias);
+  return smb ? { kind: 'smb', host: smb.host, share: smb.share } : { kind: 'ssh', alias };
+}
+
+// Ergänzt je SMB-Server `favorites` aus den angehefteten SMB-Einträgen (in Reihenfolge von `pinned`).
+export function withPinnedShares(smbServers, pinned) {
+  return smbServers.map((server) => ({
+    ...server,
+    favorites: (pinned ?? [])
+      .filter((e) => e.kind === 'smb' && e.host.toLowerCase() === server.host.toLowerCase())
+      .map((e) => e.share)
+  }));
+}
+
+// Einträge zu Hosts auflösen; Unbekanntes und SMB-Server-Zeilen fallen weg.
+export function resolveEntries(entries, groups, smbServers) {
+  const result = [];
+  for (const entry of entries ?? []) {
+    if (entry.kind === 'smb') {
+      const server = findSmbData(smbServers, entry.host);
+      if (server) result.push({ entry, host: smbShareHost(server, entry.share) });
+    } else {
+      const host = findHostInGroups(groups, entry.alias);
+      if (host && !isSmbServer(host)) result.push({ entry, host });
+    }
+  }
+  return result;
+}
+
+export function matchesQuery(host, query, shareNames = []) {
+  const needle = String(query ?? '').trim().toLowerCase();
+  if (!needle) return true;
+  const fields = [host.alias, host.hostName, host.user, host.host, host.share, ...(isSmbServer(host) ? shareNames : [])];
+  return fields.some((f) => typeof f === 'string' && f.toLowerCase().includes(needle));
+}
+
+export function filterGroups(groups, query, smbServers) {
+  if (!String(query ?? '').trim()) return groups;
+  const result = [];
+  for (const group of groups) {
+    const hosts = group.hosts.filter((host) => {
+      const server = isSmbServer(host) ? findSmbData(smbServers, host.host) : undefined;
+      const shareNames = server ? [...(server.shares ?? []).map((s) => s.name), ...(server.favorites ?? [])] : [];
+      return matchesQuery(host, query, shareNames);
+    });
+    if (hosts.length > 0) result.push({ ...group, collapsed: false, hosts });
+  }
+  return result;
+}
+
+export const PINNED_ZONE = 'pinned';
+
+export function pinnedItems(rows) {
+  return rows.map(({ entry, host }) => ({ id: 'p:' + aliasKey(entryAlias(entry)), entry, host }));
+}
+
+// Sichtbare Einträge nehmen ihre Positionen in `all` in neuer Reihenfolge ein, ausgeblendete behalten ihre.
+export function reorderPinned(all, visibleOrdered) {
+  const visible = new Set(visibleOrdered.map((e) => aliasKey(entryAlias(e))));
+  const queue = [...visibleOrdered];
+  return all.map((e) => (visible.has(aliasKey(entryAlias(e))) ? queue.shift() : e));
+}
+
+export const TABS = [
+  { id: 'pinned', label: '★ Favoriten' },
+  { id: 'recent', label: '⟲ Zuletzt' },
+  { id: 'all', label: 'Alle' }
+];
+
+export function initialTab(stored, pinnedCount) {
+  if (TABS.some((t) => t.id === stored)) return stored;
+  return pinnedCount > 0 ? 'pinned' : 'all';
+}
+
+export function pinMenuItem(host, onToggle) {
+  if (isSmbServer(host)) return null;
+  return { label: host.pinned ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => onToggle() };
 }

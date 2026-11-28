@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, smbEntries, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, smbEntries, withPinnedShares, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -15,7 +15,7 @@
 
   const api = createApi();
 
-  let view = $state({ groups: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], pinned: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -73,8 +73,8 @@
     }
   });
 
-  const toEntries = (servers) => smbEntries(servers.map((s) => ({ ...s, shares: s.shares ?? [] })));
-  const smbServers = $derived(smb.map((s) => ({ ...s, shares: s.shares ?? [] })));
+  const toEntries = (servers, pinned) => smbEntries(withPinnedShares(servers.map((s) => ({ ...s, shares: s.shares ?? [] })), pinned));
+  const smbServers = $derived(withPinnedShares(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.pinned));
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -91,12 +91,14 @@
       serverCodeOpened = serverCodeOpened || Boolean(hostsData.codeOpened);
       view = {
         ...hostsData,
+        pinned: hostsData.pinned ?? [],
+        recent: hostsData.recent ?? [],
         codeOpened: view.codeOpened || serverCodeOpened,
         settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) }
       };
       keys = keysData;
       smb = smbData.servers ?? [];
-      if (selectedAlias && !findEntry(view.groups, toEntries(smb), selectedAlias)) selectedAlias = '';
+      if (selectedAlias && !findEntry(view.groups, toEntries(smb, view.pinned), selectedAlias)) selectedAlias = '';
       globalError = '';
     } catch (err) {
       globalError = err.message || 'Daten konnten nicht geladen werden.';
