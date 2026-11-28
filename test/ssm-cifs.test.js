@@ -18,32 +18,53 @@ function setup() {
   const bin = path.join(tmp, 'bin');
   const run = path.join(tmp, 'run');
   fs.mkdirSync(bin, { recursive: true });
-  fs.mkdirSync(run, { recursive: true });
+  fs.mkdirSync(run, { mode: 0o755, recursive: true });
 
-  // Gefaelschtes findmnt: Exit 0 mit Mountpunkt auf stdout wenn tmp/mounted existiert, sonst Exit 1.
+  // Gefaelschtes findmnt:
+  // - Liest optionale Ausgabe aus tmp/findmnt.out (Standard: der uebergebene -M-Pfad).
+  // - Bei -M "$TREE" (ohne -t): prueft tmp/rootmounted statt tmp/mounted.
+  // - Sonst: prueft tmp/mounted.
   // Protokolliert Argumente nach tmp/findmnt.args.
   const findmnt = [
     '#!/usr/bin/env bash',
     `MOUNTED=${q(path.join(tmp, 'mounted'))}`,
+    `ROOT_MOUNTED=${q(path.join(tmp, 'rootmounted'))}`,
+    `OUT_FILE=${q(path.join(tmp, 'findmnt.out'))}`,
     `ARGS=${q(path.join(tmp, 'findmnt.args'))}`,
     'printf "%s\\n" "$@" > "$ARGS"',
     'mp=""',
+    'has_t=0',
     'for ((i=1; i<=$#; i++)); do',
     '  if [ "${!i}" = "-M" ]; then',
     '    j=$((i+1))',
     '    mp="${!j}"',
     '  fi',
+    '  if [ "${!i}" = "-t" ]; then has_t=1; fi',
     'done',
+    '# Ohne -t und mit dem Baum-Wurzelpfad: Wurzel-Mountpunkt-Pruefung',
+    `tree_root=${q(path.join(tmp, 'run'))}`,
+    'if [ "$mp" = "$tree_root" ] && [ "$has_t" = "0" ]; then',
+    '  if [ -e "$ROOT_MOUNTED" ]; then',
+    '    echo "$mp"',
+    '    exit 0',
+    '  fi',
+    '  exit 1',
+    'fi',
+    '# Standard: Mountpunkt-Pruefung',
     'if [ -e "$MOUNTED" ]; then',
-    '  echo "$mp"',
+    '  if [ -f "$OUT_FILE" ]; then',
+    '    cat "$OUT_FILE"',
+    '  else',
+    '    echo "$mp"',
+    '  fi',
     '  exit 0',
     'fi',
     'exit 1',
     ''
   ].join('\n');
 
-  // Gefaelschtes mount: Argumente nach tmp/mount.args, Passwort von PASSWD_FD nach tmp/pw.seen,
-  // Umgebungsvariablen nach tmp/mount.env, Exit aus tmp/mount.exit oder 0.
+  // Gefaelschtes mount: Argumente und komplette Umgebung protokollieren.
+  // Passwort von PASSWD_FD nach tmp/pw.seen. Exit aus tmp/mount.exit oder 0.
   const mount = [
     '#!/usr/bin/env bash',
     `ARGS=${q(path.join(tmp, 'mount.args'))}`,
@@ -51,7 +72,10 @@ function setup() {
     `ENV_FILE=${q(path.join(tmp, 'mount.env'))}`,
     `EXIT_FILE=${q(path.join(tmp, 'mount.exit'))}`,
     'printf "%s\\n" "$@" > "$ARGS"',
-    '{ echo "PASSWD_FD=${PASSWD_FD:-}"; echo "LC_ALL=${LC_ALL:-}"; } > "$ENV_FILE"',
+    '# Komplette Umgebung und alle Argumente protokollieren',
+    'env > "$ENV_FILE"',
+    'printf "\\n--- ARGS ---\\n" >> "$ENV_FILE"',
+    'printf "%s\\n" "$@" >> "$ENV_FILE"',
     'if [ -n "${PASSWD_FD:-}" ]; then',
     '  IFS= read -r line <&"$PASSWD_FD"',
     '  printf "%s" "$line" > "$PW_SEEN"',
@@ -88,9 +112,15 @@ function setup() {
 
   // Gefaelschtes timeout: Verwirft -k <n> <m>, fuehrt den Rest aus.
   // Schreibt <m> nach tmp/timeout.args.
+  // Protokolliert komplette Umgebung und Argumente nach tmp/timeout.env.
   const timeout = [
     '#!/usr/bin/env bash',
     `TOUT_ARGS=${q(path.join(tmp, 'timeout.args'))}`,
+    `TOUT_ENV=${q(path.join(tmp, 'timeout.env'))}`,
+    '# Komplette Umgebung und alle Argumente protokollieren',
+    'env > "$TOUT_ENV"',
+    'printf "\\n--- ARGS ---\\n" >> "$TOUT_ENV"',
+    'printf "%s\\n" "$@" >> "$TOUT_ENV"',
     'shift  # -k',
     'shift  # <n>',
     'secs="$1"; shift  # <m>',
@@ -189,6 +219,8 @@ describe('ssm-cifs', () => {
       'patric\nWG\ngeheim\nmehr\n',
       // Dritte Zeile ohne abschliessenden Zeilenumbruch
       'patric\nWG\ngeheim',
+      // Vierte Zeile ohne Zeilenumbruch (muss trotzdem abgelehnt werden)
+      'patric\nWG\ngeheim\nX',
       // Passwort ueber 254 Byte
       'patric\n\n' + 'x'.repeat(255) + '\n',
       // Benutzer mit Komma
@@ -227,10 +259,17 @@ describe('ssm-cifs', () => {
     const pwSeen = t.readFile('pw.seen');
     assert.equal(pwSeen, 'geheim');
 
-    // mount.env pruefen
+    // mount.env: PASSWD_FD=3 und LC_ALL=C muessen in der Umgebung stehen
     const mountEnv = t.readFile('mount.env');
-    assert.match(mountEnv, /PASSWD_FD=3/);
-    assert.match(mountEnv, /LC_ALL=C/);
+    assert.match(mountEnv, /^PASSWD_FD=3$/m);
+    assert.match(mountEnv, /^LC_ALL=C$/m);
+
+    // Passwort darf nirgends in der Umgebung oder den Argumenten vorkommen (nur in pw.seen)
+    assert.doesNotMatch(mountEnv, /geheim/);
+
+    // Auch in timeout.env darf das Passwort nicht auftauchen
+    const timeoutEnv = t.readFile('timeout.env');
+    assert.doesNotMatch(timeoutEnv, /geheim/);
 
     // timeout.args pruefen
     const timeoutArgs = t.readFile('timeout.args');
@@ -238,11 +277,23 @@ describe('ssm-cifs', () => {
 
     // Mountpunkt existiert als Verzeichnis
     assert.equal(fs.statSync(mp).isDirectory(), true);
+  });
 
-    // Passwort darf nicht in Argumenten oder Umgebungsvariablen stehen (ausser PASSWD_FD-Zahl)
-    assert.doesNotMatch(mountArgs, /geheim/);
-    // PASSWD_FD enthaelt nur die Zahl 3
-    assert.doesNotMatch(mountEnv, /geheim/);
+  it('legt den Baum mit Modus 0755 an', () => {
+    const r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nWG\ngeheim\n');
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+
+    // Jede Komponente muss 0755 haben
+    for (const dir of [
+      t.run,
+      path.join(t.run, 'mnt'),
+      path.join(t.run, 'mnt', uid),
+      path.join(t.run, 'mnt', uid, 'nas'),
+      t.mp('nas', 'daten')
+    ]) {
+      const mode = fs.statSync(dir).mode & 0o777;
+      assert.equal(mode, 0o755, `Modus von ${dir} ist ${mode.toString(8)}, erwartet 755`);
+    }
   });
 
   it('lässt die Domain weg, wenn leer', () => {
@@ -264,9 +315,9 @@ describe('ssm-cifs', () => {
     // Optionsstring beginnt mit guest,username=guest,
     assert.match(mountArgs, /guest,username=guest,/);
 
-    // mount.env ohne PASSWD_FD
+    // mount.env ohne PASSWD_FD (darf leer oder nicht gesetzt sein)
     const mountEnv = t.readFile('mount.env');
-    assert.match(mountEnv, /PASSWD_FD=\n/);
+    assert.doesNotMatch(mountEnv, /^PASSWD_FD=\d/m);
 
     // pw.seen existiert nicht
     assert.equal(t.readFile('pw.seen'), null);
@@ -284,8 +335,9 @@ describe('ssm-cifs', () => {
 
   it('verweigert Symlink im Baum und belegten Mountpunkt', () => {
     // (a) Host-Ordner als Symlink
+    fs.mkdirSync(path.join(t.run, 'mnt'), { mode: 0o755 });
     const uidDir = path.join(t.run, 'mnt', uid);
-    fs.mkdirSync(uidDir, { recursive: true });
+    fs.mkdirSync(uidDir, { mode: 0o755 });
     const realTarget = path.join(t.tmp, 'real-target');
     fs.mkdirSync(realTarget, { recursive: true });
     fs.symlinkSync(realTarget, path.join(uidDir, 'nas'));
@@ -304,6 +356,13 @@ describe('ssm-cifs', () => {
     assert.equal(r.status, 3);
   });
 
+  it('verweigert Einhängen, wenn die Wurzel ein Mountpunkt ist', () => {
+    fs.writeFileSync(path.join(t.tmp, 'rootmounted'), '');
+    const r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nWG\ngeheim\n');
+    assert.equal(r.status, 3);
+    assert.equal(t.readFile('mount.args'), null);
+  });
+
   it('hängt nur bestätigte CIFS-Mounts aus', () => {
     const mp = t.mp('nas', 'daten');
 
@@ -312,8 +371,15 @@ describe('ssm-cifs', () => {
     assert.equal(r.status, 3);
     assert.equal(t.readFile('umount.args'), null);
 
-    // Mit tmp/mounted und vorhandenem Mountpunkt
-    fs.mkdirSync(mp, { recursive: true });
+    // Mit tmp/mounted und vorhandenem Mountpunkt (alle Komponenten mit 0755)
+    for (const dir of [
+      path.join(t.run, 'mnt'),
+      path.join(t.run, 'mnt', uid),
+      path.join(t.run, 'mnt', uid, 'nas'),
+      mp
+    ]) {
+      fs.mkdirSync(dir, { mode: 0o755 });
+    }
     fs.writeFileSync(path.join(t.tmp, 'mounted'), '');
 
     r = t.runHelper(['umount', 'nas', 'daten']);
@@ -339,8 +405,15 @@ describe('ssm-cifs', () => {
     assert.equal(fs.existsSync(mp), false);
     assert.equal(fs.existsSync(path.join(t.run, 'mnt', uid, 'nas')), false);
 
-    // Mit --lazy
-    fs.mkdirSync(t.mp('nas', 'daten2'), { recursive: true });
+    // Mit --lazy – Baum mit 0755 neu anlegen
+    for (const dir of [
+      path.join(t.run, 'mnt'),
+      path.join(t.run, 'mnt', uid),
+      path.join(t.run, 'mnt', uid, 'nas'),
+      t.mp('nas', 'daten2')
+    ]) {
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { mode: 0o755 });
+    }
     // Alte Dateien loeschen, damit neue geschrieben werden
     for (const f of ['umount.args', 'timeout.args', 'findmnt.args']) {
       const fp = path.join(t.tmp, f);
@@ -353,9 +426,35 @@ describe('ssm-cifs', () => {
     assert.match(lazyArgs, /-c\n-l\n-t\ncifs\n/);
   });
 
+  it('verweigert umount, wenn findmnt einen anderen Pfad liefert', () => {
+    const mp = t.mp('nas', 'daten');
+    for (const dir of [
+      path.join(t.run, 'mnt'),
+      path.join(t.run, 'mnt', uid),
+      path.join(t.run, 'mnt', uid, 'nas'),
+      mp
+    ]) {
+      fs.mkdirSync(dir, { mode: 0o755 });
+    }
+    fs.writeFileSync(path.join(t.tmp, 'mounted'), '');
+    // findmnt gibt einen anderen Pfad zurueck
+    fs.writeFileSync(path.join(t.tmp, 'findmnt.out'), '/some/other/path\n');
+
+    const r = t.runHelper(['umount', 'nas', 'daten']);
+    assert.equal(r.status, 3);
+    assert.equal(t.readFile('umount.args'), null);
+  });
+
   it('reicht busy durch', () => {
     const mp = t.mp('nas', 'daten');
-    fs.mkdirSync(mp, { recursive: true });
+    for (const dir of [
+      path.join(t.run, 'mnt'),
+      path.join(t.run, 'mnt', uid),
+      path.join(t.run, 'mnt', uid, 'nas'),
+      mp
+    ]) {
+      fs.mkdirSync(dir, { mode: 0o755 });
+    }
     fs.writeFileSync(path.join(t.tmp, 'mounted'), '');
     fs.writeFileSync(path.join(t.tmp, 'umount.exit'), '32');
 
@@ -372,6 +471,10 @@ describe('ssm-cifs', () => {
 
     // --probe mit zwei Zeilen
     r = t.runHelper(['--probe'], 'a\nb\n');
+    assert.equal(r.status, 2);
+
+    // --probe mit vierter Zeile ohne Zeilenumbruch
+    r = t.runHelper(['--probe'], 'a\nb\nc\nX');
     assert.equal(r.status, 2);
 
     // --version

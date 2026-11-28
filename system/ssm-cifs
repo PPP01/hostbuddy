@@ -96,8 +96,8 @@ if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
   IFS= read -r domain  || die "stdin: drei Zeilen erwartet" 2
   IFS= read -r pw      || die "stdin: drei Zeilen erwartet" 2
 
-  # Keine weitere Zeile erlaubt
-  if IFS= read -r extra; then
+  # Keine weitere Zeile erlaubt – auch nicht ohne abschließenden Zeilenumbruch
+  if IFS= read -r extra || [[ -n "${extra:-}" ]]; then
     die "stdin: genau drei Zeilen erwartet" 2
   fi
 
@@ -160,10 +160,12 @@ mp="$TREE/mnt/$SUDO_UID/$host/$share"
 
 # -- Mount --
 if [[ "$cmd" == "mount" ]]; then
-  # Baum anlegen
-  mkdir -p "$mp"
+  # Baum anlegen – jede Komponente einzeln mit 0755, damit umask 077 nicht greift
+  for dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host" "$mp"; do
+    [[ -d "$dir" ]] || install -d -m 0755 "$dir"
+  done
 
-  # Jede Komponente prüfen: Verzeichnis, kein Symlink, Eigentümer gleich EUID
+  # Jede Komponente prüfen: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755
   for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host" "$mp"; do
     if [[ -L "$check_dir" ]]; then
       die "Symlink im Baum: »$check_dir«" 3
@@ -175,10 +177,19 @@ if [[ "$cmd" == "mount" ]]; then
     if [[ "$owner" -ne $EUID ]]; then
       die "Falscher Eigentümer: »$check_dir«" 3
     fi
+    mode=$(stat -c %a "$check_dir")
+    if [[ "$mode" != "755" ]]; then
+      die "Falscher Modus $mode an »$check_dir«" 3
+    fi
   done
 
-  # Mountpunkt darf nicht bereits eingehängt sein
-  if findmnt -M "$mp" -t cifs -n -o TARGET >/dev/null 2>&1; then
+  # Wurzel darf kein Mountpunkt sein
+  if findmnt -M "$TREE" -n -o TARGET >/dev/null 2>&1; then
+    die "Wurzel ist Mountpunkt: »$TREE«" 3
+  fi
+
+  # Mountpunkt darf nicht bereits eingehängt sein (ohne Typeinschränkung)
+  if findmnt -M "$mp" -n -o TARGET >/dev/null 2>&1; then
     die "Bereits eingehängt: »$mp«" 3
   fi
 
@@ -230,10 +241,15 @@ if [[ "$cmd" == "umount" ]]; then
     if [[ "$owner" -ne $EUID ]]; then
       die "Falscher Eigentümer: »$check_dir«" 3
     fi
+    mode=$(stat -c %a "$check_dir")
+    if [[ "$mode" != "755" ]]; then
+      die "Falscher Modus $mode an »$check_dir«" 3
+    fi
   done
 
-  # Mountpunkt muss ein bestätigter CIFS-Mount sein
-  if ! findmnt -M "$mp" -t cifs -n -o TARGET >/dev/null 2>&1; then
+  # Mountpunkt muss ein bestätigter CIFS-Mount sein – Ausgabe muss genau dem Mountpunkt entsprechen
+  local_target=$(findmnt -M "$mp" -t cifs -n -o TARGET 2>/dev/null) || true
+  if [[ "$local_target" != "$mp" ]]; then
     die "Kein CIFS-Mount: »$mp«" 3
   fi
 
