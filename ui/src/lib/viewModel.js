@@ -233,7 +233,8 @@ export function smbShareHost(server, name, share) {
     mountpoint: data?.mountpoint,
     linkPath: data?.linkPath,
     favorites: [],
-    pinned: (server.favorites ?? []).some((f) => f.toLowerCase() === key)
+    pinned: (server.favorites ?? []).some((f) => f.toLowerCase() === key),
+    persistent: (server.persistentShares ?? []).some((f) => f.toLowerCase() === key)
   };
 }
 
@@ -348,13 +349,17 @@ export function entryFromAlias(alias) {
   return smb ? { kind: 'smb', host: smb.host, share: smb.share } : { kind: 'ssh', alias };
 }
 
-// Ergänzt je SMB-Server `favorites` aus den angehefteten SMB-Einträgen (in Reihenfolge von `pinned`).
-export function withPinnedShares(smbServers, pinned) {
+// Ergänzt je SMB-Server `favorites` aus den angehefteten SMB-Einträgen (in Reihenfolge von `pinned`)
+// und `persistentShares` aus den dauerhaft einzuhängenden SMB-Einträgen.
+export function withPinnedShares(smbServers, pinned, persistent = []) {
+  const sharesOf = (entries, server) =>
+    (entries ?? [])
+      .filter((e) => e.kind === 'smb' && e.host.toLowerCase() === server.host.toLowerCase())
+      .map((e) => e.share);
   return smbServers.map((server) => ({
     ...server,
-    favorites: (pinned ?? [])
-      .filter((e) => e.kind === 'smb' && e.host.toLowerCase() === server.host.toLowerCase())
-      .map((e) => e.share)
+    favorites: sharesOf(pinned, server),
+    persistentShares: sharesOf(persistent, server)
   }));
 }
 
@@ -421,4 +426,9 @@ export function initialTab(stored, pinnedCount) {
 export function pinMenuItem(host, onToggle) {
   if (isSmbServer(host)) return null;
   return { label: host.pinned ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => onToggle() };
+}
+
+export function persistMenuItem(host, onToggle) {
+  if (isSmbServer(host)) return null;
+  return { label: host.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen', onSelect: () => onToggle() };
 }

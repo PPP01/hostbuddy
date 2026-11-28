@@ -74,8 +74,20 @@
     >
       {row.favorite ? '★' : '☆'}
     </button>
+    <button
+      type="button"
+      class="star"
+      class:on={row.host.persistent}
+      title={row.host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
+      aria-label={`Dauerhaft: ${row.name}`}
+      aria-pressed={row.host.persistent}
+      onclick={() => actions.run(row.host.alias, 'persist', { persistent: !row.host.persistent, mounted: row.host.mounted })}
+    >
+      <span aria-hidden="true">⚓</span>
+    </button>
     <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="name">{row.name}</span>
+    {#if row.host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
     <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
     {#if row.mounted && (row.host.linkPath || row.host.mountpoint)}
       <span class="mountpoint">Eingehängt unter <code>{row.host.linkPath ?? row.host.mountpoint}</code></span>
@@ -339,5 +351,11 @@
   .empty {
     color: var(--muted);
     font-size: 0.9rem;
+  }
+
+  .persist-mark {
+    color: var(--accent);
+    font-size: 0.9rem;
+    flex-shrink: 0;
   }
 </style>

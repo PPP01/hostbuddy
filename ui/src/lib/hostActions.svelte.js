@@ -31,6 +31,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
 
   function call(alias, action, opts) {
     if (action === 'pin') return api.setPinned(entryFromAlias(alias), opts.pinned);
+    if (action === 'persist') return api.setPersistent(entryFromAlias(alias), opts.persistent);
     const smb = parseSmbAlias(alias);
     if (smb) return callSmb(smb, action, opts);
     switch (action) {
@@ -69,6 +70,27 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       return;
     }
 
+    // Dauerhaft-Schalter: erst die Markierung setzen, dann (nur beim Einschalten eines nicht
+    // eingehängten Eintrags) normal einhängen. Ausschalten hängt nie aus, Einschalten nie neu ein.
+    if (action === 'persist') {
+      states[key] = { ...EMPTY, busy: true };
+      let note = '';
+      try {
+        note = (await call(alias, action, opts))?.note ?? '';
+      } catch (err) {
+        states[key] = { ...EMPTY, error: err.message || 'Unbekannter Fehler', errorCode: err.code || '' };
+        return;
+      }
+      try {
+        await onRefresh();
+      } catch {
+        // Ein fehlgeschlagenes Neuladen ist kein Fehler der Aktion.
+      }
+      states[key] = { ...EMPTY, note };
+      if (opts.persistent && !opts.mounted) await run(alias, 'mount', { persistent: true, carryNote: note });
+      return;
+    }
+
     let callOpts = opts;
     if (action === 'code') {
       // `null` = abgebrochen, `undefined` = kein Modus; die Rückfrage läuft vor `busy`.
@@ -86,15 +108,15 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     try {
       if (action === 'code') onCodeOpenStarted?.();
       const res = await call(alias, action, callOpts);
-      states[key] = { ...EMPTY, busy: true, note: res?.note ?? '' };
+      states[key] = { ...EMPTY, busy: true, note: res?.note || opts.carryNote || '' };
     } catch (err) {
       if (action === 'code') onCodeOpenFailed?.();
       if (action === 'mount' && needsLogin(err)) {
         // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
         const smb = parseSmbAlias(alias);
-        states[key] = { ...EMPTY };
+        states[key] = { ...EMPTY, note: opts.carryNote ?? '' };
         const errorMsg = loginErrorText(err);
-        const base = { mode: 'auth', error: errorMsg };
+        const base = { mode: 'auth', error: errorMsg, ...(opts.persistent ? { persistent: true } : {}) };
         if (smb) {
           onLogin?.({ ...base, kind: 'smb', host: smb.host, share: smb.share });
         } else {

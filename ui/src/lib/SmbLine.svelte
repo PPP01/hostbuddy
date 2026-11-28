@@ -1,5 +1,5 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
 
@@ -9,6 +9,7 @@
     openContextMenu(event, [
       ...actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)),
       pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })),
       ...menuExtra
     ].filter(Boolean));
   }
@@ -21,6 +22,7 @@
     {@render handle?.()}
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <strong class="alias">{label ?? host.title}</strong>
+    {#if host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
     <span class="endpoint">{endpointLabel(host)}</span>
     <HostActions {host} {actions} {buttonStyle} />
   </div>
@@ -66,5 +68,11 @@
 
   .main :global(.host-actions) {
     margin-left: auto;
+  }
+
+  .persist-mark {
+    color: var(--accent);
+    font-size: 0.9rem;
+    flex-shrink: 0;
   }
 </style>

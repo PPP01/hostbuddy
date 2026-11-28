@@ -52,7 +52,8 @@ import {
   reorderPinned,
   TABS,
   initialTab,
-  pinMenuItem
+  pinMenuItem,
+  persistMenuItem
 } from '../ui/src/lib/viewModel.js';
 import { buildSmbView } from '../server/smb.js';
 
@@ -327,7 +328,7 @@ describe('SMB-Pseudo-Hosts', () => {
     assert.equal(entries[0].hosts.length, 2);
     assert.deepEqual(entries[0].hosts[0], {
       kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', title: 'nas / Filme',
-      hostName: 'nas', user: 'max', mounted: true, mountpoint: '/g/a', linkPath: undefined, favorites: [], pinned: false
+      hostName: 'nas', user: 'max', mounted: true, mountpoint: '/g/a', linkPath: undefined, favorites: [], pinned: false, persistent: false
     });
     assert.equal(entries[0].hosts[1].alias, 'nas/Musik');
     const anon = smbEntries([{ host: 'nas', user: '', shares: [{ name: 'A', mounted: false }] }]);
@@ -486,6 +487,25 @@ describe('Favoriten, Verlauf und Filter in der Ansicht', () => {
     assert.deepEqual(out[1].favorites, []);
   });
 
+  it('withPinnedShares ergänzt persistentShares, smbShareHost setzt persistent', () => {
+    const persistent = [
+      { kind: 'smb', host: 'NAS', share: 'filme' },
+      { kind: 'ssh', alias: 'x' },
+      { kind: 'smb', host: 'andere', share: 'Z' }
+    ];
+    const out = withPinnedShares([{ host: 'nas', shares: [] }, { host: 'leer', shares: [] }], [], persistent);
+    assert.deepEqual(out[0].persistentShares, ['filme']);
+    assert.deepEqual(out[1].persistentShares, []);
+    // Ohne dritten Parameter: leere Liste
+    assert.deepEqual(withPinnedShares([{ host: 'nas', shares: [] }], [])[0].persistentShares, []);
+    // Groß-/Kleinschreibung des Freigabenamens egal
+    assert.equal(smbShareHost(out[0], 'Filme').persistent, true);
+    assert.equal(smbShareHost(out[0], 'Musik').persistent, false);
+    assert.equal(smbShareHost({ host: 'nas', shares: [] }, 'Filme').persistent, false);
+    const [{ hosts }] = smbEntries([{ host: 'nas', favorites: ['Alt'], persistentShares: ['Alt'], shares: [{ name: 'Filme', mounted: true }] }]);
+    assert.deepEqual(hosts.map((h) => [h.alias, h.persistent]), [['nas/Filme', false], ['nas/Alt', true]]);
+  });
+
   it('smbEntries enthält nicht geladene Favoriten', () => {
     const [{ hosts }] = smbEntries([{ host: 'nas', favorites: ['Alt'], shares: [{ name: 'Filme', mounted: true }] }]);
     assert.deepEqual(hosts.map((h) => [h.alias, h.mounted, h.pinned]), [['nas/Filme', true, false], ['nas/Alt', false, true]]);
@@ -571,5 +591,16 @@ describe('Favoriten, Verlauf und Filter in der Ansicht', () => {
     set.onSelect();
     assert.equal(n, 1);
     assert.equal(pinMenuItem({ alias: 'a', pinned: true }, () => {}).label, '★ Als Favorit entfernen');
+  });
+
+  it('persistMenuItem: Labels und null für SMB-Server', () => {
+    assert.equal(persistMenuItem({ kind: 'smb-server' }, () => {}), null);
+    let n = 0;
+    const on = persistMenuItem({ alias: 'a', persistent: false }, () => n++);
+    assert.equal(on.label, '⚓ Dauerhaft einhängen');
+    on.onSelect();
+    assert.equal(n, 1);
+    assert.equal(persistMenuItem({ alias: 'a', persistent: true }, () => {}).label, '⚓ Nicht mehr dauerhaft');
+    assert.equal(persistMenuItem({ kind: 'smb', alias: 'nas/F' }, () => {}).label, '⚓ Dauerhaft einhängen');
   });
 });

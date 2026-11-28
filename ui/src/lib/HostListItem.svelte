@@ -1,5 +1,5 @@
 <script>
-  import { ACTIONS, actionMenuItems, hostActions, isSmbServer, pinMenuItem } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, hostActions, isSmbServer, pinMenuItem, persistMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
 
@@ -24,6 +24,7 @@
     openContextMenu(event, [
       ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
       pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })),
       ...menuExtra
     ].filter(Boolean));
   }
@@ -37,6 +38,7 @@
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     {#if smbServer || host.kind === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{label ?? (smbServer ? (host.title ?? host.host) : host.alias)}</span>
+    {#if host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
     {#if hasError}
       <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
     {/if}
@@ -126,5 +128,11 @@
   .toggle:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  .persist-mark {
+    color: var(--accent);
+    font-size: 0.9rem;
+    flex-shrink: 0;
   }
 </style>

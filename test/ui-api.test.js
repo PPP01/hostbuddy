@@ -114,6 +114,18 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[2].body), { host: 'nas', share: 'Filme', user: '', domain: '' });
   });
 
+  it('setPersistent sendet POST /api/persistent mit entry und persistent', async () => {
+    const { calls, api } = recorder();
+    const entry = { kind: 'ssh', alias: 'docker1' };
+    await api.setPersistent(entry, true);
+    assert.equal(calls[0].url, '/api/persistent');
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].headers['X-SSM'], '1');
+    assert.deepEqual(JSON.parse(calls[0].body), { entry, persistent: true });
+    await api.setPersistent({ kind: 'smb', host: 'nas', share: 'Filme' }, false);
+    assert.deepEqual(JSON.parse(calls[1].body), { entry: { kind: 'smb', host: 'nas', share: 'Filme' }, persistent: false });
+  });
+
   it('setPinned, setPinnedOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {
     const { calls, api } = recorder();
     const entry = { kind: 'smb', host: 'nas', share: 'Filme' };

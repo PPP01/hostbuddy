@@ -54,6 +54,7 @@ export function createApi(fetchImpl = fetch) {
     setGroupCollapsed: (name, collapsed) => request('/api/groups/collapse', 'POST', { name, collapsed }),
     setFavorite: (alias, path, favorite) => request('/api/favorites', 'POST', { alias, path, favorite }),
     setPinned: (entry, pinned) => request('/api/pinned', 'POST', { entry, pinned }),
+    setPersistent: (entry, persistent) => request('/api/persistent', 'POST', { entry, persistent }),
     setPinnedOrder: (entries) => request('/api/pinned/order', 'POST', { entries }),
     deleteRecent: (entry) => request('/api/recent/delete', 'POST', { entry }),
     clearRecent: () => request('/api/recent/delete', 'POST', { all: true }),

@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
 
   // request = { kind: 'smb'|'ssh', mode: 'auth'|'store', host|alias, share?,
-  //             user, domain, hasPassword, error } oder null (geschlossen).
+  //             user, domain, hasPassword, error, persistent? } oder null (geschlossen).
   // Das Passwort lebt nur hier im Zustand: es wird nach dem Absenden und beim Schließen gelöscht.
   let { request = null, onSubmit, onRemove, onCancel } = $props();
 
@@ -17,6 +17,8 @@
 
   const isSsh = $derived(request?.kind === 'ssh');
   const isStore = $derived(request?.mode === 'store');
+  // Dauerhafte Mounts brauchen das gespeicherte Passwort: Häkchen gesetzt und gesperrt.
+  const forceSave = $derived(request?.persistent === true);
 
   // Beim Öffnen (neue Anfrage) Felder vorbelegen; das Passwort startet immer leer.
   $effect(() => {
@@ -47,7 +49,7 @@
     }
     creds.password = password;
     // Im Modus auth ist save immer ein Boolean (Häkchen); im Modus store entfällt save.
-    if (!isStore) creds.save = Boolean(savePassword);
+    if (!isStore) creds.save = forceSave || Boolean(savePassword);
     password = '';
     submitting = true;
     attempted = true;
@@ -134,9 +136,17 @@
 
         {#if !isStore}
           <label class="checkbox">
-            <input type="checkbox" bind:checked={savePassword} disabled={submitting} />
+            <input
+              type="checkbox"
+              checked={forceSave || savePassword}
+              onchange={(e) => (savePassword = e.currentTarget.checked)}
+              disabled={submitting || forceSave}
+            />
             Im Schlüsselbund speichern
           </label>
+          {#if forceSave}
+            <p class="hint">Für dauerhafte Mounts nötig</p>
+          {/if}
         {/if}
 
         {#if shownError}

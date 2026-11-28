@@ -8,16 +8,18 @@ const { createHostActions } = await import('../ui/src/lib/hostActions.svelte.js'
 
 function makeApi() {
   const calls = [];
-  return {
+  const api = {
     calls,
     smbUnmount: (host, share, opts) => { calls.push({ fn: 'smbUnmount', host, share, opts }); return Promise.resolve({}); },
     smbMount: (host, share, creds) => { calls.push({ fn: 'smbMount', host, share, creds }); return Promise.resolve({}); },
     setPinned: (entry, pinned) => { calls.push({ fn: 'setPinned', entry, pinned }); return Promise.resolve({}); },
+    setPersistent: (entry, persistent) => { calls.push({ fn: 'setPersistent', entry, persistent }); return Promise.resolve(api.persistRes ?? { ok: true }); },
     smbOpen: (host, share, opts) => { calls.push({ fn: 'smbOpen', host, share, opts }); return Promise.resolve({}); },
     mount: (alias, creds) => { calls.push({ fn: 'mount', alias, creds }); return Promise.resolve({}); },
     unmount: (alias, lazy) => { calls.push({ fn: 'unmount', alias, lazy }); return Promise.resolve({}); },
     open: (alias, kind, opts) => { calls.push({ fn: 'open', alias, kind, opts }); return Promise.resolve({}); }
   };
+  return api;
 }
 
 describe('createHostActions', () => {
@@ -100,5 +102,90 @@ describe('createHostActions', () => {
     await ha2.run('meinserver', 'mount');
     assert.equal(logins2[0].error, 'Passwort falsch');
     assert.equal(logins2[0].mode, 'auth');
+  });
+
+  describe('persist', () => {
+    it('persist setzt Markierung und hängt nicht eingehängte Einträge danach ein', async () => {
+      const api = makeApi();
+      let refreshed = 0;
+      const ha = createHostActions(api, async () => { refreshed++; });
+      await ha.run('docker1', 'persist', { persistent: true, mounted: false });
+      assert.deepEqual(api.calls.map((c) => c.fn), ['setPersistent', 'mount']);
+      assert.deepEqual(api.calls[0].entry, { kind: 'ssh', alias: 'docker1' });
+      assert.equal(api.calls[0].persistent, true);
+      assert.equal(api.calls[1].alias, 'docker1');
+      assert.ok(refreshed >= 1);
+      assert.equal(ha.stateFor('docker1').busy, false);
+
+      const api2 = makeApi();
+      const ha2 = createHostActions(api2, async () => {});
+      await ha2.run('nas/Filme', 'persist', { persistent: true, mounted: false });
+      assert.deepEqual(api2.calls.map((c) => c.fn), ['setPersistent', 'smbMount']);
+      assert.deepEqual(api2.calls[0].entry, { kind: 'smb', host: 'nas', share: 'Filme' });
+    });
+
+    it('persist bei eingehängtem Eintrag hängt nicht ein und zeigt den Hinweis', async () => {
+      const api = makeApi();
+      api.persistRes = { ok: true, note: 'Hinweis A' };
+      const ha = createHostActions(api, async () => {});
+      await ha.run('docker1', 'persist', { persistent: true, mounted: true });
+      assert.deepEqual(api.calls.map((c) => c.fn), ['setPersistent']);
+      assert.equal(ha.stateFor('docker1').note, 'Hinweis A');
+      assert.equal(ha.stateFor('docker1').busy, false);
+    });
+
+    it('Hinweis aus persist bleibt nach dem Mount stehen, ein eigener Mount-Hinweis ersetzt ihn', async () => {
+      const api = makeApi();
+      api.persistRes = { ok: true, note: 'Hinweis A' };
+      const ha = createHostActions(api, async () => {});
+      await ha.run('docker1', 'persist', { persistent: true, mounted: false });
+      assert.equal(ha.stateFor('docker1').note, 'Hinweis A');
+
+      const api2 = makeApi();
+      api2.persistRes = { ok: true, note: 'Hinweis A' };
+      api2.mount = () => Promise.resolve({ note: 'Hinweis B' });
+      const ha2 = createHostActions(api2, async () => {});
+      await ha2.run('docker1', 'persist', { persistent: true, mounted: false });
+      assert.equal(ha2.stateFor('docker1').note, 'Hinweis B');
+    });
+
+    it('persist: false hängt nie ein und nie aus', async () => {
+      const api = makeApi();
+      const ha = createHostActions(api, async () => {});
+      await ha.run('docker1', 'persist', { persistent: false, mounted: false });
+      await ha.run('docker1', 'persist', { persistent: false, mounted: true });
+      assert.deepEqual(api.calls.map((c) => c.fn), ['setPersistent', 'setPersistent']);
+      assert.deepEqual(api.calls.map((c) => c.persistent), [false, false]);
+    });
+
+    it('Fehler bei setPersistent zeigt den Fehler und hängt nicht ein', async () => {
+      const api = makeApi();
+      api.setPersistent = () => Promise.reject(new Error('Dienst fehlt'));
+      const ha = createHostActions(api, async () => {});
+      await ha.run('docker1', 'persist', { persistent: true, mounted: false });
+      assert.deepEqual(api.calls, []);
+      assert.equal(ha.stateFor('docker1').error, 'Dienst fehlt');
+      assert.equal(ha.stateFor('docker1').busy, false);
+    });
+
+    it('Anmeldebedarf nach persist öffnet den Dialog mit persistent: true', async () => {
+      const authErr = new Error('Anmeldung erforderlich.');
+      authErr.code = 'AUTH_REQUIRED';
+      const api = makeApi();
+      api.mount = () => Promise.reject(authErr);
+      api.smbMount = () => Promise.reject(authErr);
+      const logins = [];
+      const ha = createHostActions(api, async () => {}, { onLogin: (req) => logins.push(req) });
+      await ha.run('docker1', 'persist', { persistent: true, mounted: false });
+      await ha.run('nas/Filme', 'persist', { persistent: true, mounted: false });
+      assert.deepEqual(logins, [
+        { kind: 'ssh', mode: 'auth', alias: 'docker1', error: '', persistent: true },
+        { kind: 'smb', mode: 'auth', host: 'nas', share: 'Filme', error: '', persistent: true }
+      ]);
+      assert.equal(ha.stateFor('docker1').busy, false);
+      // Normaler Mount ohne persistent trägt das Feld nicht
+      await ha.run('docker1', 'mount');
+      assert.equal('persistent' in logins[2], false);
+    });
   });
 });

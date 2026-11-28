@@ -15,7 +15,7 @@
 
   const api = createApi();
 
-  let view = $state({ groups: [], pinned: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], pinned: [], persistent: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -73,8 +73,8 @@
     }
   });
 
-  const toEntries = (servers, pinned) => smbEntries(withPinnedShares(servers.map((s) => ({ ...s, shares: s.shares ?? [] })), pinned));
-  const smbServers = $derived(withPinnedShares(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.pinned));
+  const toEntries = (servers, pinned, persistent) => smbEntries(withPinnedShares(servers.map((s) => ({ ...s, shares: s.shares ?? [] })), pinned, persistent));
+  const smbServers = $derived(withPinnedShares(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.pinned, view.persistent));
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -92,13 +92,14 @@
       view = {
         ...hostsData,
         pinned: hostsData.pinned ?? [],
+        persistent: hostsData.persistent ?? [],
         recent: hostsData.recent ?? [],
         codeOpened: view.codeOpened || serverCodeOpened,
         settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) }
       };
       keys = keysData;
       smb = smbData.servers ?? [];
-      if (selectedAlias && !findEntry(view.groups, toEntries(smb, view.pinned), selectedAlias)) selectedAlias = '';
+      if (selectedAlias && !findEntry(view.groups, toEntries(smb, view.pinned, view.persistent), selectedAlias)) selectedAlias = '';
       globalError = '';
     } catch (err) {
       globalError = err.message || 'Daten konnten nicht geladen werden.';
@@ -119,7 +120,8 @@
         user: req.user ?? server?.user ?? '',
         domain: req.domain ?? server?.domain ?? '',
         hasPassword: req.hasPassword ?? server?.hasPassword ?? false,
-        error: req.error || ''
+        error: req.error || '',
+        ...(req.persistent ? { persistent: true } : {})
       };
     }
     // SSH
@@ -128,7 +130,8 @@
       mode: req.mode,
       alias: req.alias,
       hasPassword: req.hasPassword ?? false,
-      error: req.error || ''
+      error: req.error || '',
+      ...(req.persistent ? { persistent: true } : {})
     };
   }
 

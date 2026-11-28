@@ -1,5 +1,5 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem, persistMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -22,7 +22,8 @@
   function hostMenu(event) {
     openContextMenu(event, [
       ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
-      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned }))
+      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted }))
     ].filter(Boolean));
   }
 </script>
@@ -58,6 +59,17 @@
         onclick={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })}
       >
         <span aria-hidden="true">{host.pinned ? '★' : '☆'}</span>
+      </button>
+      <button
+        type="button"
+        class="star"
+        class:on={host.persistent}
+        title={host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
+        aria-label={`Dauerhaft: ${host.title ?? host.alias}`}
+        aria-pressed={host.persistent}
+        onclick={() => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })}
+      >
+        <span aria-hidden="true">⚓</span>
       </button>
     </h2>
     <p class="endpoint">{endpointLabel(host)}</p>

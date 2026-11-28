@@ -1,5 +1,5 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem, smbEndpoint } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem, persistMenuItem, smbEndpoint } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -35,6 +35,7 @@
     openContextMenu(event, [
       ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
       pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })),
       ...menuExtra
     ].filter(Boolean));
   }
@@ -61,6 +62,7 @@
       </button>
     {:else}
       <strong class="alias">{label ?? host.alias}</strong>
+      {#if host.persistent}<span class="persist-mark" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
       <span class="endpoint">{endpointLabel(host)}</span>
       <HostActions {host} {actions} {buttonStyle} />
       <button
@@ -171,5 +173,11 @@
     color: var(--fg);
     cursor: pointer;
     font-size: 0.85rem;
+  }
+
+  .persist-mark {
+    color: var(--accent);
+    font-size: 0.9rem;
+    flex-shrink: 0;
   }
 </style>
