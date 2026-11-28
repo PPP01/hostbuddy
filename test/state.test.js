@@ -29,7 +29,14 @@ import {
   removeSmbServer,
   SMB_DEFAULT_GROUP,
   smbKey,
-  setSmbFavorite,
+  normalizePinned,
+  normalizeEntry,
+  entryKey,
+  setPinned,
+  setPinnedOrder,
+  recordRecent,
+  removeRecent,
+  clearRecent,
   migrateSmbGroups,
   passwordKey,
   setPasswordFlag,
@@ -56,17 +63,19 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/ssh-mounter/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
 
       const sample = {
         seeded: true,
         groups: ['Home', 'Docker'],
         hostGroup: { wrt: 'Home', docker1: 'Docker' },
         favorites: { docker1: ['/docker-data'] },
-        settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', mountedView: 'single' },
+        pinned: [],
+        recent: [],
+        settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', mountedView: 'single', recentLimit: 10 },
         collapsed: ['Home'],
         order: { Home: ['wrt'], '': ['x'] },
-        smb: [{ host: 'nas', user: 'max', domain: '', favorites: [] }],
+        smb: [{ host: 'nas', user: 'max', domain: '' }],
         smbGrouped: false,
         passwords: []
       };
@@ -75,7 +84,7 @@ describe('loadState & saveState', () => {
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -187,7 +196,7 @@ describe('Einstellungen und Zuklappen', () => {
       settings: { view: 'list', theme: 'blau', extra: 1 }, collapsed: [1, 'Home', 'Home']
     }, (p) => {
       const s = loadState(p);
-      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact' });
+      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 });
       assert.deepEqual(s.collapsed, ['Home']);
       assert.deepEqual(s.hostGroup, { ha: 'Home' });
     });
@@ -199,7 +208,7 @@ describe('Einstellungen und Zuklappen', () => {
 
   it('seedFromHints und pruneState behalten settings und collapsed', () => {
     const s0 = { seeded: false, groups: [], hostGroup: {}, favorites: { a: ['/x'] },
-      settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'add', mountedView: 'single' }, collapsed: [''] };
+      settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'add', mountedView: 'single', recentLimit: 10 }, collapsed: [''] };
     const s1 = pruneState(seedFromHints(s0, { a: 'G' }, ['a']), ['a']);
     assert.deepEqual(s1.settings, s0.settings);
     assert.deepEqual(s1.collapsed, ['']);
@@ -624,7 +633,7 @@ describe('Reihenfolge (order)', () => {
 });
 
 describe('smb', () => {
-  const NAS = { host: 'nas', user: '', domain: '', favorites: [] };
+  const NAS = { host: 'nas', user: '', domain: '' };
   const base = (extra = {}) => ({ seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, ...extra });
   const codeOf = (fn) => {
     try {
@@ -641,13 +650,13 @@ describe('smb', () => {
     fs.writeFileSync(p, JSON.stringify({ groups: [] }));
     assert.deepEqual(loadState(p).smb, []);
     fs.writeFileSync(p, JSON.stringify({ smb: [{ host: 'nashome.local', user: 'max' }, { host: 'NASHOME.local' }, { host: 'bad host' }, 5] }));
-    assert.deepEqual(loadState(p).smb, [{ host: 'nashome.local', user: 'max', domain: '', favorites: [] }]);
+    assert.deepEqual(loadState(p).smb, [{ host: 'nashome.local', user: 'max', domain: '' }]);
   });
 
   it('normalizeSmbServers ist robust gegen Nicht-Arrays und ungültige Felder', () => {
     assert.deepEqual(normalizeSmbServers(undefined), []);
     assert.deepEqual(normalizeSmbServers({ host: 'a' }), []);
-    assert.deepEqual(normalizeSmbServers([{ host: 'a', user: 'x;y', domain: 5 }]), [{ host: 'a', user: '', domain: '', favorites: [] }]);
+    assert.deepEqual(normalizeSmbServers([{ host: 'a', user: 'x;y', domain: 5 }]), [{ host: 'a', user: '', domain: '' }]);
   });
 
   it('Rundreise erhält smb und speichert kein Passwort', () => {
@@ -655,29 +664,29 @@ describe('smb', () => {
     const p = path.join(home, 'state.json');
     const state = addSmbServer(base(), { host: 'nas', user: 'max', domain: 'WG' });
     saveState(p, state);
-    assert.deepEqual(loadState(p).smb, [{ host: 'nas', user: 'max', domain: 'WG', favorites: [] }]);
+    assert.deepEqual(loadState(p).smb, [{ host: 'nas', user: 'max', domain: 'WG' }]);
     assert.ok(!/"password"\s*:/.test(fs.readFileSync(p, 'utf8')));
   });
 
   it('addSmbServer fügt hinzu, erkennt Duplikate und ungültige Werte', () => {
     const s = addSmbServer(base(), { host: 'nas', user: 'max', domain: '' });
-    assert.deepEqual(s.smb, [{ host: 'nas', user: 'max', domain: '', favorites: [] }]);
+    assert.deepEqual(s.smb, [{ host: 'nas', user: 'max', domain: '' }]);
     assert.equal(codeOf(() => addSmbServer(s, { host: 'NAS', user: '', domain: '' })), 'DUPLICATE');
     assert.equal(codeOf(() => addSmbServer(s, { host: 'a b', user: '', domain: '' })), 'INVALID');
     assert.equal(codeOf(() => addSmbServer(s, { host: 'x', user: 'a;b', domain: '' })), 'INVALID');
   });
 
   it('updateSmbServer ändert nur die genannte Zeile', () => {
-    const s = base({ smb: [NAS, { host: 'zwei', user: 'u', domain: 'd', favorites: [] }] });
+    const s = base({ smb: [NAS, { host: 'zwei', user: 'u', domain: 'd' }] });
     const r = updateSmbServer(s, 'NAS', { user: 'neu', domain: 'WG' });
-    assert.deepEqual(r.smb, [{ host: 'nas', user: 'neu', domain: 'WG', favorites: [] }, { host: 'zwei', user: 'u', domain: 'd', favorites: [] }]);
+    assert.deepEqual(r.smb, [{ host: 'nas', user: 'neu', domain: 'WG' }, { host: 'zwei', user: 'u', domain: 'd' }]);
     assert.equal(codeOf(() => updateSmbServer(s, 'unbekannt', { user: '', domain: '' })), 'UNKNOWN_SERVER');
     assert.equal(codeOf(() => updateSmbServer(s, 'nas', { user: 'a/b', domain: '' })), 'INVALID');
   });
 
   it('removeSmbServer entfernt und meldet unbekannte Server', () => {
     const s = base({ smb: [NAS, { host: 'zwei', user: '', domain: '' }] });
-    assert.deepEqual(removeSmbServer(s, 'NAS').smb, [{ host: 'zwei', user: '', domain: '', favorites: [] }]);
+    assert.deepEqual(removeSmbServer(s, 'NAS').smb, [{ host: 'zwei', user: '', domain: '' }]);
     assert.equal(codeOf(() => removeSmbServer(s, 'x')), 'UNKNOWN_SERVER');
   });
 
@@ -702,7 +711,7 @@ describe('smb', () => {
 });
 
 describe('smb als Server', () => {
-  const NAS = { host: 'nas.local', user: '', domain: '', favorites: [] };
+  const NAS = { host: 'nas.local', user: '', domain: '' };
   const base = (extra = {}) => ({ seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, ...extra });
   const codeOf = (fn) => {
     try {
@@ -712,17 +721,16 @@ describe('smb als Server', () => {
     }
     return undefined;
   };
-  const smbHost = (host) => ({ kind: 'smb-server', alias: smbKey(host), host, hostName: host, mounted: false, mountedCount: 0, favorites: [] });
+  const smbHost = (host) => ({ kind: 'smb-server', alias: smbKey(host), host, hostName: host, mounted: false, mountedCount: 0 });
 
   it('smbKey und SMB_DEFAULT_GROUP', () => {
     assert.equal(smbKey('NAS.local'), 'smb:nas.local');
     assert.equal(SMB_DEFAULT_GROUP, 'Samba');
   });
 
-  it('normalizeSmbServers bereinigt favorites', () => {
-    const out = normalizeSmbServers([{ host: 'nas', favorites: ['Filme', 'filme', 'a/b', 5, 'Aaa'] }, { host: 'zwei' }]);
-    assert.deepEqual(out[0].favorites, ['Aaa', 'Filme']);
-    assert.deepEqual(out[1].favorites, []);
+  it('normalizeSmbServers entfernt das Feld favorites', () => {
+    const out = normalizeSmbServers([{ host: 'nas', favorites: ['Filme'] }]);
+    assert.deepEqual(out, [{ host: 'nas', user: '', domain: '' }]);
   });
 
   it('loadState übernimmt smbGrouped nur bei true', () => {
@@ -747,34 +755,20 @@ describe('smb als Server', () => {
     assert.deepEqual(v.groups, ['X']);
   });
 
-  it('removeSmbServer entfernt hostGroup- und order-Schlüssel; updateSmbServer behält favorites', () => {
+  it('removeSmbServer entfernt hostGroup- und order-Schlüssel; entfernt Einträge des Servers aus pinned und recent', () => {
     const s = base({
       groups: ['Samba'],
       hostGroup: { 'smb:nas.local': 'Samba', 'smb:zwei': 'Samba' },
       order: { Samba: ['smb:nas.local', 'smb:zwei'], '': ['SMB:NAS.local'] },
-      smb: [{ ...NAS, favorites: ['Filme'] }, { host: 'zwei', user: '', domain: '', favorites: [] }]
+      smb: [NAS, { host: 'zwei', user: '', domain: '' }],
+      pinned: [{ kind: 'smb', host: 'NAS.local', share: 'Filme' }, { kind: 'smb', host: 'zwei', share: 'a' }, { kind: 'ssh', alias: 'h' }],
+      recent: [{ kind: 'smb', host: 'nas.local', share: 'x', at: '2026-01-01T00:00:00Z' }, { kind: 'ssh', alias: 'h', at: '2026-01-01T00:00:00Z' }]
     });
     const r = removeSmbServer(s, 'NAS.local');
     assert.deepEqual(r.hostGroup, { 'smb:zwei': 'Samba' });
     assert.deepEqual(r.order, { Samba: ['smb:zwei'] });
-    assert.deepEqual(updateSmbServer(s, 'nas.local', { user: 'u', domain: '' }).smb[0].favorites, ['Filme']);
-  });
-
-  it('setSmbFavorite', () => {
-    const s = base({ smb: [NAS] });
-    const a = setSmbFavorite(s, 'NAS.local', 'Filme', true);
-    assert.deepEqual(a.smb[0].favorites, ['Filme']);
-    assert.deepEqual(setSmbFavorite(a, 'nas.local', 'filme', true).smb[0].favorites, ['Filme']);
-    assert.deepEqual(setSmbFavorite(a, 'nas.local', 'FILME', false).smb[0].favorites, []);
-    assert.equal(codeOf(() => setSmbFavorite(s, 'x', 'Filme', true)), 'UNKNOWN_SERVER');
-    assert.equal(codeOf(() => setSmbFavorite(s, 'nas.local', 'a/b', true)), 'INVALID');
-    assert.equal(codeOf(() => setSmbFavorite(s, 'nas.local', 'Filme', 'ja')), 'INVALID');
-  });
-
-  it('setSmbFavorite liefert Favoriten sofort sortiert', () => {
-    const s = base({ smb: [NAS] });
-    const a = setSmbFavorite(setSmbFavorite(s, 'nas.local', 'Zeta', true), 'nas.local', 'Alpha', true);
-    assert.deepEqual(a.smb[0].favorites, ['Alpha', 'Zeta']);
+    assert.deepEqual(r.pinned, [{ kind: 'smb', host: 'zwei', share: 'a' }, { kind: 'ssh', alias: 'h' }]);
+    assert.deepEqual(r.recent.map((e) => e.kind), ['ssh']);
   });
 
   it('Einstellung mountedView', () => {
@@ -785,7 +779,7 @@ describe('smb als Server', () => {
   });
 
   it('migrateSmbGroups', () => {
-    const two = base({ smb: [NAS, { host: 'zwei', user: '', domain: '', favorites: [] }] });
+    const two = base({ smb: [NAS, { host: 'zwei', user: '', domain: '' }] });
     const m = migrateSmbGroups(two);
     assert.equal(m.smbGrouped, true);
     assert.deepEqual(m.groups, ['Samba']);
@@ -847,9 +841,10 @@ describe('smb als Server', () => {
     assert.deepEqual(r.order.Docker, ['smb:nas.local']);
   });
 
-  it('Mutationen erhalten favorites und smbGrouped', () => {
-    const fav = { host: 'nas.local', user: '', domain: '', favorites: ['Filme'] };
-    const s = base({ groups: ['A'], hostGroup: { h: 'A' }, smb: [fav], smbGrouped: true });
+  it('Mutationen erhalten pinned, recent und smbGrouped', () => {
+    const pinned = [{ kind: 'smb', host: 'nas.local', share: 'Filme' }, { kind: 'ssh', alias: 'h' }];
+    const recent = [{ kind: 'ssh', alias: 'h', at: '2026-01-01T00:00:00Z' }];
+    const s = base({ groups: ['A'], hostGroup: { h: 'A' }, smb: [NAS], pinned, recent, smbGrouped: true });
     const results = {
       createGroup: createGroup(s, 'B'),
       renameGroup: renameGroup(s, 'A', 'C'),
@@ -864,7 +859,8 @@ describe('smb als Server', () => {
       updateSmbServer: updateSmbServer(s, 'nas.local', { user: 'u' })
     };
     for (const [name, result] of Object.entries(results)) {
-      assert.deepEqual(result.smb[0].favorites, ['Filme'], name);
+      assert.deepEqual(result.pinned, pinned, name);
+      assert.deepEqual(result.recent, recent, name);
       assert.equal(result.smbGrouped, true, name);
     }
   });
@@ -907,7 +903,7 @@ describe('Merkzeichen (passwords)', () => {
   });
 
   it('pruneState behält nur bekannte Schlüssel', () => {
-    const NAS = { host: 'nas', user: '', domain: '', favorites: [] };
+    const NAS = { host: 'nas', user: '', domain: '' };
     const s = baseState({
       smb: [NAS],
       passwords: ['smb:nas', 'smb:weg', 'docker1', 'gone']
@@ -918,7 +914,7 @@ describe('Merkzeichen (passwords)', () => {
   });
 
   it('removeSmbServer entfernt das Merkzeichen', () => {
-    const NAS = { host: 'nas', user: '', domain: '', favorites: [] };
+    const NAS = { host: 'nas', user: '', domain: '' };
     const s = baseState({
       smb: [NAS],
       passwords: ['smb:nas', 'docker1']
@@ -930,7 +926,7 @@ describe('Merkzeichen (passwords)', () => {
 
   it('buildView setzt hasPassword', () => {
     const hosts = [{ alias: 'docker1', sourceFile: 'c' }, { alias: 'web', sourceFile: 'c' }];
-    const smbHosts = [{ kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: false, mountedCount: 0, favorites: [] }];
+    const smbHosts = [{ kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: false, mountedCount: 0 }];
     const s = baseState({
       groups: ['Samba'],
       hostGroup: { 'smb:nas': 'Samba' },
@@ -946,5 +942,139 @@ describe('Merkzeichen (passwords)', () => {
     // SMB-Server nas hat Passwort
     const sambaGroup = view.groups.find((g) => g.name === 'Samba');
     assert.equal(sambaGroup.hosts[0].hasPassword, true);
+  });
+});
+
+describe('Favoritenliste und Verlauf', () => {
+  const base = (extra = {}) => ({ seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], recent: [], settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, ...extra });
+  const codeOf = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      return err.code;
+    }
+    return undefined;
+  };
+  const ssh = (alias) => ({ kind: 'ssh', alias });
+  const smb = (host, share) => ({ kind: 'smb', host, share });
+  const at = (n) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+  const writeState = (obj) => {
+    const { home } = makeTempHome();
+    const p = path.join(home, 'state.json');
+    fs.writeFileSync(p, JSON.stringify(obj));
+    return p;
+  };
+
+  it('entryKey und normalizeEntry', () => {
+    assert.equal(entryKey(ssh('Web')), 'ssh:web');
+    assert.equal(entryKey(smb('NAS', 'Filme')), 'smb:nas/filme');
+    assert.equal(normalizeEntry(ssh('a/b')), null);
+    assert.equal(normalizeEntry(ssh('__proto__')), null);
+    assert.equal(normalizeEntry(ssh('a\nb')), null);
+    assert.equal(normalizeEntry(ssh('')), null);
+    assert.equal(normalizeEntry(ssh('x'.repeat(256))), null);
+    assert.deepEqual(normalizeEntry({ kind: 'ssh', alias: 'a', extra: 1 }), ssh('a'));
+  });
+
+  it('normalizePinned verwirft Ungültiges und Doppelte ohne Schreibweise', () => {
+    assert.deepEqual(normalizePinned([ssh('a'), ssh('A'), smb('nas', 'a/b'), { kind: 'x' }]), [ssh('a')]);
+  });
+
+  it('setPinned setzt ans Ende und entfernt', () => {
+    let s = setPinned(base(), ssh('web'), true);
+    s = setPinned(s, smb('nas', 'Filme'), true);
+    assert.deepEqual(s.pinned, [ssh('web'), smb('nas', 'Filme')]);
+    assert.equal(setPinned(s, smb('NAS', 'filme'), true).pinned.length, 2);
+    assert.deepEqual(setPinned(s, smb('NAS', 'FILME'), false).pinned, [ssh('web')]);
+    assert.equal(codeOf(() => setPinned(s, smb('nas', 'a/b'), true)), 'INVALID');
+    assert.equal(codeOf(() => setPinned(s, ssh('web'), 'ja')), 'INVALID');
+  });
+
+  it('setPinnedOrder verlangt dieselbe Menge', () => {
+    const s = base({ pinned: [ssh('a'), smb('nas', 'Filme'), ssh('b')] });
+    const r = setPinnedOrder(s, [ssh('B'), smb('NAS', 'filme'), ssh('a')]);
+    assert.deepEqual(r.pinned, [ssh('b'), smb('nas', 'Filme'), ssh('a')]);
+    assert.equal(codeOf(() => setPinnedOrder(s, [ssh('a'), ssh('b')])), 'PINNED_STALE');
+    assert.equal(codeOf(() => setPinnedOrder(s, [ssh('a'), ssh('b'), ssh('c'), smb('nas', 'Filme')])), 'PINNED_STALE');
+    assert.equal(codeOf(() => setPinnedOrder(s, [ssh('a'), ssh('a'), ssh('b')])), 'PINNED_STALE');
+  });
+
+  it('recordRecent stellt nach vorn, entfernt Doppelte und kürzt', () => {
+    let s = base({ settings: { ...DEFAULT_SETTINGS, recentLimit: 5 } });
+    for (let i = 1; i <= 6; i++) s = recordRecent(s, ssh(`h${i}`), at(i));
+    assert.equal(s.recent.length, 5);
+    assert.equal(s.recent[0].alias, 'h6');
+    assert.equal(s.recent[4].alias, 'h2');
+    s = recordRecent(s, ssh('H2'), at(10));
+    assert.equal(s.recent.length, 5);
+    assert.deepEqual(s.recent[0], { ...ssh('H2'), at: at(10) });
+  });
+
+  it('removeRecent und clearRecent', () => {
+    let s = recordRecent(recordRecent(base(), ssh('a'), at(1)), smb('nas', 'x'), at(2));
+    s = removeRecent(s, smb('NAS', 'X'));
+    assert.deepEqual(s.recent.map((e) => e.alias), ['a']);
+    assert.deepEqual(clearRecent(s).recent, []);
+  });
+
+  it('setSettings recentLimit kürzt recent sofort', () => {
+    let s = base();
+    for (let i = 1; i <= 10; i++) s = recordRecent(s, ssh(`h${i}`), at(i));
+    assert.equal(s.recent.length, 10);
+    assert.equal(setSettings(s, { recentLimit: 5 }).recent.length, 5);
+    assert.equal(codeOf(() => setSettings(s, { recentLimit: 7 })), 'INVALID');
+    assert.equal(normalizeSettings({}).recentLimit, 10);
+  });
+
+  it('normalizeRecent verlangt gültiges at', async () => {
+    const { normalizeRecent } = await import('../server/state.js');
+    const out = normalizeRecent([{ ...ssh('a'), at: 'kaputt' }, { ...ssh('b'), at: at(1) }, ssh('c')], 10);
+    assert.deepEqual(out, [{ ...ssh('b'), at: at(1) }]);
+  });
+
+  it('loadState migriert smb[].favorites nach pinned', () => {
+    const p = writeState({ smb: [{ host: 'b', favorites: ['Z', 'A'] }, { host: 'a', favorites: ['M'] }] });
+    const s = loadState(p);
+    assert.deepEqual(s.pinned, [smb('b', 'A'), smb('b', 'Z'), smb('a', 'M')]);
+    assert.equal('favorites' in s.smb[0], false);
+  });
+
+  it('loadState mit pinned ignoriert Reste in smb[].favorites', () => {
+    const p = writeState({ pinned: [ssh('x')], smb: [{ host: 'b', favorites: ['Z'] }] });
+    assert.deepEqual(loadState(p).pinned, [ssh('x')]);
+  });
+
+  it('migrateStateFile schreibt eine Datei ohne pinned einmalig neu', () => {
+    const p = writeState({ favorites: {}, settings: { codeOpen: 'replace' }, smb: [{ host: 'b', favorites: ['Z'] }] });
+    assert.equal(migrateStateFile(p), true);
+    const written = JSON.parse(fs.readFileSync(p, 'utf8'));
+    assert.deepEqual(written.pinned, [smb('b', 'Z')]);
+    assert.equal(migrateStateFile(p), false);
+  });
+
+  it('pruneState entfernt Einträge unbekannter Aliase und Server aus pinned und recent', () => {
+    const s = base({
+      smb: [{ host: 'nas', user: '', domain: '' }],
+      pinned: [ssh('h'), ssh('weg'), smb('NAS', 'a'), smb('fremd', 'a')],
+      recent: [{ ...ssh('H'), at: at(1) }, { ...ssh('weg'), at: at(2) }, { ...smb('nas', 'a'), at: at(3) }, { ...smb('fremd', 'a'), at: at(4) }]
+    });
+    const r = pruneState(s, ['h']);
+    assert.deepEqual(r.pinned, [ssh('h'), smb('NAS', 'a')]);
+    assert.deepEqual(r.recent.map(entryKey), ['ssh:h', 'smb:nas/a']);
+  });
+
+  it('carry erhält pinned und recent', () => {
+    const s = base({ pinned: [ssh('h')], recent: [{ ...ssh('h'), at: at(1) }] });
+    const r = createGroup(s, 'G');
+    assert.deepEqual(r.pinned, [ssh('h')]);
+    assert.deepEqual(r.recent, [{ ...ssh('h'), at: at(1) }]);
+  });
+
+  it('buildView setzt pinned an SSH-Hosts', () => {
+    const s = base({ pinned: [ssh('WEB'), smb('nas', 'a')] });
+    const view = buildView([{ alias: 'web', hostName: 'w' }, { alias: 'db', hostName: 'd' }], s, []);
+    const hosts = view.groups.flatMap((g) => g.hosts);
+    assert.equal(hosts.find((h) => h.alias === 'web').pinned, true);
+    assert.equal(hosts.find((h) => h.alias === 'db').pinned, false);
   });
 });

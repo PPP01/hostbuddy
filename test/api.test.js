@@ -952,7 +952,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', mountedView: 'compact' }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], pinned: [], recent: [] };
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();
@@ -1155,7 +1155,7 @@ describe('SMB-Routen', () => {
       assert.equal(JSON.parse(text).ok, true);
       assert.ok(!text.includes('geheim-pw'));
       assert.ok(!/"password"\s*:/.test(text));
-      assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'neu', domain: 'WG', favorites: [] }]);
+      assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'neu', domain: 'WG' }]);
       assert.ok(!JSON.stringify(h.getState()).includes('geheim-pw'));
       assert.ok(!/"password"\s*:/.test(JSON.stringify(h.getState())));
       assert.equal(h.smbCalls.find((c) => c.fn === 'mount').password, 'geheim-pw');
@@ -1296,7 +1296,7 @@ describe('SMB-Routen', () => {
   it('mount nur mit domain behält den gespeicherten Benutzer', async () => {
     await withHarness({}, async ({ h, post }) => {
       await post('/api/smb/mount', { host: 'nas', share: 'daten', domain: 'NEU' });
-      assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'alt', domain: 'NEU', favorites: [] }]);
+      assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'alt', domain: 'NEU' }]);
     });
   });
 
@@ -1345,7 +1345,7 @@ describe('JSON-Fehlertext', () => {
 });
 
 describe('SMB-Server in der Serverliste', () => {
-  const NAS = { host: 'nas.local', user: '', domain: '', favorites: [] };
+  const NAS = { host: 'nas.local', user: '', domain: '' };
   const state = (extra = {}) => ({
     seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {}, smb: [NAS], ...extra
   });
@@ -1372,7 +1372,7 @@ describe('SMB-Server in der Serverliste', () => {
       const view = await (await get('/api/hosts')).json();
       assert.deepEqual(samba(view).hosts, [{
         kind: 'smb-server', alias: 'smb:nas.local', host: 'nas.local', domain: '', hostName: 'nas.local', group: 'Samba',
-        mounted: false, mountedCount: 0, favorites: [], hasPassword: false
+        mounted: false, mountedCount: 0, hasPassword: false
       }]);
       assert.equal(h.getState().smbGrouped, true);
       assert.equal(h.getState().hostGroup['smb:nas.local'], 'Samba');
@@ -1472,9 +1472,9 @@ describe('SMB-Server in der Serverliste', () => {
     const { h, post, get } = await setup();
     try {
       assert.deepEqual(await (await post('/api/smb/favorites', { host: 'NAS.local', share: 'Filme', favorite: true })).json(), { ok: true });
-      assert.deepEqual((await (await get('/api/smb')).json()).servers[0].favorites, ['Filme']);
+      assert.deepEqual(h.getState().pinned, [{ kind: 'smb', host: 'nas.local', share: 'Filme' }]);
       assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'Filme', favorite: false })).status, 200);
-      assert.deepEqual((await (await get('/api/smb')).json()).servers[0].favorites, []);
+      assert.deepEqual(h.getState().pinned, []);
       assert.equal((await post('/api/smb/favorites', { host: 'fremd', share: 'a', favorite: true })).status, 404);
       assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'a/b', favorite: true })).status, 400);
       assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'a', favorite: true }, {})).status, 403);

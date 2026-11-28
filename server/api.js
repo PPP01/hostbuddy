@@ -19,7 +19,7 @@ import {
   addSmbServer,
   updateSmbServer,
   removeSmbServer,
-  setSmbFavorite,
+  setPinned,
   migrateSmbGroups,
   smbKey,
   passwordKey,
@@ -117,11 +117,11 @@ function mapConfigErrorStatus(code) {
   return 409;
 }
 
-const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER']);
+const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER', 'PINNED_STALE']);
 
 function mapStateErrorStatus(code) {
   if (code === 'UNKNOWN_GROUP' || code === 'UNKNOWN_SERVER') return 404;
-  if (code === 'LAYOUT_STALE') return 409;
+  if (code === 'LAYOUT_STALE' || code === 'PINNED_STALE') return 409;
   return 400;
 }
 
@@ -539,7 +539,7 @@ export function createApp(deps) {
     ['POST /api/smb/favorites', async (_req, res, body) => {
       const server = requireSmbServer(res, body.host);
       if (!server) return;
-      mutateStateLocal(res, (s) => setSmbFavorite(s, server.host, body.share, body.favorite));
+      mutateStateLocal(res, (s) => setPinned(s, { kind: 'smb', host: server.host, share: body.share }, body.favorite));
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {

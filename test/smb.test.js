@@ -840,7 +840,7 @@ describe('buildSmbView', () => {
   });
 
   it('buildSmbView liefert loaded; ohne vierten Parameter gilt cached(host).length > 0', () => {
-    const servers = [{ host: 'nas', user: '', domain: '', favorites: [] }];
+    const servers = [{ host: 'nas', user: '', domain: '' }];
     const mounted = [{ host: 'nas', share: 'incoming', mountpoint: '/r' }];
     assert.equal(buildSmbView(servers, mounted, () => [], () => false).servers[0].loaded, false);
     assert.equal(buildSmbView(servers, mounted, () => [], () => true).servers[0].loaded, true);
@@ -854,11 +854,11 @@ describe('buildSmbView', () => {
 // ---------------------------------------------------------------------------
 
 describe('buildSmbHosts', () => {
-  it('liefert Server-Einträge mit Zähler, Schlüssel und Favoriten', () => {
+  it('liefert Server-Einträge mit Zähler und Schlüssel, ohne favorites', () => {
     const hosts = buildSmbHosts(
       [
-        { host: 'nas.local', user: 'max', domain: 'WG', favorites: ['Filme'] },
-        { host: 'leer', user: '', domain: '', favorites: [] }
+        { host: 'nas.local', user: 'max', domain: 'WG' },
+        { host: 'leer', user: '', domain: '' }
       ],
       [
         { host: 'NAS.local', share: 'a', mountpoint: '/r/a' },
@@ -868,23 +868,13 @@ describe('buildSmbHosts', () => {
     );
     assert.deepEqual(hosts[0], {
       kind: 'smb-server', alias: 'smb:nas.local', host: 'nas.local', user: 'max', domain: 'WG',
-      hostName: 'nas.local', mounted: true, mountedCount: 2, favorites: ['Filme']
+      hostName: 'nas.local', mounted: true, mountedCount: 2
     });
     assert.equal(hosts[1].user, undefined);
     assert.equal(hosts[1].mounted, false);
     assert.equal(hosts[1].mountedCount, 0);
   });
 
-  it('toleriert fehlende Favoriten', () => {
-    assert.deepEqual(buildSmbHosts([{ host: 'nas', user: '', domain: '' }], [])[0].favorites, []);
-  });
-
-  it('kopiert die Favoriten statt sie zu teilen', () => {
-    const servers = [{ host: 'nas', user: '', domain: '', favorites: ['A'] }];
-    buildSmbHosts(servers, [])[0].favorites.push('X');
-    buildSmbView(servers, [], () => []).servers[0].favorites.push('Y');
-    assert.deepEqual(servers[0].favorites, ['A']);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -907,9 +897,9 @@ describe('defaultProbe', () => {
 // ---------------------------------------------------------------------------
 
 describe('buildSmbView favorites', () => {
-  it('reicht favorites je Server durch', () => {
+  it('liefert kein favorites mehr', () => {
     const view = buildSmbView([{ host: 'nas', user: '', domain: '', favorites: ['Filme'] }], [], () => []);
-    assert.deepEqual(view.servers[0].favorites, ['Filme']);
+    assert.equal('favorites' in view.servers[0], false);
   });
 });
 
@@ -920,8 +910,8 @@ describe('buildSmbView favorites', () => {
 describe('buildSmbView hasPassword', () => {
   it('buildSmbView setzt hasPassword', () => {
     const servers = [
-      { host: 'nas', user: 'max', domain: '', favorites: [] },
-      { host: 'other', user: '', domain: '', favorites: [] }
+      { host: 'nas', user: 'max', domain: '' },
+      { host: 'other', user: '', domain: '' }
     ];
     const hasPassword = (host) => host.toLowerCase() === 'nas';
     const view = buildSmbView(servers, [], () => [], () => false, hasPassword);
