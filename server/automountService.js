@@ -1,0 +1,88 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const MAIN_UNIT = 'ssh-mounter-automount.service';
+const FAILED_UNIT = 'ssh-mounter-automount-failed.service';
+const TIMEOUT_MS = 10000;
+
+const quoteExec = (p) => `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
+
+/** Inhalt der beiden Unit-Dateien (Spec §5). */
+export function unitTexts(rootDir) {
+  const main = `[Unit]
+Description=ssh-mounter: dauerhafte Mounts einhängen
+After=graphical-session.target
+StartLimitIntervalSec=600
+StartLimitBurst=8
+OnFailure=${FAILED_UNIT}
+
+[Service]
+Type=oneshot
+ExecStart=${quoteExec(`${rootDir}/bin/ssh-mounter`)} --automount
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=graphical-session.target
+`;
+  const failed = `[Unit]
+Description=ssh-mounter: Hinweis bei fehlgeschlagenen dauerhaften Mounts
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send ssh-mounter "Nicht alle dauerhaften Mounts konnten eingehängt werden – Details: journalctl --user -u ssh-mounter-automount"
+`;
+  return { main, failed };
+}
+
+function writeIfDifferent(file, text) {
+  let current = null;
+  try {
+    current = fs.readFileSync(file, 'utf8');
+  } catch {
+    // fehlt noch
+  }
+  if (current === text) return false;
+  fs.writeFileSync(file, text, { encoding: 'utf8', mode: 0o644 });
+  fs.chmodSync(file, 0o644);
+  return true;
+}
+
+/** Hält die systemd-Benutzer-Units für dauerhafte Mounts abgeglichen; wirft nie. */
+export function createAutomountService({ unitDir, rootDir, run }) {
+  const fail = (reason) => ({ note: `Dienst für dauerhafte Mounts konnte nicht eingerichtet werden: ${reason}` });
+
+  async function systemctl(...args) {
+    const r = await run('systemctl', ['--user', ...args], { timeoutMs: TIMEOUT_MS });
+    if (r.spawnError === 'ENOENT') return 'systemctl nicht gefunden';
+    if (r.spawnError) return `systemctl nicht ausführbar (${r.spawnError})`;
+    if (r.timedOut) return 'Zeitüberschreitung bei systemctl';
+    if (r.code !== 0) return (r.stderr ?? '').trim() || `systemctl beendete mit Code ${r.code}`;
+    return null;
+  }
+
+  async function sync(count) {
+    try {
+      if (count > 0) {
+        const texts = unitTexts(rootDir);
+        fs.mkdirSync(unitDir, { recursive: true });
+        const a = writeIfDifferent(path.join(unitDir, MAIN_UNIT), texts.main);
+        const b = writeIfDifferent(path.join(unitDir, FAILED_UNIT), texts.failed);
+        if (a || b) {
+          const err = await systemctl('daemon-reload');
+          if (err) return fail(err);
+        }
+        const err = await systemctl('enable', MAIN_UNIT);
+        return err ? fail(err) : {};
+      }
+      if (!fs.existsSync(path.join(unitDir, MAIN_UNIT))) return {};
+      const err = await systemctl('disable', MAIN_UNIT);
+      return err ? fail(err) : {};
+    } catch (e) {
+      return fail(e?.message ?? String(e));
+    }
+  }
+
+  return { sync };
+}

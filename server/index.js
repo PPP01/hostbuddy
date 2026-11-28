@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createApp } from './api.js';
+import { createAutomountService } from './automountService.js';
 import { createLauncher } from './launch.js';
 import { acquireLock, createIdleWatcher } from './lifecycle.js';
 import { createMounts } from './mounts.js';
@@ -83,6 +84,11 @@ export function main() {
   const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
   const mountsBase = path.join(home, 'mnt');
   const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
+  const automountService = createAutomountService({
+    unitDir: path.join(home, '.config', 'systemd', 'user'),
+    rootDir: fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')),
+    run: defaultRun
+  });
 
   // Alte Zustandsdatei (defaultPath) vor dem Start auf das Favoriten-Format umschreiben.
   try {
@@ -164,6 +170,7 @@ export function main() {
       workspace: createWorkspace({ file: path.join(cacheDir, 'ssh-mounter.code-workspace'), launcher }),
       remote: createRemote(),
       smb,
+      automountService,
       loadHosts: () => parseSshConfig(sshConfigPath, { home }),
       addHost: (input) => appendHost(sshConfigPath, input, { home }),
       stateStore: {
@@ -180,6 +187,14 @@ export function main() {
     fs.writeFileSync(startHtmlPath, buildStartHtml(port, bootstrapToken), { encoding: 'utf8', mode: 0o600 });
     fs.chmodSync(startHtmlPath, 0o600);
     process.stdout.write(`READY file://${startHtmlPath}\n`);
+
+    // Dienst beim Start abgleichen (verschobenes Projekt, von Hand deaktiviert); Fehler nur auf stderr.
+    Promise.resolve()
+      .then(() => automountService.sync(loadState(statePath).persistent.length))
+      .then((r) => {
+        if (r?.note) process.stderr.write(`Hinweis: ${r.note}\n`);
+      })
+      .catch((err) => process.stderr.write(`Hinweis: Dienstabgleich fehlgeschlagen: ${err?.message ?? err}\n`));
   });
 }
 
