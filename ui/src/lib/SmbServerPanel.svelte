@@ -76,18 +76,18 @@
     </button>
     <button
       type="button"
-      class="star"
+      class="star anchor"
       class:on={row.host.persistent}
       title={row.host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
       aria-label={`Dauerhaft: ${row.name}`}
       aria-pressed={row.host.persistent}
       onclick={() => actions.run(row.host.alias, 'persist', { persistent: !row.host.persistent, mounted: row.host.mounted })}
     >
-      <span aria-hidden="true">⚓</span>
+      <span aria-hidden="true">⚓&#xFE0E;</span>
     </button>
     <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="name">{row.name}</span>
-    {#if row.host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
+    {#if row.host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
     <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
     {#if row.mounted && (row.host.linkPath || row.host.mountpoint)}
       <span class="mountpoint">Eingehängt unter <code>{row.host.linkPath ?? row.host.mountpoint}</code></span>
@@ -302,6 +302,16 @@
 
   .star.on {
     color: var(--accent);
+  }
+
+  /* Anker: aus = blass, an = kräftiges Blau, damit der Zustand sofort erkennbar ist. */
+  .star.anchor {
+    opacity: 0.4;
+  }
+
+  .star.anchor.on {
+    color: var(--accent);
+    opacity: 1;
   }
 
   .small,

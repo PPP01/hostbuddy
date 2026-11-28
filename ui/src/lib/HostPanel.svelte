@@ -62,14 +62,14 @@
       </button>
       <button
         type="button"
-        class="star"
+        class="star anchor"
         class:on={host.persistent}
         title={host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
         aria-label={`Dauerhaft: ${host.title ?? host.alias}`}
         aria-pressed={host.persistent}
         onclick={() => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })}
       >
-        <span aria-hidden="true">⚓</span>
+        <span aria-hidden="true">⚓&#xFE0E;</span>
       </button>
     </h2>
     <p class="endpoint">{endpointLabel(host)}</p>
@@ -122,6 +122,16 @@
 
   .star.on {
     color: var(--accent);
+  }
+
+  /* Anker: aus = blass, an = kräftiges Blau, damit der Zustand sofort erkennbar ist. */
+  .star.anchor {
+    opacity: 0.4;
+  }
+
+  .star.anchor.on {
+    color: var(--accent);
+    opacity: 1;
   }
 
   .dot {

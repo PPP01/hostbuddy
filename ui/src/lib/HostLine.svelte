@@ -62,7 +62,7 @@
       </button>
     {:else}
       <strong class="alias">{label ?? host.alias}</strong>
-      {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓</span>{/if}
+      {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
       <span class="endpoint">{endpointLabel(host)}</span>
       <HostActions {host} {actions} {buttonStyle} />
       <button
