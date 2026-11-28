@@ -86,15 +86,20 @@ export async function runAutomount(deps) {
   if (entries.length === 0) return { exitCode: 0, results: [] };
 
   const memory = runMemory.load();
-  const firstRunAt = memory.firstRunAt ?? now().toISOString();
+  const firstRunAt = memory.firstRunAt && !Number.isNaN(Date.parse(memory.firstRunAt)) ? memory.firstRunAt : now().toISOString();
   const deadline = now().getTime() - Date.parse(firstRunAt) > graceMs;
   const notified = new Set(memory.notified);
+  // Sofort sichern: Wird der Lauf von systemd abgebrochen (TimeoutStartSec), bleibt die Frist erhalten.
+  const persist = () => runMemory.save({ firstRunAt, notified: [...notified] });
+  persist();
 
   const results = [];
   let transientFailure = false;
 
   for (const entry of entries) {
     const key = entryKey(entry);
+    // Nach der Frist sind gemeldete Einträge endgültig erledigt.
+    if (deadline && notified.has(key)) continue;
     const isSmb = entry.kind === 'smb';
     const label = isSmb ? `${entry.host} / ${entry.share}` : entry.alias;
     let password;
@@ -140,6 +145,7 @@ export async function runAutomount(deps) {
       if (kind === 'transient' && !deadline) transientFailure = true;
       if ((kind === 'permanent' || deadline) && !notified.has(key)) {
         notified.add(key);
+        persist();
         try {
           await notify(`${label}: ${message}`);
         } catch {
@@ -149,7 +155,7 @@ export async function runAutomount(deps) {
     }
   }
 
-  runMemory.save({ firstRunAt, notified: [...notified] });
+  persist();
   return { exitCode: transientFailure ? 1 : 0, results };
 }
 

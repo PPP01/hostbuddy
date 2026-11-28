@@ -230,6 +230,50 @@ describe('runAutomount', () => {
     assert.deepEqual(env.notifications, ['alpha: nicht erreichbar (Zeitüberschreitung).']);
   });
 
+  it('speichert das Gedächtnis vor dem ersten Einhängen', async () => {
+    const env = makeEnv();
+    const events = [];
+    const origSave = env.deps.memory.save;
+    env.deps.memory.save = (m) => { events.push(['save', m.firstRunAt]); origSave(m); };
+    env.deps.mounts.mount = async (alias) => { events.push(['mount', alias]); return { alias }; };
+    await runAutomount(env.deps);
+    assert.deepEqual(events[0], ['save', NOW.toISOString()]);
+    assert.equal(events[1][0], 'mount');
+  });
+
+  it('speichert nach jeder Meldung sofort', async () => {
+    const env = makeEnv({ mount: async () => { throw coded('AUTH_FAILED', 'abgelehnt'); } });
+    const snapshots = [];
+    const origSave = env.deps.memory.save;
+    env.deps.memory.save = (m) => { snapshots.push([...m.notified]); origSave(m); };
+    await runAutomount(env.deps);
+    assert.deepEqual(snapshots[0], []);
+    assert.deepEqual(snapshots[1], ['ssh:alpha']);
+  });
+
+  it('nach der Frist werden bereits gemeldete Einträge nicht erneut versucht', async () => {
+    const env = makeEnv({
+      state: { persistent: [{ kind: 'ssh', alias: 'alpha' }, { kind: 'ssh', alias: 'passwort' }], passwords: [], smb: [] },
+      mount: async () => { throw coded('UNREACHABLE', 'Zeitüberschreitung'); },
+      memory: { firstRunAt: new Date(NOW.getTime() - 301000).toISOString(), notified: ['ssh:alpha'] }
+    });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(res.results.map((r) => r.key), ['ssh:passwort']);
+    assert.equal(env.notifications.length, 1);
+  });
+
+  it('ungültiges firstRunAt zählt wie fehlendes', async () => {
+    const env = makeEnv({
+      mount: async () => { throw coded('UNREACHABLE', 'Zeitüberschreitung'); },
+      memory: { firstRunAt: 'kaputt', notified: [] }
+    });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 1);
+    assert.equal(env.notifications.length, 0);
+    assert.equal(env.memoryStore.firstRunAt, NOW.toISOString());
+  });
+
   it('Mount, der zwischen Prüfung und Einhängen entstand, zählt als eingehängt', async () => {
     const env = makeEnv({ mount: async (alias) => ({ alias, mountpoint: '/x' }) });
     const res = await runAutomount(env.deps);
