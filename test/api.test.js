@@ -1470,21 +1470,6 @@ describe('SMB-Server in der Serverliste', () => {
     }
   });
 
-  it('POST /api/smb/favorites setzt und entfernt Favoriten', async () => {
-    const { h, post, get } = await setup();
-    try {
-      assert.deepEqual(await (await post('/api/smb/favorites', { host: 'NAS.local', share: 'Filme', favorite: true })).json(), { ok: true });
-      assert.deepEqual(h.getState().pinned, [{ kind: 'smb', host: 'nas.local', share: 'Filme' }]);
-      assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'Filme', favorite: false })).status, 200);
-      assert.deepEqual(h.getState().pinned, []);
-      assert.equal((await post('/api/smb/favorites', { host: 'fremd', share: 'a', favorite: true })).status, 404);
-      assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'a/b', favorite: true })).status, 400);
-      assert.equal((await post('/api/smb/favorites', { host: 'nas.local', share: 'a', favorite: true }, {})).status, 403);
-    } finally {
-      await h.stop();
-    }
-  });
-
   it('POST /api/settings nimmt mountedView an und lehnt ungültige Werte ab', async () => {
     const { h, post } = await setup();
     try {

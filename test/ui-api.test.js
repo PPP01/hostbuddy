@@ -95,7 +95,7 @@ describe('createApi SMB', () => {
   function recorder(respond = () => new Response('{}', { status: 200 })) {
     const calls = [];
     const fakeFetch = async (url, init = {}) => {
-      calls.push({ url, method: init.method, body: init.body });
+      calls.push({ url, method: init.method, headers: init.headers, body: init.body });
       return respond(url);
     };
     return { calls, api: createApi(fakeFetch) };
@@ -114,12 +114,25 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[2].body), { host: 'nas', share: 'Filme', user: '', domain: '' });
   });
 
-  it('smbFavorite sendet Server, Freigabe und Zustand', async () => {
+  it('setPinned, setPinnedOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {
     const { calls, api } = recorder();
-    await api.smbFavorite('nas', 'Filme', true);
-    assert.equal(calls[0].url, '/api/smb/favorites');
+    const entry = { kind: 'smb', host: 'nas', share: 'Filme' };
+    await api.setPinned(entry, true);
+    assert.equal(calls[0].url, '/api/pinned');
     assert.equal(calls[0].method, 'POST');
-    assert.deepEqual(JSON.parse(calls[0].body), { host: 'nas', share: 'Filme', favorite: true });
+    assert.equal(calls[0].headers['X-SSM'], '1');
+    assert.deepEqual(JSON.parse(calls[0].body), { entry, pinned: true });
+    await api.setPinnedOrder([entry]);
+    assert.equal(calls[1].url, '/api/pinned/order');
+    assert.equal(calls[1].headers['X-SSM'], '1');
+    assert.deepEqual(JSON.parse(calls[1].body), { entries: [entry] });
+    await api.deleteRecent(entry);
+    assert.equal(calls[2].url, '/api/recent/delete');
+    assert.equal(calls[2].headers['X-SSM'], '1');
+    assert.deepEqual(JSON.parse(calls[2].body), { entry });
+    await api.clearRecent();
+    assert.equal(calls[3].url, '/api/recent/delete');
+    assert.deepEqual(JSON.parse(calls[3].body), { all: true });
   });
 
   it('smbOpen sendet kind und mode nur, wenn gesetzt', async () => {

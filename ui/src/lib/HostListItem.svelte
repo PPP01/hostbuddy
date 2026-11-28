@@ -1,9 +1,9 @@
 <script>
-  import { ACTIONS, actionMenuItems, hostActions, isSmbServer } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, hostActions, isSmbServer, pinMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
 
-  let { host, label, selected = false, actions, onSelect, handle } = $props();
+  let { host, label, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
 
   const smbServer = $derived(isSmbServer(host));
   const st = $derived(actions.stateFor(host.alias));
@@ -21,7 +21,11 @@
   }
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
+    openContextMenu(event, [
+      ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
+      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      ...menuExtra
+    ].filter(Boolean));
   }
 </script>
 

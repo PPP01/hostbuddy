@@ -582,12 +582,6 @@ export function createApp(deps) {
       mutateStateLocal(res, (s) => (body.all === true ? clearRecent(s) : removeRecent(s, body.entry)));
     }],
 
-    ['POST /api/smb/favorites', async (_req, res, body) => {
-      const server = requireSmbServer(res, body.host);
-      if (!server) return;
-      mutateStateLocal(res, (s) => setPinned(s, { kind: 'smb', host: server.host, share: body.share }, body.favorite));
-    }],
-
     ['POST /api/smb/servers/delete', async (_req, res, body) => {
       // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)
       try { await secrets.remove({ kind: 'smb', host: body.host }); } catch {}

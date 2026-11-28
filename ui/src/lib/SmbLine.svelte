@@ -1,12 +1,16 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
 
-  let { host, label, actions, buttonStyle = 'both' } = $props();
+  let { host, label, actions, buttonStyle = 'both', menuExtra = [] } = $props();
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
+    openContextMenu(event, [
+      ...actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)),
+      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      ...menuExtra
+    ].filter(Boolean));
   }
 </script>
 

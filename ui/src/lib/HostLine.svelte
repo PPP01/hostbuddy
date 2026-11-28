@@ -1,5 +1,5 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, smbEndpoint } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem, smbEndpoint } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -19,7 +19,8 @@
     editMode = false,
     onSmbLoad,
     onSmbRemove,
-    onSmbAutoLoad
+    onSmbAutoLoad,
+    menuExtra = []
   } = $props();
 
   let favoritesOpen = $state(false);
@@ -31,7 +32,11 @@
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
+    openContextMenu(event, [
+      ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
+      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
+      ...menuExtra
+    ].filter(Boolean));
   }
 </script>
 

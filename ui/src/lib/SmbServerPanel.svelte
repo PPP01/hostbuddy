@@ -70,7 +70,7 @@
       title={row.favorite ? 'Favorit entfernen' : 'Als Favorit setzen'}
       aria-label={`Favorit: ${row.name}`}
       aria-pressed={row.favorite}
-      onclick={() => actions.run(row.host.alias, 'favorite', { favorite: !row.favorite })}
+      onclick={() => actions.run(row.host.alias, 'pin', { pinned: !row.favorite })}
     >
       {row.favorite ? '★' : '☆'}
     </button>

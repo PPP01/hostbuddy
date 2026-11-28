@@ -1,5 +1,5 @@
 <script>
-  import { DEFAULT_SETTINGS, CODE_MODES } from './viewModel.js';
+  import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS } from './viewModel.js';
 
   let { open = false, settings, api, onClose, onChanged } = $props();
 
@@ -42,6 +42,11 @@
         { value: 'compact', label: 'Kompakt' },
         { value: 'single', label: 'Einzeln' }
       ]
+    },
+    {
+      key: 'recentLimit',
+      legend: 'Einträge unter ›Zuletzt‹',
+      options: RECENT_LIMITS.map((n) => ({ value: n, label: String(n) }))
     }
   ];
 

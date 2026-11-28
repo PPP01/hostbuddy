@@ -12,7 +12,7 @@ function makeApi() {
     calls,
     smbUnmount: (host, share, opts) => { calls.push({ fn: 'smbUnmount', host, share, opts }); return Promise.resolve({}); },
     smbMount: (host, share, creds) => { calls.push({ fn: 'smbMount', host, share, creds }); return Promise.resolve({}); },
-    smbFavorite: (host, share, fav) => { calls.push({ fn: 'smbFavorite', host, share, fav }); return Promise.resolve({}); },
+    setPinned: (entry, pinned) => { calls.push({ fn: 'setPinned', entry, pinned }); return Promise.resolve({}); },
     smbOpen: (host, share, opts) => { calls.push({ fn: 'smbOpen', host, share, opts }); return Promise.resolve({}); },
     mount: (alias, creds) => { calls.push({ fn: 'mount', alias, creds }); return Promise.resolve({}); },
     unmount: (alias, lazy) => { calls.push({ fn: 'unmount', alias, lazy }); return Promise.resolve({}); },
@@ -36,6 +36,20 @@ describe('createHostActions', () => {
     assert.equal(api.calls.length, 2);
     assert.equal(api.calls[1].fn, 'smbUnmount');
     assert.deepEqual(api.calls[1].opts, { lazy: true });
+  });
+
+  it('pin-Aktion setzt Favoriten für SSH und SMB über setPinned und lädt neu', async () => {
+    const api = makeApi();
+    let refreshed = 0;
+    const ha = createHostActions(api, async () => { refreshed++; });
+
+    await ha.run('nas/Filme', 'pin', { pinned: true });
+    await ha.run('web1', 'pin', { pinned: false });
+    assert.deepEqual(api.calls, [
+      { fn: 'setPinned', entry: { kind: 'smb', host: 'nas', share: 'Filme' }, pinned: true },
+      { fn: 'setPinned', entry: { kind: 'ssh', alias: 'web1' }, pinned: false }
+    ]);
+    assert.equal(refreshed, 2);
   });
 
   it('password-Aktion ruft onLogin mit mode store und macht keinen API-Aufruf', async () => {

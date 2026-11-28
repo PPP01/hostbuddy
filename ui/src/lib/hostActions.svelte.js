@@ -1,4 +1,4 @@
-import { aliasKey, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
+import { aliasKey, entryFromAlias, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '' });
 
@@ -20,8 +20,6 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         return api.smbUnmount(host, share);
       case 'lazyUnmount':
         return api.smbUnmount(host, share, { lazy: true });
-      case 'favorite':
-        return api.smbFavorite(host, share, opts.favorite);
       case 'code':
         return api.smbOpen(host, share, { kind: 'code', mode: opts.mode });
       case 'files':
@@ -32,6 +30,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
   }
 
   function call(alias, action, opts) {
+    if (action === 'pin') return api.setPinned(entryFromAlias(alias), opts.pinned);
     const smb = parseSmbAlias(alias);
     if (smb) return callSmb(smb, action, opts);
     switch (action) {

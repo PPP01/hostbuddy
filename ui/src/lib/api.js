@@ -53,6 +53,10 @@ export function createApi(fetchImpl = fetch) {
     setSettings: (patch) => request('/api/settings', 'POST', patch),
     setGroupCollapsed: (name, collapsed) => request('/api/groups/collapse', 'POST', { name, collapsed }),
     setFavorite: (alias, path, favorite) => request('/api/favorites', 'POST', { alias, path, favorite }),
+    setPinned: (entry, pinned) => request('/api/pinned', 'POST', { entry, pinned }),
+    setPinnedOrder: (entries) => request('/api/pinned/order', 'POST', { entries }),
+    deleteRecent: (entry) => request('/api/recent/delete', 'POST', { entry }),
+    clearRecent: () => request('/api/recent/delete', 'POST', { all: true }),
     browse: (alias, path) => request('/api/browse', 'POST', path === undefined ? { alias } : { alias, path }),
     open: (alias, kind, opts = {}) =>
       request('/api/open', 'POST', {
@@ -73,7 +77,6 @@ export function createApi(fetchImpl = fetch) {
     deleteSmbPassword: (host) => request('/api/smb/password/delete', 'POST', { host }),
     setHostPassword: (alias, password) => request('/api/hosts/password', 'POST', { alias, password }),
     deleteHostPassword: (alias) => request('/api/hosts/password/delete', 'POST', { alias }),
-    smbFavorite: (host, share, favorite) => request('/api/smb/favorites', 'POST', { host, share, favorite }),
     smbOpen: (host, share, opts = {}) =>
       request('/api/smb/open', 'POST', {
         host,

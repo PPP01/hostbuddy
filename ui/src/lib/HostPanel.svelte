@@ -1,5 +1,5 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, isSmbServer } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -20,7 +20,10 @@
   } = $props();
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
+    openContextMenu(event, [
+      ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
+      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned }))
+    ].filter(Boolean));
   }
 </script>
 
@@ -45,6 +48,16 @@
     <h2 oncontextmenu={hostMenu}>
       <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
       {host.title ?? host.alias}
+      <button
+        type="button"
+        class="star"
+        class:on={host.pinned}
+        title={host.pinned ? 'Favorit entfernen' : 'Als Favorit setzen'}
+        aria-pressed={host.pinned}
+        onclick={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })}
+      >
+        {host.pinned ? '★' : '☆'}
+      </button>
     </h2>
     <p class="endpoint">{endpointLabel(host)}</p>
     {#if host.mounted && (host.linkPath || host.mountpoint)}
@@ -83,6 +96,19 @@
     margin: 0;
     font-size: 1.2rem;
     overflow-wrap: anywhere;
+  }
+
+  .star {
+    padding: 0.15rem 0.4rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1.1rem;
+  }
+
+  .star.on {
+    color: var(--accent);
   }
 
   .dot {
