@@ -46,6 +46,30 @@ export function isValidPassword(value) {
 }
 
 /**
+ * Parst die Ausgabe von `smbclient -L -g`.
+ * Behält nur Zeilen der Form `Disk|<Name>|…`, entfernt `$`-Suffixe,
+ * ungültige Namen und Duplikate; sortiert mit localeCompare('de'), max. 500.
+ * Die Prompt-Zeile »Password for […]:« enthält kein `|` und wird ignoriert.
+ */
+export function parseSmbclientList(stdout) {
+  const seen = new Set();
+  const names = [];
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('Disk|')) continue;
+    const parts = line.split('|');
+    if (parts.length < 2) continue;
+    const name = parts[1];
+    if (!name || name.endsWith('$')) continue;
+    if (!isValidShare(name)) continue;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  names.sort((a, b) => a.localeCompare(b, 'de'));
+  return names.slice(0, 500);
+}
+
+/**
  * Liest CIFS-Einträge aus /proc/mounts-Text.
  * Liefert nur Einträge mit fstype === 'cifs', Mountpunkt <mountRoot>/<host>/<share>
  * (genau zwei Segmente, Oktal-Escapes dekodiert) und Quelle //<host>/<share>
@@ -381,10 +405,88 @@ export function createSmb(deps = {}) {
     });
   }
 
-  /** Platzhalter – wird in Task 7 durch smbclient-Aufruf ersetzt. */
-  function listShares({ host } = {}) {
+  /**
+   * Listet SMB-Freigaben eines Hosts mit `smbclient -L -g` auf.
+   * Das Passwort geht ausschließlich über stdin; smbclient fragt selbst ab
+   * (Samba 4.19.5: PASSWD_FD über Pipes unbrauchbar – »empty password«).
+   * PASSWD, PASSWD_FD und PASSWD_FILE werden aus der geerbten Umgebung
+   * entfernt, damit nichts Vorrang haben kann.
+   */
+  function listShares({ host, user, domain, password } = {}) {
+    // Validierung vor der Queue
     if (!isValidHost(host)) return Promise.reject(makeSmbError('INVALID', 'Ungültiger Host.'));
-    return Promise.reject(makeSmbError('MOUNT_FAILED', 'listShares noch nicht implementiert (Task 7).'));
+    if (user !== undefined && !isValidCredField(user)) {
+      return Promise.reject(makeSmbError('INVALID', 'Ungültiger Benutzername.'));
+    }
+    if (domain !== undefined && !isValidCredField(domain)) {
+      return Promise.reject(makeSmbError('INVALID', 'Ungültige Domain.'));
+    }
+    if (password !== undefined && !isValidPassword(password)) {
+      return Promise.reject(makeSmbError('INVALID', 'Ungültiges Passwort.'));
+    }
+    // Passwort ohne Benutzer ist nicht erlaubt
+    if (password !== undefined && !user) {
+      return Promise.reject(makeSmbError('INVALID', 'Benutzername fehlt.'));
+    }
+
+    return enqueue(`list:${host.toLowerCase()}`, async () => {
+      // Erreichbarkeit prüfen
+      if (!(await probe(host))) {
+        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+      }
+
+      const hasPassword = password !== undefined;
+      // Mit Passwort liest smbclient von stdin; ohne Passwort als Gast mit -N
+      const args = ['-L', host, '-g'];
+      const runOpts = {
+        env: { LC_ALL: 'C' },
+        dropEnv: ['PASSWD', 'PASSWD_FD', 'PASSWD_FILE'],
+        timeoutMs: 15000
+      };
+
+      if (hasPassword) {
+        args.push('-U', user, ...(domain ? ['-W', domain] : []));
+        runOpts.input = password + '\n';
+      } else {
+        args.push('-U', 'guest', '-N');
+      }
+
+      const res = await runFn('smbclient', args, runOpts);
+      const redact = (s) => (password ? s.split(password).join('***') : s);
+
+      // Spawn-Fehler: smbclient nicht gefunden
+      if (res.spawnError === 'ENOENT') {
+        throw makeSmbError('NOT_INSTALLED', 'smbclient nicht gefunden – Paket smbclient installieren.');
+      }
+
+      // Zeitüberschreitung
+      if (res.timedOut) {
+        throw makeSmbError('TIMEOUT', 'Zeitüberschreitung.');
+      }
+
+      // Erfolg: Freigaben parsen und cachen (je Host kleingeschrieben)
+      if (res.code === 0) {
+        const shares = parseSmbclientList(res.stdout ?? '');
+        shareCache.set(host.toLowerCase(), shares);
+        return shares;
+      }
+
+      // Fehlertexte aus stdout + stderr auswerten (smbclient schreibt auf stdout)
+      const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+
+      if (/NT_STATUS_LOGON_FAILURE|NT_STATUS_ACCESS_DENIED|NT_STATUS_ACCOUNT_DISABLED/.test(text)) {
+        throw hasPassword
+          ? makeSmbError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
+          : makeSmbError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+      }
+
+      if (/NT_STATUS_HOST_UNREACHABLE|NT_STATUS_CONNECTION_REFUSED|NT_STATUS_IO_TIMEOUT|Connection to .* failed/.test(text)) {
+        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+      }
+
+      // Sonstiger nicht-null Exit-Code
+      throw makeSmbError('MOUNT_FAILED', redact(text.trim() || 'Auflisten fehlgeschlagen.'));
+    });
   }
 
   function cachedShares(host) {

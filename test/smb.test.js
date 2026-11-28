@@ -6,6 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import {
   parseCifsMounts,
+  parseSmbclientList,
   syncLinks,
   createSmb,
   buildSmbView,
@@ -550,17 +551,222 @@ describe('createSmb.unmount', () => {
 });
 
 // ---------------------------------------------------------------------------
-// createSmb.listShares (Platzhalter)
+// parseSmbclientList
+// ---------------------------------------------------------------------------
+
+describe('parseSmbclientList', () => {
+  it('filtert, sortiert, dedupliziert', () => {
+    // IPC- und Printer-Zeilen, $-Suffixe, ungültige Namen und Duplikate werden entfernt
+    const stdout = [
+      'Disk|Meine Fotos|',
+      'Disk|Filme|',
+      'IPC|IPC$|',
+      'Disk|admin$|',
+      'Disk|bad/name|',
+      'Disk|Filme|',
+      'Printer|Drucker|',
+      ''
+    ].join('\n');
+    assert.deepEqual(parseSmbclientList(stdout), ['Filme', 'Meine Fotos']);
+  });
+
+  it('ignoriert Prompt-Zeile (enthält kein |)', () => {
+    // smbclient gibt »Password for [WORKGROUP\user]:« auf stdout aus – kein Pipe-Zeichen
+    const stdout = [
+      'Password for [WORKGROUP\\patric]:',
+      'Disk|Musik|',
+      ''
+    ].join('\n');
+    assert.deepEqual(parseSmbclientList(stdout), ['Musik']);
+  });
+
+  it('liefert leere Liste bei leerem stdout', () => {
+    assert.deepEqual(parseSmbclientList(''), []);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// createSmb.listShares
 // ---------------------------------------------------------------------------
 
 describe('createSmb.listShares', () => {
-  it('wirft MOUNT_FAILED als Platzhalter', async () => {
-    const { smb, cleanup } = setup();
+  it('nutzt stdin, entfernt PASSWD_FD aus der Umgebung und hat kein Passwort in Argumenten', async () => {
+    // Mit Passwort: smbclient fragt selbst ab und liest von stdin; PASSWD_FD/PASSWD/PASSWD_FILE werden
+    // aus der geerbten Umgebung entfernt, damit nichts Vorrang hat (Samba 4.19.5: PASSWD_FD über
+    // Pipes unbrauchbar – »empty password«).
+    const { state, smb, cleanup } = setup({
+      runImpl: () => ({
+        code: 0,
+        stdout: 'Disk|Musik|\nDisk|Filme|\n',
+        stderr: ''
+      })
+    });
     try {
-      await rejectsWith(smb.listShares({ host: 'nas' }), 'MOUNT_FAILED');
+      const result = await smb.listShares({ host: 'nas', user: 'patric', domain: 'WG', password: 'geheim' });
+      assert.equal(state.calls.length, 1);
+      const call = state.calls[0];
+      assert.equal(call.cmd, 'smbclient');
+      assert.deepEqual(call.args, ['-L', 'nas', '-g', '-U', 'patric', '-W', 'WG']);
+      // Passwort geht über stdin, nie in Argumente
+      assert.ok(!JSON.stringify(call.args).includes('geheim'), 'Passwort darf nicht in args stehen');
+      assert.equal(call.opts.input, 'geheim\n');
+      assert.equal(call.opts.timeoutMs, 15000);
+      assert.equal(call.opts.env.LC_ALL, 'C');
+      // PASSWD_FD darf nicht in env gesetzt werden
+      assert.ok(!('PASSWD_FD' in (call.opts.env ?? {})), 'PASSWD_FD darf nicht in env stehen');
+      // dropEnv muss PASSWD, PASSWD_FD und PASSWD_FILE enthalten
+      assert.ok(Array.isArray(call.opts.dropEnv), 'dropEnv muss ein Array sein');
+      assert.ok(call.opts.dropEnv.includes('PASSWD'), 'PASSWD muss in dropEnv sein');
+      assert.ok(call.opts.dropEnv.includes('PASSWD_FD'), 'PASSWD_FD muss in dropEnv sein');
+      assert.ok(call.opts.dropEnv.includes('PASSWD_FILE'), 'PASSWD_FILE muss in dropEnv sein');
+      assert.deepEqual(result, ['Filme', 'Musik']);
     } finally {
       cleanup();
     }
+  });
+
+  it('ohne Passwort nutzt -U guest -N', async () => {
+    const { state, smb, cleanup } = setup({
+      runImpl: () => ({ code: 0, stdout: 'Disk|Filme|\n', stderr: '' })
+    });
+    try {
+      const result = await smb.listShares({ host: 'gast.test' });
+      const call = state.calls[0];
+      assert.equal(call.cmd, 'smbclient');
+      assert.deepEqual(call.args, ['-L', 'gast.test', '-g', '-U', 'guest', '-N']);
+      assert.equal(call.opts.input, undefined, 'kein stdin ohne Passwort');
+      assert.deepEqual(result, ['Filme']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('ohne Domain fehlt -W in den Argumenten', async () => {
+    const { state, smb, cleanup } = setup({
+      runImpl: () => ({ code: 0, stdout: 'Disk|Musik|\n', stderr: '' })
+    });
+    try {
+      await smb.listShares({ host: 'nas', user: 'max', password: 'pw' });
+      const call = state.calls[0];
+      assert.ok(!call.args.includes('-W'), '-W darf ohne Domain nicht gesetzt sein');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('ordnet LOGON_FAILURE auf stdout nach Quelle zu', async () => {
+    const errorStdout = 'session setup failed: NT_STATUS_LOGON_FAILURE\n';
+    // Ohne Passwort (Gast) → AUTH_REQUIRED
+    const { smb: s1, cleanup: c1 } = setup({
+      runImpl: () => ({ code: 1, stdout: errorStdout, stderr: '' })
+    });
+    try {
+      await rejectsWith(s1.listShares({ host: 'nas' }), 'AUTH_REQUIRED');
+    } finally { c1(); }
+
+    // Mit Passwort → AUTH_FAILED
+    const { smb: s2, cleanup: c2 } = setup({
+      runImpl: () => ({ code: 1, stdout: errorStdout, stderr: '' })
+    });
+    try {
+      await rejectsWith(s2.listShares({ host: 'nas', user: 'max', password: 'pw' }), 'AUTH_FAILED');
+    } finally { c2(); }
+
+    // NT_STATUS_ACCESS_DENIED und NT_STATUS_ACCOUNT_DISABLED ebenfalls
+    for (const status of ['NT_STATUS_ACCESS_DENIED', 'NT_STATUS_ACCOUNT_DISABLED']) {
+      const { smb, cleanup } = setup({
+        runImpl: () => ({ code: 1, stdout: `tree connect failed: ${status}\n`, stderr: '' })
+      });
+      try {
+        await rejectsWith(smb.listShares({ host: 'nas', user: 'u', password: 'p' }), 'AUTH_FAILED');
+      } finally { cleanup(); }
+    }
+  });
+
+  it('ordnet Netzwerkfehler UNREACHABLE zu', async () => {
+    for (const stdout of [
+      'NT_STATUS_HOST_UNREACHABLE\n',
+      'NT_STATUS_CONNECTION_REFUSED\n',
+      'NT_STATUS_IO_TIMEOUT\n',
+      'Connection to nas.local failed (NT_STATUS_HOST_UNREACHABLE)\n'
+    ]) {
+      const { smb, cleanup } = setup({
+        runImpl: () => ({ code: 1, stdout, stderr: '' })
+      });
+      try {
+        await rejectsWith(smb.listShares({ host: 'nas.local' }), 'UNREACHABLE');
+      } finally { cleanup(); }
+    }
+  });
+
+  it('meldet NOT_INSTALLED bei spawnError ENOENT', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: null, stdout: '', stderr: '', spawnError: 'ENOENT' })
+    });
+    try {
+      await assert.rejects(
+        smb.listShares({ host: 'nas' }),
+        (e) => e.code === 'NOT_INSTALLED' && e.message.includes('smbclient')
+      );
+    } finally { cleanup(); }
+  });
+
+  it('meldet TIMEOUT bei timedOut', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: null, stdout: '', stderr: '', timedOut: true })
+    });
+    try {
+      await rejectsWith(smb.listShares({ host: 'nas' }), 'TIMEOUT');
+    } finally { cleanup(); }
+  });
+
+  it('Passwort ohne Benutzer → INVALID ohne run-Aufruf', async () => {
+    const { state, smb, cleanup } = setup();
+    try {
+      await rejectsWith(smb.listShares({ host: 'nas', password: 'pw' }), 'INVALID');
+      assert.equal(state.calls.length, 0);
+    } finally { cleanup(); }
+  });
+
+  it('UNREACHABLE wenn probe fehlschlägt', async () => {
+    const { state, smb, cleanup } = setup({ probe: async () => false });
+    try {
+      await rejectsWith(smb.listShares({ host: 'nas' }), 'UNREACHABLE');
+      assert.equal(state.calls.length, 0);
+    } finally { cleanup(); }
+  });
+
+  it('Meldungen enthalten das Passwort nicht', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: 1, stdout: 'Fehler mit geheim drin', stderr: '' })
+    });
+    try {
+      await assert.rejects(
+        smb.listShares({ host: 'nas', user: 'max', password: 'geheim' }),
+        (e) => !e.message.includes('geheim')
+      );
+    } finally { cleanup(); }
+  });
+
+  it('cachedShares und isLoaded werden nach Erfolg aktualisiert', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: 0, stdout: 'Disk|Musik|\nDisk|Fotos|\n', stderr: '' })
+    });
+    try {
+      assert.equal(smb.isLoaded('nas'), false);
+      assert.deepEqual(smb.cachedShares('nas'), []);
+      await smb.listShares({ host: 'nas' });
+      assert.equal(smb.isLoaded('nas'), true);
+      assert.deepEqual(smb.cachedShares('nas'), ['Fotos', 'Musik']);
+    } finally { cleanup(); }
+  });
+
+  it('INVALID ohne run-Aufruf bei ungültigem Host', async () => {
+    const { state, smb, cleanup } = setup();
+    try {
+      await rejectsWith(smb.listShares({ host: 'bad host' }), 'INVALID');
+      assert.equal(state.calls.length, 0);
+    } finally { cleanup(); }
   });
 });
 
