@@ -26,7 +26,7 @@ describe('unitTexts', () => {
   it('enthält die Werte der Spec', () => {
     const { main, failed } = unitTexts('/opt/ssm');
     for (const line of ['Type=oneshot', 'Restart=on-failure', 'RestartSec=20', 'StartLimitIntervalSec=600',
-      'StartLimitBurst=8', 'TimeoutStartSec=180', 'After=graphical-session.target',
+      'StartLimitBurst=20', 'TimeoutStartSec=180', 'After=graphical-session.target',
       'WantedBy=graphical-session.target', 'OnFailure=ssh-mounter-automount-failed.service',
       'ExecStart="/opt/ssm/bin/ssh-mounter" --automount']) assert.ok(main.includes(line), line);
     assert.equal(/^(Before|Requires)=/m.test(main), false);
@@ -42,7 +42,27 @@ describe('unitTexts', () => {
   });
 });
 
+describe('quoteExec Sonderzeichen', () => {
+  it('verdoppelt Dollarzeichen im Projektpfad', () => {
+    assert.ok(unitTexts('/a/$HOME/${USER}').main.includes('ExecStart="/a/$$HOME/$${USER}/bin/ssh-mounter" --automount'));
+  });
+
+  it('weist Steuerzeichen im Projektpfad ab', () => {
+    assert.throws(() => unitTexts('/a\nExecStart=/bin/evil'), /Steuerzeichen/);
+  });
+});
+
 describe('createAutomountService.sync', () => {
+  it('sync mit Steuerzeichen im Pfad liefert einen Hinweis und schreibt nichts', async () => {
+    const s = setup();
+    try {
+      const res = await s.make('/opt/a\nb').sync(1);
+      assert.match(res.note, /Steuerzeichen/);
+      assert.equal(fs.existsSync(s.unitDir), false);
+      assert.equal(s.calls.length, 0);
+    } finally { s.cleanup(); }
+  });
+
   it('sync(1) schreibt Units (0644), lädt neu und aktiviert', async () => {
     const s = setup();
     try {

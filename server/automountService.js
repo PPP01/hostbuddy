@@ -5,7 +5,11 @@ const MAIN_UNIT = 'ssh-mounter-automount.service';
 const FAILED_UNIT = 'ssh-mounter-automount-failed.service';
 const TIMEOUT_MS = 10000;
 
-const quoteExec = (p) => `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
+// systemd expandiert %-Specifier und $VAR auch in Anführungszeichen; Steuerzeichen würden Zeilen einschleusen.
+const quoteExec = (p) => {
+  if (/[\x00-\x1f\x7f]/.test(p)) throw new Error('Der Projektpfad enthält Steuerzeichen.');
+  return `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, () => '$$')}"`;
+};
 
 /** Inhalt der beiden Unit-Dateien (Spec §5). */
 export function unitTexts(rootDir) {
@@ -13,7 +17,7 @@ export function unitTexts(rootDir) {
 Description=ssh-mounter: dauerhafte Mounts einhängen
 After=graphical-session.target
 StartLimitIntervalSec=600
-StartLimitBurst=8
+StartLimitBurst=20
 OnFailure=${FAILED_UNIT}
 
 [Service]
