@@ -357,6 +357,69 @@ describe('Fake-ssm-cifs', () => {
     }
   });
 
+  it('ssm-cifs mount: zu wenige stdin-Zeilen → exit 2, kein procFile-Eintrag, kein Ordner', async () => {
+    const t = setup();
+    try {
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      // Nur zwei Zeilen (Benutzer + Domain, Passwort fehlt)
+      const two = await run('ssm-cifs', ['mount', 'nas.test', 'Filme'], {
+        env,
+        input: 'admin\nWORKGROUP\n'
+      });
+      assert.equal(two.code, 2, `Zwei Zeilen: exit ${two.code} erwartet 2`);
+      assert.equal(t.read(), '', 'procFile sollte leer bleiben');
+      assert.equal(
+        fs.existsSync(path.join(t.mountRoot, 'nas.test', 'Filme')),
+        false,
+        'Verzeichnis sollte nicht angelegt werden'
+      );
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssm-cifs mount: vier stdin-Zeilen → exit 2', async () => {
+    const t = setup();
+    try {
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      const four = await run('ssm-cifs', ['mount', 'nas.test', 'Filme'], {
+        env,
+        input: 'admin\nWORKGROUP\ngeheim\nextra\n'
+      });
+      assert.equal(four.code, 2, `Vier Zeilen: exit ${four.code} erwartet 2`);
+      assert.equal(t.read(), '', 'procFile sollte leer bleiben');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssm-cifs mount: fehlende Freigabe (nur host) → exit 2', async () => {
+    const t = setup();
+    try {
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      const res = await run('ssm-cifs', ['mount', 'nas.test'], {
+        env,
+        input: 'admin\nWORKGROUP\ngeheim\n'
+      });
+      assert.equal(res.code, 2, `Fehlende Freigabe: exit ${res.code} erwartet 2`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('ssm-cifs umount: unbekannte Option → exit 2', async () => {
+    const t = setup();
+    try {
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      // Erst einhängen, dann mit falscher Option aushängen
+      await run('ssm-cifs', ['mount', 'nas.test', 'Filme'], { env, input: 'admin\n\ngeheim\n' });
+      const res = await run('ssm-cifs', ['umount', 'nas.test', 'Filme', '--sonst'], { env });
+      assert.equal(res.code, 2, `Unbekannte Option: exit ${res.code} erwartet 2`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
   it('ssm-cifs: Musik auf nas.test auch als Gast (leeres Passwort)', async () => {
     const t = setup();
     try {

@@ -116,8 +116,11 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
   ].join('\n');
 
   // ── ssm-cifs ───────────────────────────────────────────────────────────────
-  // Simuliert den echten CIFS-Helfer: mount liest drei Zeilen von stdin
-  // (Benutzer, Domain, Passwort); umount entfernt Datei und Ordner.
+  // Simuliert den echten CIFS-Helfer: mount liest genau drei Zeilen von stdin
+  // (Benutzer, Domain, Passwort, jede mit Zeilenumbruch), danach EOF.
+  // Zu wenige oder zu viele Zeilen → Exit 2 (wie der echte Helfer).
+  // Argumente: mount erwartet genau sub+host+share ($#=3),
+  // umount sub+host+share und optional --lazy ($#=3 oder 4).
   // Passwort »geheim«; Freigabe Musik auf nas.test auch als Gast (leeres PW).
   // Leerzeichen werden im procFile als \040 kodiert.
   const ssm_cifs = [
@@ -136,9 +139,16 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     'enc_src="${enc_src// /\\\\040}"',
     '',
     'if [ "$sub" = "mount" ]; then',
-    '  IFS= read -r user',
-    '  IFS= read -r domain',
-    '  IFS= read -r pw',
+    '  # Genau drei Argumente (sub host share) erforderlich',
+    '  if [ "$#" -ne 3 ]; then',
+    '    echo "ssm-cifs: mount erwartet genau host und share" >&2',
+    '    exit 2',
+    '  fi',
+    '  # Genau drei stdin-Zeilen lesen; zu wenige oder zu viele → Exit 2',
+    '  IFS= read -r user   || exit 2',
+    '  IFS= read -r domain || exit 2',
+    '  IFS= read -r pw     || exit 2',
+    '  if IFS= read -r extra || [ -n "${extra:-}" ]; then exit 2; fi',
     '  if [ "$host" = "weg.test" ]; then',
     '    echo "mount error(113): No route to host" >&2',
     '    exit 32',
@@ -162,6 +172,15 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     'fi',
     '',
     'if [ "$sub" = "umount" ]; then',
+    '  # Drei oder vier Argumente; viertes darf nur --lazy sein',
+    '  if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then',
+    '    echo "ssm-cifs: umount erwartet host share [--lazy]" >&2',
+    '    exit 2',
+    '  fi',
+    '  if [ "$#" -eq 4 ] && [ "$lazy" != "--lazy" ]; then',
+    '    echo "ssm-cifs: unbekannte Option: $lazy" >&2',
+    '    exit 2',
+    '  fi',
     '  if [ -e "$BUSY" ] && [ "$lazy" != "--lazy" ]; then',
     '    echo "umount: $mp: target is busy." >&2',
     '    exit 32',
