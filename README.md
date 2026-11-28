@@ -1,6 +1,6 @@
 # ssh-mounter
 
-Lokale Oberfläche zum Gruppieren, Einhängen (SSHFS) und Öffnen von SSH-Hosts aus `~/.ssh/config`; zusätzlich lassen sich SMB-Freigaben (über `gio`/gvfs) ein- und aushängen.
+Lokale Oberfläche zum Gruppieren, Einhängen (SSHFS) und Öffnen von SSH-Hosts aus `~/.ssh/config`; zusätzlich lassen sich SMB-Freigaben als CIFS-Kernel-Mounts über einen Root-Helfer ein- und aushängen.
 
 ## Installation & Start
 
@@ -20,13 +20,36 @@ bin/ssh-mounter
 
 Über `SSH_MOUNTER_BROWSER` lässt sich ein bestimmter Chromium-Browser wählen; Standard ist `microsoft-edge`, ersatzweise `brave-browser`.
 
+### Installation (CIFS)
+
+Für SMB-Freigaben müssen die Pakete `cifs-utils`, `smbclient` und `libsecret-tools` installiert sein. Danach Helfer und sudoers-Regel einrichten:
+
+```bash
+sudo bin/install-cifs
+```
+
+Das Skript kopiert den Helfer nach `/usr/local/sbin/ssm-cifs` (Eigentümer root:root, Modus 0755) und legt `/etc/sudoers.d/ssm-cifs-<benutzer>` (Modus 0440) mit genau diesen zwei Zeilen an:
+
+```text
+Defaults!/usr/local/sbin/ssm-cifs env_reset, !use_pty
+<benutzer> ALL=(root) NOPASSWD: /usr/local/sbin/ssm-cifs
+```
+
+Vor dem Einrichten prüft das Skript die Datei mit `visudo -cf`. Danach führt es einen Probelauf durch; der Helfer druckt `probe ok` und belegt damit, dass sudo stdin an ihn durchreicht. Mit `bin/install-cifs --check` lässt sich ohne Root-Rechte prüfen, ob die Pakete vorhanden und Helfer und Regel bereits installiert sind.
+
+Die sudoers-Regel erlaubt dem Benutzer nur diesen einen Helfer mit beliebigen Argumenten – die Argumentprüfung übernimmt der Helfer selbst: Er hängt ausschließlich in seinem eigenen, Root-kontrollierten Baum unter `/run/ssm-cifs/mnt/<uid>/…` ein und löst nie einen Pfad aus dem Home des Benutzers auf.
+
+Das Installationsskript läuft als Root aus dem Checkout – deshalb nur aus einem Stand ausführen, dem man vertraut. Nach der Installation hängt nichts mehr vom Checkout ab. Nach einem Update des Helfers `sudo bin/install-cifs` erneut ausführen.
+
+Falls `sudo` systemweit mit `log_input` oder `log_stdin` konfiguriert ist, warnt das Skript ausdrücklich – in diesem Fall würden Passwörter im sudo-Log landen.
+
 ## Bedienung & Fehlersuche
 
 - **Einhängen / Aushängen:** Hosts werden unter `~/mnt/<alias>` eingehängt. Der Status stammt aus `/proc/mounts`. Meldet das Aushängen »belegt«, bietet die Oberfläche ein verzögertes Lösen (`fusermount3 -uz`) an.
 - **Favoriten:** Pro Server lassen sich Ordner als Favoriten merken (★ im Ordnerbrowser); in der Listenansicht öffnet der Knopf »★ Favoriten« den Ordnerbrowser. Favoriten sind auch bei nicht eingehängtem Server sichtbar und bieten je nach Mount-Zustand die Knöpfe Code, Dateien, Remote und Terminal (Code und Dateien nur bei eingehängtem Server). Einen früher gesetzten Standardpfad gibt es nicht mehr; beim Laden der Zustandsdatei (Start) wird er einmalig in einen Favoriten umgewandelt.
 - **Ordnerbrowser:** Lädt erst auf Klick und listet je eine Ebene per SSH (`BatchMode`). Unbekannte Hostschlüssel werden mit `accept-new` übernommen; ein geänderter Schlüssel wird mit klarer Meldung abgelehnt. Es erscheinen höchstens 500 Einträge, versteckte Ordner zuletzt. Ordner mit Backslash in Namen oder Pfad werden nicht unterstützt.
 - **Terminal:** Benötigt `wezterm` (muss installiert sein). Auf Serverebene startet `wezterm start -- ssh <alias>`; bei einem Favoriten oder Ordner wechselt die Shell auf dem Server per `cd` dorthin.
-- **Kontextmenü:** Rechtsklick auf SSH-Serverzeilen (SMB-Serverzeilen haben kein Menü), Favoriten und Ordner öffnet das App-Menü; bei Ordnerzeilen gibt es zusätzlich den Knopf `⋯`. Das Kontextmenü des Browsers erscheint in der App nie.
+- **Kontextmenü:** Rechtsklick auf SSH-Serverzeilen und SMB-Serverzeilen, Favoriten und Ordner öffnet das App-Menü; bei Ordnerzeilen gibt es zusätzlich den Knopf `⋯`. SMB-Serverzeilen haben im Menü nur die Aktion »Passwort…«. Das Kontextmenü des Browsers erscheint in der App nie.
 - **VS-Code-Fenster:** Der erste Klick auf Code in einer App-Sitzung öffnet ohne Rückfrage ein eigenes Fenster über eine Workspace-Datei in `~/.cache/ssh-mounter/`. Jeder weitere Klick bietet »Im ssh-mounter-Fenster ersetzen«, »Zusätzlich ins ssh-mounter-Fenster« und »Neues Fenster« an; der Standard aus den Einstellungen steht vorn, Enter wählt ihn, Escape bricht ab. Remote öffnet immer ein neues Fenster und braucht keinen Mount.
 - **Terminal-Mounts:** Im Terminal ein- oder ausgehängte Hosts erscheinen, sobald das Fenster wieder den Fokus bekommt (Alt+Tab oder Klick).
 - **Einstellungen:** Im Menü (☰ oben rechts) unter »⚙ Einstellungen« lassen sich die Ansicht (»Zwei Spalten« oder »Liste«), die Button-Darstellung (»Symbol + Text«, »Nur Symbol«, »Nur Text«), das Farbschema (»Wie das System«, »Hell«, »Dunkel« – also auch Dark Mode), den »Standard beim Öffnen in VS Code« und die »Anzeige im Bereich ›Eingehängt‹« (»Kompakt« oder »Einzeln«, siehe unten) wählen. Die Auswahl wird sofort gespeichert. Bei Fenstern unter 800 px Breite erscheint automatisch die Liste.
@@ -39,13 +62,29 @@ bin/ssh-mounter
 - **SMB-Server:** Über das Menü »＋ SMB-Server« wird ein Server mit Host (Name oder IP) und optional Benutzer und Domain eingetragen. Er erscheint wie ein SSH-Server als eine sortierbare Zeile in der Serverliste, erkennbar am Samba-Symbol (stilisierter Ordner (Umriss) mit Netzwerkanschluss); die Zeile hat keinen Einhängen-Knopf, ein grüner Punkt zeigt an, dass mindestens eine seiner Freigaben eingehängt ist. Im Bearbeiten-Modus lässt sich der Server wie ein SSH-Server zwischen Gruppen ziehen.
 - **Gruppe »Samba«:** Neue SMB-Server landen in der Standardgruppe »Samba«, die nur sichtbar ist, solange sie Einträge enthält (bestehende Server wurden beim ersten Laden nach dem Update einmalig dorthin verschoben). Eine leere Gruppe »Samba« ist unsichtbar; das gilt auch für eine von Hand angelegte Gruppe gleichen Namens, solange sie leer ist.
 - **SMB-Panel:** Der Server öffnet ein Panel (Spaltenansicht: rechts; Listenansicht: ausklappbar unter der Zeile über »Freigaben«) mit Titel samt Symbol, `benutzer@host` und im Bearbeiten-Modus »Server entfernen«. Der Abschnitt »Favoriten« enthält nur gemerkte Freigaben; darunter zeigt der Abschnitt »Eingehängt« (nur sichtbar, wenn etwas eingehängt ist) eingehängte Freigaben ohne Favorit mit ihrem Einhängepunkt (»Eingehängt unter …«); der Abschnitt »Freigaben« (mit dem Knopf ↻ »Freigaben laden« neben der Überschrift; das Aufklappen lädt die Liste, solange sie noch nie geladen wurde, auch wenn schon eine Freigabe eingehängt ist) ist der Browser mit allen übrigen Freigaben des Servers (weder Favorit noch eingehängt), in dem ☆/★ eine Freigabe als Favorit merkt und je Freigabe Status und die Knöpfe »Einhängen«, »Code«, »Dateien« und »Aushängen« stehen. Der Browser ist nur dann standardmäßig offen, wenn der Server keine Favoriten hat und nichts eingehängt ist. Remote und Terminal gibt es für SMB nicht.
-- **SMB-Freigaben laden:** Die Freigaben werden beim Hinzufügen des Servers geladen. Wählt man später einen Server ohne Favoriten und ohne eingehängte Freigaben, lädt die App sie bei jedem Auswählen bzw. Öffnen still nach, solange die Freigabenliste noch nie geladen wurde (ohne Anmeldedialog; fehlt die Anmeldung, erscheint der Hinweis »Anmeldung nötig – mit ↻ laden.«). Favoriten je SMB-Server sowie Gruppe und Reihenfolge stehen in `~/.config/ssh-mounter/state.json`, nie ein Passwort.
-- **SMB-Mountpunkt:** Der Mountpunkt ist nicht wählbar, gvfs legt ihn fest (`$XDG_RUNTIME_DIR/gvfs/smb-share:server=…,share=…`). Ein frei wählbarer Mountpunkt bräuchte `cifs-utils` mit Root-Rechten und eine Zugangsdatei; das ist nicht Teil dieses Werkzeugs.
-- **SMB und VS Code:** »Code« öffnet den gvfs-Pfad der eingehängten Freigabe in VS Code, mit der üblichen Rückfrage (ersetzen, zusätzlich oder neues Fenster). Der Zugriff läuft über gvfs und kann bei großen Ordnern langsamer sein als SSHFS.
-- **SMB-Anmeldung:** Braucht der Server Zugangsdaten, fragt beim Laden oder Einhängen ein Dialog nach Benutzer, Domain und Passwort. In `~/.config/ssh-mounter/state.json` landen nur Host, Benutzer und Domain, nie das Passwort; es geht ausschließlich über stdin an `gio` und steht nur im Anfragetext der Routen `/api/smb/mount` und `/api/smb/shares`. Ob und wo die Zugangsdaten danach gemerkt werden, verwaltet gvfs (z. B. über den GNOME-Schlüsselbund) selbst; hat der Dateimanager sie bereits gespeichert, fragt die App nicht.
-- **SMB-Status:** Der Status stammt aus dem gvfs-Ordner (`$XDG_RUNTIME_DIR/gvfs`, ersatzweise `/run/user/<uid>/gvfs`). Im Dateimanager eingehängte Freigaben erscheinen, sobald das Fenster wieder den Fokus bekommt; Freigabenamen stehen dort kleingeschrieben und werden ohne Beachtung der Groß-/Kleinschreibung zugeordnet. »Server entfernen« (Bearbeiten-Modus) hängt nichts aus und löscht nichts im Schlüsselbund.
-- **SMB-Fehlersuche:** »Server … ist nicht erreichbar.« (`UNREACHABLE`) heißt, dass Port 445 nach 3 Sekunden nicht antwortet. »Anmeldung fehlgeschlagen.« öffnet den Anmeldedialog erneut, ebenso »Anmeldung erforderlich.«. Meldet die App »gio nicht gefunden«, fehlt das Paket `libglib2.0-bin` (liefert `/usr/bin/gio`); fehlt die SMB-Unterstützung, fehlt `gvfs-backends` (enthält `gvfsd-smb`). Bei einer Zeitüberschreitung bricht die App nach 20 Sekunden (Einhängen) bzw. 10 Sekunden (Aushängen) ab. Das Laden der Freigaben besteht aus Erreichbarkeitsprüfung (3 Sekunden), Lesen (10 Sekunden), ggf. Anmeldeschritt (20 Sekunden) und erneutem Lesen (10 Sekunden) und kann daher bis zu etwa 40 Sekunden dauern. Der Anmeldeschritt hinterlässt einen Server-Mount (smb-browse), den die App nicht aushängt; er ist im Dateimanager sichtbar und harmlos. Schlägt das Aushängen fehl, zeigt die App die Meldung von `gio`; ein »Trotzdem lösen« wie bei SSHFS gibt es für SMB nicht.
+- **SMB-Freigaben laden:** Die Freigaben werden beim Hinzufügen des Servers geladen. Wählt man später einen Server ohne Favoriten und ohne eingehängte Freigaben, lädt die App sie bei jedem Auswählen bzw. Öffnen still nach, solange die Freigabenliste noch nie geladen wurde (ohne Anmeldedialog; fehlt die Anmeldung, erscheint der Hinweis »Anmeldung nötig – mit ↻ laden.«). Freigaben listet die App mit `smbclient -L -g`. Favoriten je SMB-Server sowie Gruppe und Reihenfolge stehen in `~/.config/ssh-mounter/state.json`.
+- **SMB-Mountpunkt:** Eingehängte Freigaben liegen als CIFS-Kernel-Mounts unter `/run/ssm-cifs/mnt/<uid>/<host>/<freigabe>` – Root-eigene Verzeichnisse, die der Helfer anlegt und prüft. Zusätzlich legt die App einen Symlink `~/mnt/<host>-<freigabe>` an; den zeigt die Oberfläche an, und »Dateien« sowie »Code« öffnen ihn. Ist der Name bereits durch eine Datei, einen Ordner oder einen fremden Symlink belegt, bleibt der Mount trotzdem nutzbar – die App zeigt dann den echten CIFS-Pfad statt des Symlinks. Die Mount-Optionen sind `uid` und `gid` des Benutzers, `forceuid,forcegid,file_mode=0600,dir_mode=0700,nounix,soft,nosuid,nodev,iocharset=utf8`; bewusst ohne `noexec`, damit Skripte auf der Freigabe ausgeführt werden können. Die Option `soft` sorgt dafür, dass ein NAS im Standby Prozesse nicht dauerhaft blockiert; Dateioperationen laufen in diesem Fall mit einem Fehler ab, statt endlos zu warten.
+- **SMB und VS Code:** »Code« öffnet den Symlink `~/mnt/<host>-<freigabe>` (bzw. den echten CIFS-Pfad) in VS Code – mit der üblichen Rückfrage (ersetzen, zusätzlich oder neues Fenster). Als Kernel-Dateisystem verhält sich der Mount wie ein lokales Laufwerk; Programme, die Dateien gleichzeitig zum Lesen und Schreiben öffnen (etwa jDownloader), funktionieren ebenfalls.
+- **SMB-Status:** Der Status stammt aus `/proc/mounts`; nur CIFS-Mounts der App unter `/run/ssm-cifs/mnt/<uid>/…` werden berücksichtigt. Freigaben, die über den Dateimanager (gvfs) eingehängt wurden, erscheinen nicht mehr. Schlägt das Aushängen fehl und meldet die App »belegt«, erscheint auch für SMB-Freigaben »Trotzdem lösen« (verzögertes Lösen, offene Dateien können Daten verlieren).
+- **SMB-Fehlersuche:** »CIFS-Helfer nicht eingerichtet« (`NOT_INSTALLED`) bedeutet, dass `sudo bin/install-cifs` noch nicht ausgeführt wurde oder der Helfer danach nicht mehr unter `/usr/local/sbin/ssm-cifs` liegt. `mount error(13)` bedeutet, dass die Zugangsdaten abgelehnt wurden – Passwort, Benutzer oder Domain stimmen nicht. Lautet der Fehler `… vermutlich spricht der Server nur SMB1`, lässt er sich oft durch Aktivieren von SMB2/3 auf dem Server beheben. `BUSY` bedeutet, dass noch offene Dateien oder Prozesse auf die Freigabe zugreifen – »Trotzdem lösen« trennt den Mount trotzdem. Zeitgrenzen: Der Helfer wartet beim Einhängen 18 Sekunden und beim Aushängen 8 Sekunden; die App bricht nach 25 Sekunden (Einhängen) bzw. 15 Sekunden (Aushängen) ab; das Laden der Freigabeliste hat ebenfalls eine Grenze von 15 Sekunden.
 - **Zweitstart:** Läuft bereits eine Instanz, meldet `bin/ssh-mounter` »ssh-mounter läuft bereits.« und beendet sich. Die Meldung erscheint nur im Terminal; ein zweiter Klick im Anwendungsmenü bleibt ohne sichtbare Wirkung. Beim Schließen des Fensters beendet sich der Server nach spätestens 30 Sekunden Leerlauf.
+- **Umstieg von gvfs:** Freigaben, die noch über den Dateimanager (gvfs) eingehängt sind, erscheinen in der App nicht mehr und müssen im Dateimanager ausgehängt werden. Bestehende Symlinks unter `~/mnt` ersetzt die App nur dann automatisch, wenn sie auf den eigenen CIFS-Baum zeigen; Ordner, Dateien und fremde Symlinks lässt sie unverändert. Nach einem Update des Helfers `sudo bin/install-cifs` erneut ausführen.
+
+## Passwörter
+
+Passwörter für SMB-Freigaben und SSH-Hosts (ohne hinterlegten Schlüssel) speichert die App im GNOME-Schlüsselbund. In `~/.config/ssh-mounter/state.json` steht je Host und Server nur ein boolesches Merkzeichen (im Feld `passwords`), das anzeigt, ob ein Passwort gespeichert ist – nie das Passwort selbst.
+
+Im Seahorse-Schlüsselbundbetrachter sind die Einträge unter dem Label `ssh-mounter: SMB <host>` bzw. `ssh-mounter: SSH <alias>` zu finden; das Attribut `application=ssh-mounter` erlaubt eine gezielte Suche.
+
+Beim Einhängen oder Laden der Freigabeliste erscheint der Anmeldedialog mit dem Häkchen »Im Schlüsselbund speichern«, das standardmäßig gesetzt ist. Ist das Häkchen gesetzt, speichert die App das Passwort nach erfolgreichem Anmelden im Schlüsselbund und setzt das Merkzeichen. Beim nächsten Einhängen liest sie das Passwort still aus dem Schlüsselbund, ohne einen Dialog zu öffnen.
+
+Über die Aktion »Passwort…« – für SSH-Hosts und SMB-Server im Kontextmenü und im Panel verfügbar – lässt sich ein Passwort speichern, ändern oder entfernen, ohne eine Freigabe ein- oder aushängen zu müssen. Ist kein Passwort gespeichert, verbindet sich die App als Gast. Ein Passwort erfordert immer einen Benutzernamen; ein Passwort ohne Benutzernamen wird abgelehnt.
+
+**SSH-Passwörter:** Das gespeicherte Passwort dient ausschließlich `sshfs` (Einhängen); für das Terminal, VS-Code-Remote und den Ordnerbrowser fragt `ssh` weiterhin selbst. Keyboard-Interactive-Authentifizierung mit mehreren Schritten (z. B. MFA) wird nicht unterstützt. Der Host-Schlüssel muss bereits bekannt sein – einmal im Terminal `ssh <alias>` ausführen und bestätigen. Beim Passwort-Einhängen verwendet die App `StrictHostKeyChecking=yes`; ein unbekannter Host-Schlüssel führt zur Meldung »Host-Schlüssel unbekannt – einmal im Terminal per `ssh <alias>` verbinden und bestätigen.«
+
+**Fehlermeldungen:** »Gespeichertes Passwort wurde abgelehnt.« bedeutet, dass das Passwort im Schlüsselbund veraltet ist – über »Passwort…« ein neues eingeben. »Schlüsselbund nicht erreichbar.« erscheint, wenn `secret-tool` fehlt (Paket `libsecret-tools`) oder der Schlüsselbund gesperrt ist; die App öffnet dann den Anmeldedialog, damit das Passwort manuell eingegeben werden kann.
+
+»Server entfernen« (Bearbeiten-Modus) löscht auch den Schlüsselbund-Eintrag des Servers. Fehlt das Paket `libsecret-tools`, kann die App keine Passwörter im Schlüsselbund speichern und zeigt beim Einhängen »Schlüsselbund nicht erreichbar.«, wenn ein Merkzeichen gesetzt ist; ansonsten verbindet sie sich als Gast.
 
 ## Sicherheitsmodell & Hinweise
 
