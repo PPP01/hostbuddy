@@ -152,4 +152,60 @@ describe('install-cifs', () => {
     // Trotzdem erfolgreich – nur Warnung
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   });
+
+  it('räumt temporäre Dateien auf, wenn visudo oder cp scheitert', () => {
+    t.fakeAllPackages();
+
+    // (a) visudo scheitert – keine Reste in sudoers.d
+    t.fakeVisudo(1);
+    let r = t.runInstaller([], { SUDO_USER: 'tester' });
+    assert.equal(r.status, 1);
+    const leftovers = fs.readdirSync(t.sudoersD);
+    assert.deepEqual(leftovers, [], 'Keine Reste in sudoers.d nach visudo-Fehler');
+
+    // (b) cp scheitert (sbin nicht beschreibbar) – keine temporären Reste in sbin
+    // Zuerst den in (a) installierten Helfer entfernen
+    const helperFromA = path.join(t.sbin, 'ssm-cifs');
+    if (fs.existsSync(helperFromA)) fs.unlinkSync(helperFromA);
+
+    t.fakeVisudo(0);
+    fs.chmodSync(t.sbin, 0o444);
+    r = t.runInstaller([], { SUDO_USER: 'tester' });
+    assert.notEqual(r.status, 0);
+    fs.chmodSync(t.sbin, 0o755);  // Aufräumen ermöglichen
+    const sbinLeftovers = fs.readdirSync(t.sbin);
+    assert.deepEqual(sbinLeftovers, [], 'Keine Reste in sbin nach cp-Fehler');
+  });
+
+  it('weist unbekannte Argumente ab', () => {
+    t.fakeAllPackages();
+    t.fakeVisudo(0);
+
+    // --chek (Tippfehler) – Exit 2, nichts geschrieben
+    const r = t.runInstaller(['--chek'], { SUDO_USER: 'tester' });
+    assert.equal(r.status, 2, `stderr: ${r.stderr}`);
+    assert.equal(fs.existsSync(path.join(t.sbin, 'ssm-cifs')), false);
+    assert.equal(fs.readdirSync(t.sudoersD).length, 0);
+  });
+
+  it('reicht stderr von visudo bei Ablehnung durch', () => {
+    t.fakeAllPackages();
+    // visudo gibt eine Fehlermeldung auf stderr aus
+    t.fakeBin('visudo', '#!/bin/bash\necho ">>> /tmp/x: Syntaxfehler in Zeile 3 <<<" >&2\nexit 1\n');
+
+    const r = t.runInstaller([], { SUDO_USER: 'tester' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Syntaxfehler/);
+  });
+
+  it('--check ohne SUDO_USER meldet die sudoers-Datei für den aktuellen Nutzer', () => {
+    t.fakeAllPackages();
+
+    // Ohne SUDO_USER – Fallback auf id -un
+    const r = t.runInstaller(['--check'], { SUDO_USER: undefined });
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+    // Die Ausgabe muss den Nutzernamen des aktuellen Prozesses enthalten
+    const currentUser = os.userInfo().username;
+    assert.match(r.stdout, new RegExp(`ssm-cifs-${currentUser}`));
+  });
 });

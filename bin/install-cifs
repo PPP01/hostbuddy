@@ -25,7 +25,14 @@ fi
 
 HELPER_DST="$SBIN_DIR/ssm-cifs"
 
-die() { echo "install-cifs: $1" >&2; exit 1; }
+die() { echo "install-cifs: $1" >&2; exit "${2:-1}"; }
+
+# -- Hilfe --
+usage() {
+  echo "Aufruf: sudo bin/install-cifs        – installiert Helfer und Regel"
+  echo "        bin/install-cifs --check      – prüft nur Pakete und Installation"
+  exit 0
+}
 
 # -- Paketprüfung --
 check_packages() {
@@ -54,29 +61,39 @@ check_packages() {
   return $missing
 }
 
-# -- --check: nur Pakete und vorhandene Installation prüfen --
-if [[ "${1:-}" == "--check" ]]; then
-  rc=0
-  check_packages || rc=1
+# -- Argument prüfen --
+case "${1:-}" in
+  --check)
+    rc=0
+    check_packages || rc=1
 
-  if [[ -x "$HELPER_DST" ]]; then
-    echo "Helfer installiert: $HELPER_DST"
-  else
-    echo "Helfer nicht installiert: $HELPER_DST"
-  fi
+    if [[ -x "$HELPER_DST" ]]; then
+      echo "Helfer installiert: $HELPER_DST"
+    else
+      echo "Helfer nicht installiert: $HELPER_DST"
+    fi
 
-  # sudoers-Datei prüfen (falls SUDO_USER gesetzt)
-  if [[ -n "${SUDO_USER:-}" ]]; then
-    local_sudoers="$SUDOERS_DIR/ssm-cifs-$SUDO_USER"
+    # sudoers-Datei prüfen – Fallback auf id -un, wenn SUDO_USER fehlt
+    check_user="${SUDO_USER:-$(id -un)}"
+    local_sudoers="$SUDOERS_DIR/ssm-cifs-$check_user"
     if [[ -f "$local_sudoers" ]]; then
       echo "sudoers-Datei vorhanden: $local_sudoers"
     else
       echo "sudoers-Datei fehlt: $local_sudoers"
     fi
-  fi
 
-  exit $rc
-fi
+    exit $rc
+    ;;
+  --help|-h)
+    usage
+    ;;
+  "")
+    # Installation – weiter unten
+    ;;
+  *)
+    die "Unbekanntes Argument: »$1«" 2
+    ;;
+esac
 
 # -- Ab hier: Installation – Root erforderlich (nicht im Testmodus) --
 if [[ $TEST_MODE -eq 0 ]] && [[ $EUID -ne 0 ]]; then
@@ -125,6 +142,11 @@ warn_logging() {
 
 warn_logging
 
+# -- Aufräumen bei Abbruch: temporäre Dateien entfernen --
+tmp_helper=""
+tmp_sudoers=""
+trap 'rm -f -- "${tmp_helper:-}" "${tmp_sudoers:-}"' EXIT
+
 # -- Helfer installieren (atomar: temporäre Datei + mv) --
 tmp_helper="$(mktemp "$SBIN_DIR/ssm-cifs.XXXXXX")"
 cp "$HELPER_SRC" "$tmp_helper"
@@ -133,6 +155,7 @@ if [[ $TEST_MODE -eq 0 ]]; then
   chown root:root "$tmp_helper"
 fi
 mv "$tmp_helper" "$HELPER_DST"
+tmp_helper=""
 echo "Helfer installiert: $HELPER_DST"
 
 # -- sudoers-Datei schreiben (nach visudo-Prüfung) --
@@ -143,13 +166,14 @@ tmp_sudoers="$(mktemp "$SUDOERS_DIR/ssm-cifs-$user.XXXXXX")"
 sed "s/__USER__/$user/g" "$TEMPLATE" > "$tmp_sudoers"
 chmod 0440 "$tmp_sudoers"
 
-# visudo prüft die temporäre Datei
-if ! visudo -cf "$tmp_sudoers" >/dev/null 2>&1; then
-  rm -f "$tmp_sudoers"
+# visudo prüft die temporäre Datei – stderr durchreichen, damit der
+# Nutzer den Grund der Ablehnung sieht
+if ! visudo -cf "$tmp_sudoers" >/dev/null; then
   die "visudo hat die sudoers-Datei abgelehnt"
 fi
 
 mv "$tmp_sudoers" "$sudoers_target"
+tmp_sudoers=""
 echo "sudoers-Datei installiert: $sudoers_target"
 
 # -- Probelauf (nicht im Testmodus) --
