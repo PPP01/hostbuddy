@@ -1,6 +1,7 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { smbEndpoint, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { actionMenuItems, hostActions, smbEndpoint, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import SmbIcon from './SmbIcon.svelte';
 
@@ -50,6 +51,10 @@
     return onLoad?.(server);
   }
 
+  function serverMenu(event) {
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key, key === 'password' ? { host } : {})));
+  }
+
   function toggleBrowser() {
     browserOpen = !browserOpen;
     if (browserOpen && !sharesKnown) reload();
@@ -72,17 +77,19 @@
     <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <span class="name">{row.name}</span>
     <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
-    {#if row.mounted && row.host.mountpoint}
-      <span class="mountpoint">Eingehängt unter <code>{row.host.mountpoint}</code></span>
+    {#if row.mounted && (row.host.linkPath || row.host.mountpoint)}
+      <span class="mountpoint">Eingehängt unter <code>{row.host.linkPath ?? row.host.mountpoint}</code></span>
     {/if}
   </li>
 {/snippet}
 
 <div class="panel">
-  <h2>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <h2 oncontextmenu={serverMenu}>
     <span class="dot big" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <SmbIcon decorative />
     {host.title ?? host.host}
+    <span class="server-actions"><HostActions {host} {actions} {buttonStyle} /></span>
   </h2>
   <p class="endpoint">{smbEndpoint(host)}</p>
   {#if editMode}
@@ -180,6 +187,10 @@
     margin: 0;
     font-size: 1.2rem;
     overflow-wrap: anywhere;
+  }
+
+  .server-actions {
+    margin-left: auto;
   }
 
   h3 {

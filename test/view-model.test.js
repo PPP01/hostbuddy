@@ -73,8 +73,8 @@ describe('viewModel', () => {
   });
 
   it('hostActions', () => {
-    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount']);
-    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'terminal', 'mount']);
+    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'terminal', 'mount', 'password']);
   });
 
   it('pathActions', () => {
@@ -83,10 +83,11 @@ describe('viewModel', () => {
   });
 
   it('ACTIONS', () => {
-    assert.deepEqual(Object.keys(ACTIONS), ['code', 'files', 'remote', 'terminal', 'unmount', 'mount']);
+    assert.deepEqual(Object.keys(ACTIONS), ['code', 'files', 'remote', 'terminal', 'unmount', 'mount', 'password']);
     assert.equal(ACTIONS.unmount.icon, '⏏');
     assert.equal(ACTIONS.mount.title, 'Einhängen');
     assert.deepEqual(ACTIONS.terminal, { icon: '>_', label: 'Terminal', title: 'Terminal öffnen' });
+    assert.equal(ACTIONS.password.label, 'Passwort…');
   });
 
   it('DEFAULT_SETTINGS hat genau die fünf Schlüssel', () => {
@@ -299,7 +300,7 @@ describe('SMB-Pseudo-Hosts', () => {
     assert.equal(entries[0].hosts.length, 2);
     assert.deepEqual(entries[0].hosts[0], {
       kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', title: 'nas / Filme',
-      hostName: 'nas', user: 'max', mounted: true, mountpoint: '/g/a', favorites: []
+      hostName: 'nas', user: 'max', mounted: true, mountpoint: '/g/a', linkPath: undefined, favorites: []
     });
     assert.equal(entries[0].hosts[1].alias, 'nas/Musik');
     const anon = smbEntries([{ host: 'nas', user: '', shares: [{ name: 'A', mounted: false }] }]);
@@ -314,7 +315,7 @@ describe('SMB-Pseudo-Hosts', () => {
     assert.equal(endpointLabel(hosts[0]), 'max@nas');
     const anon = smbEntries([{ host: 'nas', shares: [{ name: 'A' }] }]);
     assert.equal(endpointLabel(anon[0].hosts[0]), 'nas');
-    assert.deepEqual(hostActions({ alias: 'a', mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount']);
+    assert.deepEqual(hostActions({ alias: 'a', mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
   });
 
   it('findEntry findet SSH- und SMB-Hosts', () => {
@@ -334,7 +335,7 @@ describe('SMB-Server als Einträge', () => {
     assert.equal(isSmbServer(server), true);
     assert.equal(isSmbServer({ kind: 'smb' }), false);
     assert.equal(isSmbServer(undefined), false);
-    assert.deepEqual(hostActions({ kind: 'smb-server' }), []);
+    assert.deepEqual(hostActions({ kind: 'smb-server' }), ['password']);
     assert.deepEqual(pathActions({ kind: 'smb-server' }), []);
     assert.deepEqual(hostActions({ kind: 'smb', mounted: false }), ['mount']);
     assert.equal(parseSmbAlias('smb:nas'), null);
@@ -396,5 +397,27 @@ describe('SMB-Server als Einträge', () => {
     const all = [...sec.favorites, ...sec.mounted, ...sec.shares];
     assert.equal(all.length, rows.length);
     assert.deepEqual(new Set(all), new Set(rows));
+  });
+
+  it('hostActions enthält password für SSH-Hosts und SMB-Server, nicht für Freigaben', () => {
+    // SSH-Hosts: password wird angehängt
+    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'terminal', 'mount', 'password']);
+    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+    // SMB-Server: nur password
+    assert.deepEqual(hostActions({ kind: 'smb-server' }), ['password']);
+    // SMB-Freigaben: unverändert
+    assert.deepEqual(hostActions({ kind: 'smb', mounted: false }), ['mount']);
+    assert.deepEqual(hostActions({ kind: 'smb', mounted: true }), ['code', 'files', 'unmount']);
+  });
+
+  it('smbEntries übernimmt hasPassword', () => {
+    const smb = [{ host: 'nas', hasPassword: true, shares: [
+      { name: 'Filme', mounted: true, mountpoint: '/m/Filme', linkPath: '~/mnt/nas-Filme' },
+      { name: 'Musik', mounted: false }
+    ]}];
+    const entries = smbEntries(smb);
+    assert.equal(entries[0].server.hasPassword, true);
+    assert.equal(entries[0].hosts[0].linkPath, '~/mnt/nas-Filme');
+    assert.equal(entries[0].hosts[1].linkPath, undefined);
   });
 });

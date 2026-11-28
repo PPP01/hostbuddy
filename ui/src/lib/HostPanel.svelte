@@ -20,7 +20,7 @@
   } = $props();
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key, key === 'password' ? { host } : {})));
   }
 </script>
 

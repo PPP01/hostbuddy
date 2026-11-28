@@ -31,8 +31,7 @@
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 
   function hostMenu(event) {
-    if (smbServer) return;
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key, key === 'password' ? { host } : {})));
   }
 </script>
 
@@ -46,9 +45,10 @@
       <SmbIcon decorative />
       <strong class="alias">{label ?? host.title ?? host.host}</strong>
       <span class="endpoint">{smbEndpoint(host)}</span>
+      <HostActions {host} {actions} {buttonStyle} />
       <button
         type="button"
-        class="edit-fav push"
+        class="edit-fav"
         aria-expanded={sharesOpen}
         onclick={() => (sharesOpen = !sharesOpen)}
       >
@@ -142,10 +142,6 @@
     color: var(--muted);
     font-size: 0.9rem;
     font-family: monospace;
-  }
-
-  .push {
-    margin-left: auto;
   }
 
   .main :global(.host-actions) {

@@ -6,7 +6,7 @@
   import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
   import SmbServerDialog from './lib/SmbServerDialog.svelte';
-  import SmbLoginDialog from './lib/SmbLoginDialog.svelte';
+  import LoginDialog from './lib/LoginDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
   import CodeOpenDialog from './lib/CodeOpenDialog.svelte';
@@ -24,7 +24,7 @@
   let showSettings = $state(false);
   let showSmbServer = $state(false);
   let smb = $state([]);
-  let smbLogin = $state(null);
+  let login = $state(null);
   let showGroupInput = $state(false);
   let editMode = $state(false);
   let selectedAlias = $state('');
@@ -62,7 +62,7 @@
 
   const actions = createHostActions(api, () => refresh(), {
     askCodeMode,
-    onSmbLogin: ({ host, share, error }) => (smbLogin = loginRequest(host, share, { code: error ? 'AUTH_FAILED' : '', message: error })),
+    onLogin: (req) => (login = buildLoginRequest(req)),
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;
@@ -105,14 +105,28 @@
     }
   }
 
-  function loginRequest(host, share, err) {
-    const server = smb.find((s) => s.host === host);
+  // Reichert eine Login-Anfrage mit Serverdaten aus dem lokalen Zustand an.
+  function buildLoginRequest(req) {
+    if (req.kind === 'smb') {
+      const server = smb.find((s) => s.host === req.host);
+      return {
+        kind: 'smb',
+        mode: req.mode,
+        host: req.host,
+        share: req.share ?? null,
+        user: req.user ?? server?.user ?? '',
+        domain: req.domain ?? server?.domain ?? '',
+        hasPassword: req.hasPassword ?? server?.hasPassword ?? false,
+        error: req.error || ''
+      };
+    }
+    // SSH
     return {
-      host,
-      share: share ?? null,
-      user: server?.user ?? '',
-      domain: server?.domain ?? '',
-      error: err?.code === 'AUTH_FAILED' ? err.message : ''
+      kind: 'ssh',
+      mode: req.mode,
+      alias: req.alias,
+      hasPassword: req.hasPassword ?? false,
+      error: req.error || ''
     };
   }
 
@@ -135,8 +149,11 @@
         await api.smbShares(server.host);
         await refresh();
       } catch (err) {
-        if (needsLogin(err)) smbLogin = loginRequest(server.host, null, err);
-        else globalError = err.message || 'Freigaben konnten nicht geladen werden.';
+        if (needsLogin(err)) {
+          login = buildLoginRequest({ kind: 'smb', mode: 'auth', host: server.host, share: null, error: err.code === 'AUTH_FAILED' ? err.message : '' });
+        } else {
+          globalError = err.message || 'Freigaben konnten nicht geladen werden.';
+        }
       }
     });
   }
@@ -176,26 +193,55 @@
   }
 
   // Wirft bei falschen Zugangsdaten, damit der Dialog offen bleibt und die Meldung zeigt.
-  async function submitSmbLogin(creds) {
-    const req = smbLogin;
+  async function submitLogin(creds) {
+    const req = login;
     if (!req) return;
     let note = '';
     try {
-      if (req.share) {
-        note = (await api.smbMount(req.host, req.share, creds))?.note ?? '';
+      if (req.mode === 'store') {
+        // Passwort im Schlüsselbund ablegen
+        if (req.kind === 'smb') {
+          await api.setSmbPassword({ host: req.host, password: creds.password, user: creds.user, domain: creds.domain });
+        } else {
+          await api.setHostPassword(req.alias, creds.password);
+        }
+      } else if (req.kind === 'smb') {
+        // SMB-Authentifizierung
+        if (req.share) {
+          note = (await api.smbMount(req.host, req.share, creds))?.note ?? '';
+        } else {
+          await api.smbShares(req.host, creds);
+        }
       } else {
-        await api.smbShares(req.host, creds);
+        // SSH-Authentifizierung
+        note = (await api.mount(req.alias, { password: creds.password, save: creds.save }))?.note ?? '';
       }
     } catch (err) {
       if (needsLogin(err)) throw err;
-      smbLogin = null;
-      globalError = err.message || 'SMB-Aktion fehlgeschlagen.';
+      login = null;
+      globalError = err.message || 'Anmeldung fehlgeschlagen.';
       return;
     }
-    smbLogin = null;
+    login = null;
     await refresh();
     // Nach dem Neuladen setzen: refresh() leert globalError.
     if (note) globalError = note;
+  }
+
+  async function removeLogin() {
+    const req = login;
+    if (!req) return;
+    try {
+      if (req.kind === 'smb') {
+        await api.deleteSmbPassword(req.host);
+      } else {
+        await api.deleteHostPassword(req.alias);
+      }
+    } catch (err) {
+      globalError = err.message || 'Passwort konnte nicht entfernt werden.';
+    }
+    login = null;
+    await refresh();
   }
 
   async function setTheme(theme) {
@@ -400,7 +446,7 @@
     onCreated={handleSmbServerCreated}
   />
 
-  <SmbLoginDialog request={smbLogin} onSubmit={submitSmbLogin} onCancel={() => (smbLogin = null)} />
+  <LoginDialog request={login} onSubmit={submitLogin} onRemove={removeLogin} onCancel={() => (login = null)} />
 
   <CodeOpenDialog request={codeRequest} defaultMode={view.settings.codeOpen} onChoose={settleCodeRequest} />
 

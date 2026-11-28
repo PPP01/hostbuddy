@@ -16,7 +16,8 @@ export const ACTIONS = {
   remote: { icon: '⇄', label: 'Remote', title: 'Per Remote-SSH öffnen' },
   terminal: { icon: '>_', label: 'Terminal', title: 'Terminal öffnen' },
   unmount: { icon: '⏏', label: 'Aushängen', title: 'Aushängen' },
-  mount: { icon: '⏻', label: 'Einhängen', title: 'Einhängen' }
+  mount: { icon: '⏻', label: 'Einhängen', title: 'Einhängen' },
+  password: { icon: '🔑', label: 'Passwort…', title: 'Passwort verwalten' }
 };
 
 export function endpointLabel(host) {
@@ -40,9 +41,11 @@ export function isSmbServer(host) {
 }
 
 export function hostActions(host) {
-  if (isSmbServer(host)) return [];
+  if (isSmbServer(host)) return ['password'];
   if (host.kind === 'smb') return host.mounted ? ['code', 'files', 'unmount'] : ['mount'];
-  return host.mounted ? ['code', 'files', 'remote', 'terminal', 'unmount'] : ['remote', 'terminal', 'mount'];
+  return host.mounted
+    ? ['code', 'files', 'remote', 'terminal', 'unmount', 'password']
+    : ['remote', 'terminal', 'mount', 'password'];
 }
 
 export function pathActions(host) {
@@ -213,6 +216,7 @@ export function smbEntries(smb) {
       user: server.user || undefined,
       mounted: share.mounted,
       mountpoint: share.mountpoint,
+      linkPath: share.linkPath,
       favorites: []
     }))
   }));
@@ -256,6 +260,7 @@ export function smbServerRows(serverHost, smbData, { browserOpen = false } = {})
         user: serverHost.user || undefined,
         mounted,
         mountpoint: share?.mountpoint,
+        linkPath: share?.linkPath,
         favorites: []
       }
     };

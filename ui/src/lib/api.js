@@ -7,13 +7,14 @@ export class ApiError extends Error {
 }
 
 // Benutzer und Domain auch leer mitsenden (leer überschreibt den gespeicherten Wert);
-// ein leeres Passwort wird weggelassen.
+// ein leeres Passwort wird weggelassen. save nur, wenn definiert (als Boolean).
 function smbCreds(creds = {}) {
   const out = {};
   for (const key of ['user', 'domain']) {
     if (creds[key] !== undefined) out[key] = creds[key];
   }
   if (creds.password) out.password = creds.password;
+  if (creds.save !== undefined) out.save = Boolean(creds.save);
   return out;
 }
 
@@ -38,7 +39,12 @@ export function createApi(fetchImpl = fetch) {
   return {
     hosts: () => request('/api/hosts'),
     keys: () => request('/api/keys'),
-    mount: (alias) => request('/api/mount', 'POST', { alias }),
+    mount: (alias, creds) => {
+      const body = { alias };
+      if (creds?.password) body.password = creds.password;
+      if (creds?.save !== undefined) body.save = Boolean(creds.save);
+      return request('/api/mount', 'POST', body);
+    },
     unmount: (alias, lazy = false) => request('/api/unmount', 'POST', lazy ? { alias, lazy: true } : { alias }),
     addHost: (input) => request('/api/hosts', 'POST', input),
     createGroup: (name) => request('/api/groups', 'POST', { name }),
@@ -61,7 +67,13 @@ export function createApi(fetchImpl = fetch) {
     removeSmbServer: (host) => request('/api/smb/servers/delete', 'POST', { host }),
     smbShares: (host, creds) => request('/api/smb/shares', 'POST', { host, ...smbCreds(creds) }),
     smbMount: (host, share, creds) => request('/api/smb/mount', 'POST', { host, share, ...smbCreds(creds) }),
-    smbUnmount: (host, share) => request('/api/smb/unmount', 'POST', { host, share }),
+    smbUnmount: (host, share, { lazy } = {}) =>
+      request('/api/smb/unmount', 'POST', lazy ? { host, share, lazy: true } : { host, share }),
+    setSmbPassword: ({ host, password, user, domain }) =>
+      request('/api/smb/password', 'POST', { host, password, user, domain }),
+    deleteSmbPassword: (host) => request('/api/smb/password/delete', 'POST', { host }),
+    setHostPassword: (alias, password) => request('/api/hosts/password', 'POST', { alias, password }),
+    deleteHostPassword: (alias) => request('/api/hosts/password/delete', 'POST', { alias }),
     smbFavorite: (host, share, favorite) => request('/api/smb/favorites', 'POST', { host, share, favorite }),
     smbOpen: (host, share, opts = {}) =>
       request('/api/smb/open', 'POST', {

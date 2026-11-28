@@ -3,7 +3,7 @@ import { aliasKey, needsLogin, parseSmbAlias } from './viewModel.js';
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '' });
 
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
-export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onSmbLogin } = {}) {
+export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin } = {}) {
   const states = $state({});
 
   function stateFor(alias) {
@@ -18,7 +18,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         return api.smbMount(host, share);
       case 'unmount':
       case 'lazyUnmount':
-        return api.smbUnmount(host, share);
+        return api.smbUnmount(host, share, { lazy: true });
       case 'favorite':
         return api.smbFavorite(host, share, opts.favorite);
       case 'code':
@@ -55,6 +55,31 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
   async function run(alias, action, opts = {}) {
     const key = aliasKey(alias);
     if (states[key]?.busy) return;
+
+    // Passwort-Aktion: Dialog öffnen, kein API-Aufruf, kein busy-Zustand.
+    if (action === 'password') {
+      const h = opts.host;
+      if (!h) return;
+      if (h.kind === 'smb-server') {
+        onLogin?.({
+          kind: 'smb',
+          mode: 'store',
+          host: h.host,
+          user: h.user || '',
+          domain: h.domain || '',
+          hasPassword: h.hasPassword ?? false
+        });
+      } else {
+        onLogin?.({
+          kind: 'ssh',
+          mode: 'store',
+          alias,
+          hasPassword: h.hasPassword ?? false
+        });
+      }
+      return;
+    }
+
     let callOpts = opts;
     if (action === 'code') {
       // `null` = abgebrochen, `undefined` = kein Modus; die Rückfrage läuft vor `busy`.
@@ -75,11 +100,16 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       states[key] = { ...EMPTY, busy: true, note: res?.note ?? '' };
     } catch (err) {
       if (action === 'code') onCodeOpenFailed?.();
-      const smb = parseSmbAlias(alias);
-      if (smb && action === 'mount' && needsLogin(err)) {
+      if (action === 'mount' && needsLogin(err)) {
         // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
+        const smb = parseSmbAlias(alias);
         states[key] = { ...EMPTY };
-        onSmbLogin?.({ ...smb, error: err.code === 'AUTH_FAILED' ? err.message : '' });
+        const errorMsg = err.code === 'AUTH_FAILED' ? err.message : '';
+        if (smb) {
+          onLogin?.({ kind: 'smb', mode: 'auth', host: smb.host, share: smb.share, error: errorMsg });
+        } else {
+          onLogin?.({ kind: 'ssh', mode: 'auth', alias, error: errorMsg });
+        }
         return;
       }
       const failedAction = action === 'unmount' || action === 'lazyUnmount' ? action : '';

@@ -161,4 +161,46 @@ describe('createApi SMB', () => {
       (err) => err instanceof ApiError && err.code === 'AUTH_REQUIRED'
     );
   });
+
+  it('mount sendet password und save nur, wenn gesetzt, save als Boolean', async () => {
+    const { calls, api } = recorder();
+    await api.mount('a');
+    assert.deepEqual(JSON.parse(calls[0].body), { alias: 'a' });
+    await api.mount('a', { password: 'x', save: true });
+    assert.deepEqual(JSON.parse(calls[1].body), { alias: 'a', password: 'x', save: true });
+    await api.mount('a', { save: false });
+    assert.deepEqual(JSON.parse(calls[2].body), { alias: 'a', save: false });
+    await api.mount('a', {});
+    assert.deepEqual(JSON.parse(calls[3].body), { alias: 'a' });
+    await api.mount('a', { password: '' });
+    assert.deepEqual(JSON.parse(calls[4].body), { alias: 'a' });
+  });
+
+  it('smbUnmount sendet lazy nur, wenn true', async () => {
+    const { calls, api } = recorder();
+    await api.smbUnmount('nas', 'Filme');
+    assert.deepEqual(JSON.parse(calls[0].body), { host: 'nas', share: 'Filme' });
+    await api.smbUnmount('nas', 'Filme', { lazy: true });
+    assert.deepEqual(JSON.parse(calls[1].body), { host: 'nas', share: 'Filme', lazy: true });
+    await api.smbUnmount('nas', 'Filme', {});
+    assert.deepEqual(JSON.parse(calls[2].body), { host: 'nas', share: 'Filme' });
+  });
+
+  it('setSmbPassword, deleteSmbPassword, setHostPassword, deleteHostPassword treffen die richtigen Routen', async () => {
+    const { calls, api } = recorder();
+    await api.setSmbPassword({ host: 'nas', password: 'x', user: 'max', domain: 'WORK' });
+    await api.deleteSmbPassword('nas');
+    await api.setHostPassword('myhost', 'secret');
+    await api.deleteHostPassword('myhost');
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [
+      ['POST', '/api/smb/password'],
+      ['POST', '/api/smb/password/delete'],
+      ['POST', '/api/hosts/password'],
+      ['POST', '/api/hosts/password/delete']
+    ]);
+    assert.deepEqual(JSON.parse(calls[0].body), { host: 'nas', password: 'x', user: 'max', domain: 'WORK' });
+    assert.deepEqual(JSON.parse(calls[1].body), { host: 'nas' });
+    assert.deepEqual(JSON.parse(calls[2].body), { alias: 'myhost', password: 'secret' });
+    assert.deepEqual(JSON.parse(calls[3].body), { alias: 'myhost' });
+  });
 });
