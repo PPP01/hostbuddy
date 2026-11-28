@@ -109,10 +109,10 @@ describe('createAutomountService.sync', () => {
   });
 
   it('liefert Hinweis bei Zeitüberschreitung', async () => {
-    const s = setup(() => ({ code: null, stdout: '', stderr: '', timedOut: true }));
+    const s = setup(() => ({ code: null, stdout: '', stderr: '', timedOut: true, spawnError: 'ABORT_ERR' }));
     try {
       const res = await s.make().sync(1);
-      assert.match(res.note, /Zeitüberschreitung/);
+      assert.match(res.note, /Zeitüberschreitung bei systemctl$/);
     } finally { s.cleanup(); }
   });
 

@@ -55,9 +55,9 @@ export function createAutomountService({ unitDir, rootDir, run }) {
 
   async function systemctl(...args) {
     const r = await run('systemctl', ['--user', ...args], { timeoutMs: TIMEOUT_MS });
+    if (r.timedOut) return 'Zeitüberschreitung bei systemctl';
     if (r.spawnError === 'ENOENT') return 'systemctl nicht gefunden';
     if (r.spawnError) return `systemctl nicht ausführbar (${r.spawnError})`;
-    if (r.timedOut) return 'Zeitüberschreitung bei systemctl';
     if (r.code !== 0) return (r.stderr ?? '').trim() || `systemctl beendete mit Code ${r.code}`;
     return null;
   }
