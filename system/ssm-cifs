@@ -208,7 +208,7 @@ if [[ "$cmd" == "mount" ]]; then
   # Einhängen
   rc=0
   if [[ -n "$pw" ]]; then
-    PASSWD_FD=3 timeout -k 3 18 mount -t cifs "//$host/$share" "$mp" -o "$opts" 3< <(printf '%s\n' "$pw") || rc=$?
+    PASSWD_FD=3 timeout -k 3 18 mount -t cifs "//$host/$share" "$mp" -o "$opts" 3< <(printf '%s' "$pw") || rc=$?
   else
     timeout -k 3 18 mount -t cifs "//$host/$share" "$mp" -o "$opts" || rc=$?
   fi
