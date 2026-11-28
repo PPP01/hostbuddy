@@ -63,7 +63,7 @@ export function toSshfsMounts(entries) {
 
 export function sshfsArgs(alias, mountpoint, { password = false } = {}) {
   const opts = password
-    ? 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=accept-new'
+    ? 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes'
     : 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new';
   return [`${alias}:/`, mountpoint, '-o', opts];
 }
@@ -132,7 +132,7 @@ export function createMounts(deps) {
         const after = list().find((m) => m.alias.toLowerCase() === lower);
         if (after) return after;
         await rmdir(mountpoint);
-        throw makeMountError('TIMEOUT', clean(res.stderr.trim()) || 'Zeitüberschreitung beim Einhängen.');
+        throw makeMountError('TIMEOUT', clean(res.stderr).trim() || 'Zeitüberschreitung beim Einhängen.');
       }
 
       if (res.spawnError === 'ENOENT') {
@@ -150,7 +150,14 @@ export function createMounts(deps) {
           );
         }
         await rmdir(mountpoint);
-        let msg = clean(res.stderr.trim()) || res.spawnError || 'Einhängen fehlgeschlagen.';
+        // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
+        if (hasPassword && /Host key verification failed|No .* host key is known/i.test(res.stderr)) {
+          throw makeMountError(
+            'MOUNT_FAILED',
+            `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
+          );
+        }
+        let msg = clean(res.stderr).trim() || res.spawnError || 'Einhängen fehlgeschlagen.';
         if (/remote host has disconnected/i.test(res.stderr)) {
           msg += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
         }

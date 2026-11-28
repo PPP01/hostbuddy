@@ -62,10 +62,15 @@ describe('sshfsArgs', () => {
       'srv:/',
       '/m/srv',
       '-o',
-      'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=accept-new'
+      'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes'
     ]);
-    // Ohne Flag bleibt das Ergebnis unverändert
+    // accept-new darf bei Passwort-Mounts nicht erscheinen
+    const opts = sshfsArgs('srv', '/m/srv', { password: true })[3];
+    assert.ok(!opts.includes('accept-new'), 'accept-new darf bei Passwort-Mounts nicht erscheinen');
+    assert.ok(opts.includes('StrictHostKeyChecking=yes'), 'StrictHostKeyChecking=yes muss enthalten sein');
+    // Ohne Flag bleibt das Ergebnis unverändert (accept-new bleibt)
     assert.deepEqual(sshfsArgs('srv', '/m/srv', { password: false }), sshfsArgs('srv', '/m/srv'));
+    assert.ok(sshfsArgs('srv', '/m/srv')[3].includes('accept-new'), 'Ohne Passwort bleibt accept-new');
   });
 });
 
@@ -377,6 +382,64 @@ describe('mount mit Passwort', () => {
         assert.ok(e.message.includes('***'), 'Passwort muss durch *** ersetzt werden');
         return true;
       }
+    );
+  });
+
+  it('Redaktion funktioniert auch wenn das Passwort Leerzeichen am Ende hat', async () => {
+    // Passwort endet mit Leerzeichen; trim() vor clean() würde es verpassen
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => ({
+        code: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'bad abc \n',
+        timedOut: false
+      })
+    });
+
+    await assert.rejects(
+      () => mounts.mount('srv', { password: 'abc ' }),
+      (e) => {
+        assert.ok(!e.message.includes('abc'), 'Passwort darf nicht in der Meldung erscheinen');
+        assert.ok(e.message.includes('***'), 'Passwort muss durch *** ersetzt werden');
+        return true;
+      }
+    );
+  });
+
+  it('unbekannter Host-Schlüssel mit Passwort liefert Verbindungshinweis', async () => {
+    const makeHostKey = (stderr) => createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => ({ code: 255, signal: null, stdout: '', stderr, timedOut: false })
+    });
+
+    // »Host key verification failed« mit Passwort → Hinweis mit Alias
+    await assert.rejects(
+      () => makeHostKey('Host key verification failed.\n').mount('nas', { password: 'geheim' }),
+      (e) => e.code === 'MOUNT_FAILED'
+        && e.message.includes('nas')
+        && e.message.includes('Host-Schlüssel')
+    );
+
+    // »No ... host key is known« mit Passwort → Hinweis mit Alias
+    await assert.rejects(
+      () => makeHostKey('No RSA host key is known for nas and you have requested strict checking.\n').mount('nas', { password: 'geheim' }),
+      (e) => e.code === 'MOUNT_FAILED'
+        && e.message.includes('nas')
+        && e.message.includes('Host-Schlüssel')
+    );
+
+    // Dieselbe stderr ohne Passwort → generisches MOUNT_FAILED, kein Hinweis
+    await assert.rejects(
+      () => makeHostKey('Host key verification failed.\n').mount('nas'),
+      (e) => e.code === 'MOUNT_FAILED' && !e.message.includes('Host-Schlüssel')
     );
   });
 });
