@@ -2142,3 +2142,191 @@ describe('Favoriten und Verlauf', () => {
     }
   });
 });
+
+describe('Dauerhafte Mounts', () => {
+  const NAS = { host: 'nas.local', user: '', domain: '' };
+  const HINT = 'Falls für diesen Eintrag ein Passwort nötig ist, über »Passwort…« im Schlüsselbund speichern – sonst klappt das Einhängen bei der Anmeldung nicht.';
+  const state = (extra = {}) => ({
+    seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {}, smb: [NAS], ...extra
+  });
+
+  async function setup(overrides = {}) {
+    const syncCalls = [];
+    const syncResult = overrides.syncResult ?? {};
+    const automountService = { sync: async (count) => { syncCalls.push(count); return syncResult; } };
+    const h = makeHarness({ initialState: state(), ...overrides, deps: { automountService, ...overrides.deps } });
+    const baseUrl = await h.start();
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body, headers = { 'X-SSM': '1' }) =>
+      fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body)
+      });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    return { h, post, get, baseUrl, cookie, syncCalls };
+  }
+
+  it('verlangt X-SSM, JSON und Host', async () => {
+    const { h, post, baseUrl, cookie } = await setup();
+    try {
+      const route = '/api/persistent';
+      assert.equal((await post(route, {}, {})).status, 403, 'ohne X-SSM');
+      const badCt = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'text/plain' },
+        body: 'kein json'
+      });
+      assert.equal(badCt.status, 403, 'falscher Content-Type');
+      const u = new URL(baseUrl);
+      const badHost = await new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: u.hostname,
+          port: u.port,
+          path: route,
+          method: 'POST',
+          headers: { Host: 'evil.local:1234', Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json' }
+        }, (res) => resolve(res.statusCode));
+        req.on('error', reject);
+        req.end('{}');
+      });
+      assert.equal(badHost, 403, 'falscher Host');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('setzt und entfernt SSH- und SMB-Einträge mit gespeicherter Schreibweise', async () => {
+    const { h, post, syncCalls } = await setup();
+    try {
+      let res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'DOCKER1' }, persistent: true });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true });
+      assert.deepEqual(h.getState().persistent, [{ kind: 'ssh', alias: 'docker1' }]);
+
+      res = await post('/api/persistent', { entry: { kind: 'smb', host: 'NAS.local', share: 'Filme' }, persistent: true });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().persistent[1], { kind: 'smb', host: 'nas.local', share: 'Filme' });
+
+      res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().persistent, [{ kind: 'smb', host: 'nas.local', share: 'Filme' }]);
+
+      res = await post('/api/persistent', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, persistent: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().persistent, []);
+      assert.deepEqual(syncCalls, [1, 2, 1, 0]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('antwortet mit 400 und 404 wie bei Favoriten', async () => {
+    const { h, post, syncCalls } = await setup();
+    try {
+      let res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: 'ja' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).code, 'INVALID');
+      res = await post('/api/persistent', { entry: { kind: 'foo' }, persistent: true });
+      assert.equal(res.status, 400);
+      res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, persistent: true });
+      assert.equal(res.status, 404);
+      res = await post('/api/persistent', { entry: { kind: 'smb', host: 'fremd', share: 'x' }, persistent: true });
+      assert.equal(res.status, 404);
+      assert.equal((await res.json()).code, 'UNKNOWN_SERVER');
+      assert.deepEqual(syncCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('antwortet bei unvollständiger SSH-Konfiguration mit 409, SMB geht weiter', async () => {
+    const hostsResult = { hosts: [{ alias: 'docker1', hostName: '10.0.0.1', sourceFile: 'c' }], groupHints: {}, complete: false };
+    const { h, post } = await setup({ hostsResult });
+    try {
+      const ssh = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      assert.equal(ssh.status, 409);
+      assert.equal((await ssh.json()).code, 'CONFIG_INCOMPLETE');
+      const smb = await post('/api/persistent', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, persistent: true });
+      assert.equal(smb.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Passwort-Hinweis nur bei aktivieren, eingehängt und ohne Merkzeichen (SSH)', async () => {
+    const mounted = [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }];
+    const ssh = { kind: 'ssh', alias: 'docker1' };
+    const a = await setup({ mounted });
+    try {
+      let res = await a.post('/api/persistent', { entry: ssh, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true, note: HINT });
+      res = await a.post('/api/persistent', { entry: ssh, persistent: false });
+      assert.deepEqual(await res.json(), { ok: true });
+    } finally {
+      await a.h.stop();
+    }
+    const b = await setup({ mounted, initialState: state({ passwords: ['docker1'] }) });
+    try {
+      const res = await b.post('/api/persistent', { entry: ssh, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true });
+    } finally {
+      await b.h.stop();
+    }
+    const c = await setup({ mounted: [] });
+    try {
+      const res = await c.post('/api/persistent', { entry: ssh, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true });
+    } finally {
+      await c.h.stop();
+    }
+  });
+
+  it('Passwort-Hinweis für eingehängte SMB-Freigaben', async () => {
+    const smb = { list: () => [{ host: 'nas.local', share: 'Filme', mountpoint: '/g/x' }] };
+    const entry = { kind: 'smb', host: 'NAS.local', share: 'Filme' };
+    const a = await setup({ smb });
+    try {
+      const res = await a.post('/api/persistent', { entry, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true, note: HINT });
+    } finally {
+      await a.h.stop();
+    }
+    const probe = await setup({ smb, initialState: state({ passwords: ['smb:nas.local'] }) });
+    try {
+      const res = await probe.post('/api/persistent', { entry, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true });
+    } finally {
+      await probe.h.stop();
+    }
+  });
+
+  it('reicht den Hinweis des Dienstes durch und verbindet beide mit Leerzeichen', async () => {
+    const a = await setup({ syncResult: { note: 'Dienst-Hinweis.' } });
+    try {
+      const res = await a.post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true, note: 'Dienst-Hinweis.' });
+    } finally {
+      await a.h.stop();
+    }
+    const mounted = [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }];
+    const b = await setup({ mounted, syncResult: { note: 'Dienst-Hinweis.' } });
+    try {
+      const res = await b.post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true, note: `${HINT} Dienst-Hinweis.` });
+    } finally {
+      await b.h.stop();
+    }
+  });
+
+  it('GET /api/hosts enthält persistent', async () => {
+    const entry = { kind: 'ssh', alias: 'docker1' };
+    const { h, get } = await setup({ initialState: state({ persistent: [entry] }) });
+    try {
+      const body = await (await get('/api/hosts')).json();
+      assert.deepEqual(body.persistent, [entry]);
+    } finally {
+      await h.stop();
+    }
+  });
+});

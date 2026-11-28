@@ -22,6 +22,7 @@ import {
   removeSmbServer,
   setPinned,
   setPinnedOrder,
+  setPersistent,
   recordRecent,
   removeRecent,
   clearRecent,
@@ -34,6 +35,8 @@ import {
 } from './state.js';
 import { buildSmbView, buildSmbHosts, isValidPassword, isValidCredField } from './smb.js';
 
+const PERSISTENT_PASSWORD_HINT =
+  'Falls für diesen Eintrag ein Passwort nötig ist, über »Passwort…« im Schlüsselbund speichern – sonst klappt das Einhängen bei der Anmeldung nicht.';
 const AUTH_MAX_BYTES = 4 * 1024;
 const JSON_MAX_BYTES = 64 * 1024;
 
@@ -155,7 +158,8 @@ export function createApp(deps) {
     exists,
     uiDir,
     onClientConnected,
-    onClientDisconnected
+    onClientDisconnected,
+    automountService = { sync: async () => ({}) }
   } = deps;
 
   function requireComplete(res) {
@@ -170,25 +174,26 @@ export function createApp(deps) {
     return data;
   }
 
-  function mutateState(res, fn) {
+  // `extra` darf async sein und läuft nach dem Speichern; sein Ergebnis wird in die Antwort gemischt.
+  async function mutateState(res, fn, extra) {
     const data = requireComplete(res);
     if (!data) return;
     try {
       const next = fn(stateStore.load(), data);
       if (next === null) return;
       stateStore.save(next);
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true, ...(extra ? await extra(next) : {}) });
     } catch (err) {
       sendStateError(res, err);
     }
   }
 
   // Einstellungen und Klappzustand hängen nicht von der SSH-Konfiguration ab.
-  function mutateStateLocal(res, fn, extra) {
+  async function mutateStateLocal(res, fn, extra) {
     try {
       const next = fn(stateStore.load());
       stateStore.save(next);
-      sendJson(res, 200, { ok: true, ...(extra ? extra(next) : {}) });
+      sendJson(res, 200, { ok: true, ...(extra ? await extra(next) : {}) });
     } catch (err) {
       sendStateError(res, err);
     }
@@ -201,6 +206,19 @@ export function createApp(deps) {
     } catch {
       // Eingehängt ist eingehängt; der Verlauf ist nur Komfort.
     }
+  }
+
+  function isMountedNow(entry) {
+    try {
+      if (entry.kind === 'ssh') return mounts.list().some((m) => m.alias.toLowerCase() === entry.alias.toLowerCase());
+      return smb.list().some((m) => m.host.toLowerCase() === entry.host.toLowerCase() && m.share === entry.share);
+    } catch {
+      return false;
+    }
+  }
+
+  function flagKeyOf(entry) {
+    return entry.kind === 'ssh' ? passwordKey('ssh', entry.alias) : passwordKey('smb', entry.host);
   }
 
   function sendSmbError(res, err) {
@@ -310,7 +328,7 @@ export function createApp(deps) {
         smbMounted = [];
       }
       const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
-      sendJson(res, 200, { ...view, pinned: state.pinned, recent: state.recent, complete, codeOpened: workspace.hasOpened() });
+      sendJson(res, 200, { ...view, pinned: state.pinned, recent: state.recent, persistent: state.persistent ?? [], complete, codeOpened: workspace.hasOpened() });
     }],
 
     ['GET /api/keys', async (_req, res) => {
@@ -535,6 +553,41 @@ export function createApp(deps) {
         }
         return setPinned(s, { kind: 'ssh', alias: host.alias }, body.pinned);
       });
+    }],
+
+    ['POST /api/persistent', async (_req, res, body) => {
+      const entry = normalizeEntry(body.entry);
+      if (!entry || typeof body.persistent !== 'boolean') {
+        sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
+        return;
+      }
+      // Passwort-Hinweis (nur beim Aktivieren, eingehängt und ohne Merkzeichen) plus Hinweis des Dienstes.
+      const finish = (resolved) => async (next) => {
+        const notes = [];
+        if (body.persistent && isMountedNow(resolved) && !hasPasswordFlag(next, flagKeyOf(resolved))) {
+          notes.push(PERSISTENT_PASSWORD_HINT);
+        }
+        const sync = await automountService.sync((next.persistent ?? []).length);
+        if (sync?.note) notes.push(sync.note);
+        return notes.length ? { note: notes.join(' ') } : {};
+      };
+      if (entry.kind === 'smb') {
+        const server = requireSmbServer(res, entry.host);
+        if (!server) return;
+        const resolved = { ...entry, host: server.host };
+        await mutateStateLocal(res, (s) => setPersistent(s, resolved, body.persistent), finish(resolved));
+        return;
+      }
+      let resolved = null;
+      await mutateState(res, (s, data) => {
+        const host = findHost(data.hosts, entry.alias);
+        if (!host) {
+          sendJson(res, 404, { error: 'Unbekannter Host.' });
+          return null;
+        }
+        resolved = { kind: 'ssh', alias: host.alias };
+        return setPersistent(s, resolved, body.persistent);
+      }, (next) => finish(resolved)(next));
     }],
 
     ['POST /api/pinned/order', async (_req, res, body) => {
