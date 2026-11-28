@@ -56,6 +56,17 @@ describe('sshfsArgs', () => {
       'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new'
     ]);
   });
+
+  it('sshfsArgs mit Passwort nutzt password_stdin ohne BatchMode und ohne Schlüssel', () => {
+    assert.deepEqual(sshfsArgs('srv', '/m/srv', { password: true }), [
+      'srv:/',
+      '/m/srv',
+      '-o',
+      'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=accept-new'
+    ]);
+    // Ohne Flag bleibt das Ergebnis unverändert
+    assert.deepEqual(sshfsArgs('srv', '/m/srv', { password: false }), sshfsArgs('srv', '/m/srv'));
+  });
 });
 
 describe('createMounts', () => {
@@ -243,6 +254,130 @@ describe('createMounts', () => {
     assert.deepEqual(calls[1].args, ['-uz', '/m/d1']);
     assert.equal(calls[1].opts.env.LC_ALL, 'C');
     assert.deepEqual(rmdirs, ['/m/d1']);
+  });
+});
+
+describe('mount mit Passwort', () => {
+  it('mount übergibt das Passwort nur auf stdin und setzt LC_ALL=C', async () => {
+    const calls = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+      }
+    });
+
+    await mounts.mount('srv', { password: 'geheim' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].cmd, 'sshfs');
+    assert.equal(calls[0].opts.input, 'geheim\n');
+    assert.equal(calls[0].opts.env.LC_ALL, 'C');
+    assert.equal(calls[0].opts.timeoutMs, 15000);
+
+    // Das Passwort darf nicht in den sshfs-Argumenten erscheinen
+    const argsStr = JSON.stringify(calls[0].args);
+    assert.ok(!argsStr.includes('geheim'), 'Passwort darf nicht in sshfs-Argumenten erscheinen');
+  });
+
+  it('mount ohne Passwort meldet AUTH_REQUIRED bei Passwort-Servern', async () => {
+    const rmdirs = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirs.push(p); },
+      run: async () => ({
+        code: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'Permission denied (publickey,password).\n',
+        timedOut: false
+      })
+    });
+
+    await assert.rejects(
+      () => mounts.mount('srv'),
+      (e) => e.code === 'AUTH_REQUIRED' && e.message === 'Anmeldung erforderlich.'
+    );
+    assert.deepEqual(rmdirs, ['/m/srv']);
+  });
+
+  it('mount mit Passwort meldet AUTH_FAILED', async () => {
+    const rmdirs = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirs.push(p); },
+      run: async () => ({
+        code: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'Permission denied (publickey,keyboard-interactive).\n',
+        timedOut: false
+      })
+    });
+
+    await assert.rejects(
+      () => mounts.mount('srv', { password: 'geheim' }),
+      (e) => e.code === 'AUTH_FAILED' && e.message === 'Anmeldung fehlgeschlagen.'
+    );
+    assert.deepEqual(rmdirs, ['/m/srv']);
+  });
+
+  it('Permission denied (publickey) bleibt MOUNT_FAILED', async () => {
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => ({
+        code: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'Permission denied (publickey).\n',
+        timedOut: false
+      })
+    });
+
+    await assert.rejects(
+      () => mounts.mount('srv'),
+      (e) => e.code === 'MOUNT_FAILED'
+    );
+    // Auch mit Passwort bleibt (publickey) ein MOUNT_FAILED
+    await assert.rejects(
+      () => mounts.mount('srv', { password: 'geheim' }),
+      (e) => e.code === 'MOUNT_FAILED'
+    );
+  });
+
+  it('Meldungen enthalten das Passwort nicht', async () => {
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => '',
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async () => ({
+        code: 1,
+        signal: null,
+        stdout: '',
+        stderr: 'Fehler mit geheim als Token\n',
+        timedOut: false
+      })
+    });
+
+    await assert.rejects(
+      () => mounts.mount('srv', { password: 'geheim' }),
+      (e) => {
+        assert.ok(!e.message.includes('geheim'), 'Passwort darf nicht in der Meldung erscheinen');
+        assert.ok(e.message.includes('***'), 'Passwort muss durch *** ersetzt werden');
+        return true;
+      }
+    );
   });
 });
 

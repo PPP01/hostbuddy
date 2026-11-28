@@ -61,13 +61,11 @@ export function toSshfsMounts(entries) {
   return mounts;
 }
 
-export function sshfsArgs(alias, mountpoint) {
-  return [
-    `${alias}:/`,
-    mountpoint,
-    '-o',
-    'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new'
-  ];
+export function sshfsArgs(alias, mountpoint, { password = false } = {}) {
+  const opts = password
+    ? 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=accept-new'
+    : 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new';
+  return [`${alias}:/`, mountpoint, '-o', opts];
 }
 
 /**
@@ -100,7 +98,7 @@ export function createMounts(deps) {
       : null;
   }
 
-  function mount(alias) {
+  function mount(alias, { password } = {}) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
     return enqueue(alias, async () => {
@@ -118,15 +116,23 @@ export function createMounts(deps) {
         );
       }
 
+      const hasPassword = typeof password === 'string' && password.length > 0;
+      // Passwort aus Fehlermeldungen entfernen, damit es nie in Antworten erscheint
+      const clean = (s) => (hasPassword ? s.split(password).join('***') : s);
+
       const mountpoint = path.join(base, alias);
       await mkdir(mountpoint);
-      const res = await runFn('sshfs', sshfsArgs(alias, mountpoint), { timeoutMs: 15000 });
+
+      const runOpts = hasPassword
+        ? { timeoutMs: 15000, input: password + '\n', env: { LC_ALL: 'C' } }
+        : { timeoutMs: 15000 };
+      const res = await runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword }), runOpts);
 
       if (res.timedOut) {
         const after = list().find((m) => m.alias.toLowerCase() === lower);
         if (after) return after;
         await rmdir(mountpoint);
-        throw makeMountError('TIMEOUT', res.stderr.trim() || 'Zeitüberschreitung beim Einhängen.');
+        throw makeMountError('TIMEOUT', clean(res.stderr.trim()) || 'Zeitüberschreitung beim Einhängen.');
       }
 
       if (res.spawnError === 'ENOENT') {
@@ -135,8 +141,16 @@ export function createMounts(deps) {
       }
 
       if (res.code !== 0 || res.spawnError) {
+        // AUTH-Erkennung: Server verlangt Passwort oder keyboard-interactive
+        if (/Permission denied \([^)]*(password|keyboard-interactive)/i.test(res.stderr)) {
+          await rmdir(mountpoint);
+          throw makeMountError(
+            hasPassword ? 'AUTH_FAILED' : 'AUTH_REQUIRED',
+            hasPassword ? 'Anmeldung fehlgeschlagen.' : 'Anmeldung erforderlich.'
+          );
+        }
         await rmdir(mountpoint);
-        let msg = res.stderr.trim() || res.spawnError || 'Einhängen fehlgeschlagen.';
+        let msg = clean(res.stderr.trim()) || res.spawnError || 'Einhängen fehlgeschlagen.';
         if (/remote host has disconnected/i.test(res.stderr)) {
           msg += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
         }
