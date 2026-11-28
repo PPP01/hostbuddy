@@ -1,0 +1,167 @@
+#!/bin/bash
+# Installiert den CIFS-Helfer ssm-cifs und die sudoers-Regel.
+# Aufruf: sudo bin/install-cifs        – installiert Helfer und Regel
+#         bin/install-cifs --check      – prüft nur Pakete und vorhandene Installation
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMPLATE="$SCRIPT_DIR/system/ssm-cifs.sudoers.in"
+HELPER_SRC="$SCRIPT_DIR/system/ssm-cifs"
+
+# -- Testnaht: nur wenn nicht Root und SSM_CIFS_TEST_DIR gesetzt --
+if [[ $EUID -ne 0 ]] && [[ -n "${SSM_CIFS_TEST_DIR:-}" ]]; then
+  SBIN_DIR="$SSM_CIFS_TEST_DIR/sbin"
+  SUDOERS_DIR="$SSM_CIFS_TEST_DIR/sudoers.d"
+  SUDOERS_FILE="$SSM_CIFS_TEST_DIR/sudoers"
+  BIN_SEARCH="$SSM_CIFS_TEST_DIR/bin"
+  TEST_MODE=1
+else
+  SBIN_DIR="/usr/local/sbin"
+  SUDOERS_DIR="/etc/sudoers.d"
+  SUDOERS_FILE="/etc/sudoers"
+  BIN_SEARCH=""
+  TEST_MODE=0
+fi
+
+HELPER_DST="$SBIN_DIR/ssm-cifs"
+
+die() { echo "install-cifs: $1" >&2; exit 1; }
+
+# -- Paketprüfung --
+check_packages() {
+  local missing=0
+  local cmds=("mount.cifs" "smbclient" "secret-tool")
+  local pkgs=("cifs-utils" "smbclient" "libsecret-tools")
+
+  for i in 0 1 2; do
+    local cmd="${cmds[$i]}"
+    local pkg="${pkgs[$i]}"
+    local found=0
+
+    if [[ $TEST_MODE -eq 1 ]]; then
+      # Im Testmodus nur in $BIN_SEARCH suchen
+      [[ -x "$BIN_SEARCH/$cmd" ]] && found=1
+    else
+      command -v "$cmd" >/dev/null 2>&1 && found=1
+    fi
+
+    if [[ $found -eq 0 ]]; then
+      echo "Fehlt: $cmd – Paket $pkg installieren"
+      missing=1
+    fi
+  done
+
+  return $missing
+}
+
+# -- --check: nur Pakete und vorhandene Installation prüfen --
+if [[ "${1:-}" == "--check" ]]; then
+  rc=0
+  check_packages || rc=1
+
+  if [[ -x "$HELPER_DST" ]]; then
+    echo "Helfer installiert: $HELPER_DST"
+  else
+    echo "Helfer nicht installiert: $HELPER_DST"
+  fi
+
+  # sudoers-Datei prüfen (falls SUDO_USER gesetzt)
+  if [[ -n "${SUDO_USER:-}" ]]; then
+    local_sudoers="$SUDOERS_DIR/ssm-cifs-$SUDO_USER"
+    if [[ -f "$local_sudoers" ]]; then
+      echo "sudoers-Datei vorhanden: $local_sudoers"
+    else
+      echo "sudoers-Datei fehlt: $local_sudoers"
+    fi
+  fi
+
+  exit $rc
+fi
+
+# -- Ab hier: Installation – Root erforderlich (nicht im Testmodus) --
+if [[ $TEST_MODE -eq 0 ]] && [[ $EUID -ne 0 ]]; then
+  die "Root-Rechte erforderlich – mit sudo aufrufen"
+fi
+
+# -- SUDO_USER prüfen --
+user="${SUDO_USER:-}"
+if [[ -z "$user" ]]; then
+  die "SUDO_USER nicht gesetzt"
+fi
+if [[ "$user" == "root" ]]; then
+  die "SUDO_USER darf nicht root sein"
+fi
+if [[ ! "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+  die "Ungültiger SUDO_USER: »$user«"
+fi
+
+# -- Pakete prüfen --
+if ! check_packages; then
+  die "Fehlende Pakete – Installation abgebrochen"
+fi
+
+# -- Logging-Warnung --
+warn_logging() {
+  local warned=0
+  # Hauptdatei prüfen
+  if [[ -f "$SUDOERS_FILE" ]]; then
+    if grep -qE '(log_input|log_stdin)' "$SUDOERS_FILE" 2>/dev/null; then
+      echo "Warnung: $SUDOERS_FILE enthält log_input/log_stdin – stdin wird protokolliert"
+      warned=1
+    fi
+  fi
+  # sudoers.d/* prüfen
+  if [[ -d "$SUDOERS_DIR" ]]; then
+    for f in "$SUDOERS_DIR"/*; do
+      [[ -f "$f" ]] || continue
+      if grep -qE '(log_input|log_stdin)' "$f" 2>/dev/null; then
+        echo "Warnung: $f enthält log_input/log_stdin – stdin wird protokolliert"
+        warned=1
+      fi
+    done
+  fi
+  return 0
+}
+
+warn_logging
+
+# -- Helfer installieren (atomar: temporäre Datei + mv) --
+tmp_helper="$(mktemp "$SBIN_DIR/ssm-cifs.XXXXXX")"
+cp "$HELPER_SRC" "$tmp_helper"
+chmod 0755 "$tmp_helper"
+if [[ $TEST_MODE -eq 0 ]]; then
+  chown root:root "$tmp_helper"
+fi
+mv "$tmp_helper" "$HELPER_DST"
+echo "Helfer installiert: $HELPER_DST"
+
+# -- sudoers-Datei schreiben (nach visudo-Prüfung) --
+sudoers_target="$SUDOERS_DIR/ssm-cifs-$user"
+tmp_sudoers="$(mktemp "$SUDOERS_DIR/ssm-cifs-$user.XXXXXX")"
+
+# Vorlage mit ersetztem __USER__ in die temporäre Datei schreiben
+sed "s/__USER__/$user/g" "$TEMPLATE" > "$tmp_sudoers"
+chmod 0440 "$tmp_sudoers"
+
+# visudo prüft die temporäre Datei
+if ! visudo -cf "$tmp_sudoers" >/dev/null 2>&1; then
+  rm -f "$tmp_sudoers"
+  die "visudo hat die sudoers-Datei abgelehnt"
+fi
+
+mv "$tmp_sudoers" "$sudoers_target"
+echo "sudoers-Datei installiert: $sudoers_target"
+
+# -- Probelauf (nicht im Testmodus) --
+if [[ $TEST_MODE -eq 0 ]]; then
+  echo "Probelauf: stdin-Durchreichung durch sudo prüfen …"
+  probe_out=$(printf 'a\nb\nc\n' | setsid sudo -n -u "$user" sudo -n "$HELPER_DST" --probe 2>&1) || true
+  if [[ "$probe_out" == *"probe ok"* ]]; then
+    echo "Probelauf erfolgreich: $probe_out"
+  else
+    echo "Probelauf fehlgeschlagen: $probe_out" >&2
+    die "stdin-Durchreichung durch sudo funktioniert nicht"
+  fi
+fi
+
+echo "Installation abgeschlossen."
