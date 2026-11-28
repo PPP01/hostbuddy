@@ -33,6 +33,7 @@ import {
   normalizeEntry,
   entryKey,
   setPinned,
+  setPersistent,
   setPinnedOrder,
   recordRecent,
   removeRecent,
@@ -63,7 +64,7 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/ssh-mounter/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], persistent: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
 
       const sample = {
         seeded: true,
@@ -71,6 +72,7 @@ describe('loadState & saveState', () => {
         hostGroup: { wrt: 'Home', docker1: 'Docker' },
         favorites: { docker1: ['/docker-data'] },
         pinned: [],
+        persistent: [{ kind: 'ssh', alias: 'docker1' }],
         recent: [],
         settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', mountedView: 'single', recentLimit: 10 },
         collapsed: ['Home'],
@@ -84,7 +86,7 @@ describe('loadState & saveState', () => {
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], persistent: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -1076,5 +1078,87 @@ describe('Favoritenliste und Verlauf', () => {
     const hosts = view.groups.flatMap((g) => g.hosts);
     assert.equal(hosts.find((h) => h.alias === 'web').pinned, true);
     assert.equal(hosts.find((h) => h.alias === 'db').pinned, false);
+  });
+});
+
+describe('dauerhafte Einträge', () => {
+  const NASSRV = { host: 'nas.local', user: '', domain: '' };
+  const base = (extra = {}) => ({ seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], persistent: [], recent: [], settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, ...extra });
+  const codeOf = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      return err.code;
+    }
+    return undefined;
+  };
+  const writeState = (obj) => {
+    const { home } = makeTempHome();
+    const p = path.join(home, 'state.json');
+    fs.writeFileSync(p, JSON.stringify(obj));
+    return p;
+  };
+
+  it('loadState normalisiert persistent wie pinned', () => {
+    const p = writeState({ persistent: [{ kind: 'ssh', alias: 'a' }, { kind: 'ssh', alias: 'A' }, { kind: 'foo' }] });
+    assert.deepEqual(loadState(p).persistent, [{ kind: 'ssh', alias: 'a' }]);
+  });
+
+  it('fehlende Datei und fehlendes Feld liefern persistent: []', () => {
+    const { home } = makeTempHome();
+    assert.deepEqual(loadState(path.join(home, 'gibtsnicht.json')).persistent, []);
+    assert.deepEqual(loadState(writeState({ groups: [] })).persistent, []);
+  });
+
+  it('saveState und loadState erhalten persistent', () => {
+    const { home } = makeTempHome();
+    const p = path.join(home, 'state.json');
+    const s = setPersistent(base(), { kind: 'ssh', alias: 'docker1' }, true);
+    saveState(p, s);
+    assert.deepEqual(loadState(p).persistent, [{ kind: 'ssh', alias: 'docker1' }]);
+  });
+
+  it('setPersistent setzt und entfernt; andere Mutationen erhalten persistent', () => {
+    let s = setPersistent(base(), { kind: 'smb', host: 'nas.local', share: 'Filme' }, true);
+    s = setPersistent(s, { kind: 'ssh', alias: 'web' }, true);
+    s = setPersistent(s, { kind: 'ssh', alias: 'WEB' }, true);
+    assert.deepEqual(s.persistent, [{ kind: 'smb', host: 'nas.local', share: 'Filme' }, { kind: 'ssh', alias: 'WEB' }]);
+    s = setPinned(s, { kind: 'ssh', alias: 'docker1' }, true);
+    assert.equal(s.persistent.length, 2);
+    s = setPersistent(s, { kind: 'smb', host: 'NAS.local', share: 'filme' }, false);
+    assert.deepEqual(s.persistent, [{ kind: 'ssh', alias: 'WEB' }]);
+    assert.equal(codeOf(() => setPersistent(s, { kind: 'ssh', alias: 'x' }, 'ja')), 'INVALID');
+    assert.equal(codeOf(() => setPersistent(s, { kind: 'smb', host: 'nas', share: 'a/b' }, true)), 'INVALID');
+  });
+
+  it('pruneState entfernt persistent-Einträge unbekannter Hosts und Server', () => {
+    const s = base({
+      smb: [NASSRV],
+      persistent: [
+        { kind: 'ssh', alias: 'DOCKER1' },
+        { kind: 'ssh', alias: 'weg' },
+        { kind: 'smb', host: 'nas.local', share: 'Filme' },
+        { kind: 'smb', host: 'fremd', share: 'x' }
+      ]
+    });
+    const r = pruneState(s, ['docker1']);
+    assert.deepEqual(r.persistent, [{ kind: 'ssh', alias: 'DOCKER1' }, { kind: 'smb', host: 'nas.local', share: 'Filme' }]);
+  });
+
+  it('removeSmbServer entfernt persistent-Einträge des Servers', () => {
+    const s = base({
+      smb: [NASSRV, { host: 'zwei', user: '', domain: '' }],
+      persistent: [{ kind: 'smb', host: 'NAS.local', share: 'Filme' }, { kind: 'smb', host: 'zwei', share: 'a' }, { kind: 'ssh', alias: 'h' }]
+    });
+    const r = removeSmbServer(s, 'nas.local');
+    assert.deepEqual(r.persistent, [{ kind: 'smb', host: 'zwei', share: 'a' }, { kind: 'ssh', alias: 'h' }]);
+  });
+
+  it('buildView markiert dauerhafte SSH-Hosts', () => {
+    const hosts = [{ alias: 'docker1', sourceFile: 'c' }, { alias: 'web', sourceFile: 'c' }];
+    const view = buildView(hosts, base({ seeded: true, persistent: [{ kind: 'ssh', alias: 'DOCKER1' }] }), []);
+    const all = view.groups.flatMap((g) => g.hosts);
+    assert.equal(all.find((h) => h.alias === 'docker1').persistent, true);
+    assert.equal(all.find((h) => h.alias === 'web').persistent, false);
   });
 });

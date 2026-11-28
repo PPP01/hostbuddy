@@ -202,6 +202,7 @@ function carry(state) {
   return {
     favorites: normalizeFavorites(state.favorites),
     pinned: normalizePinned(state.pinned),
+    persistent: normalizePinned(state.persistent),
     recent: normalizeRecent(state.recent, settings.recentLimit),
     settings,
     collapsed: normalizeCollapsed(state.collapsed),
@@ -213,7 +214,7 @@ function carry(state) {
 }
 
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], recent: [], settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] };
+  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], persistent: [], recent: [], settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] };
 }
 
 function makeStateError(code, message) {
@@ -291,6 +292,7 @@ export function loadState(statePath, now = () => new Date()) {
       hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
       favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
       pinned: normalizePinned(pinned),
+      persistent: normalizePinned(parsed.persistent),
       recent: normalizeRecent(parsed.recent, settings.recentLimit),
       settings,
       collapsed: normalizeCollapsed(parsed.collapsed),
@@ -385,6 +387,7 @@ export function pruneState(state, aliases) {
     hostGroup,
     favorites,
     pinned: carried.pinned.filter(known),
+    persistent: carried.persistent.filter(known),
     recent: carried.recent.filter(known),
     settings: carried.settings,
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
@@ -688,6 +691,7 @@ export function removeSmbServer(state, host) {
     ...state,
     ...carried,
     pinned: carried.pinned.filter((e) => !ofServer(e)),
+    persistent: carried.persistent.filter((e) => !ofServer(e)),
     recent: carried.recent.filter((e) => !ofServer(e)),
     hostGroup,
     order,
@@ -705,6 +709,17 @@ export function setPinned(state, entry, pinned) {
   const key = entryKey(normalized);
   const rest = normalizePinned(state.pinned).filter((e) => entryKey(e) !== key);
   return { ...state, ...carry(state), pinned: pinned ? [...rest, normalized] : rest };
+}
+
+/** Markiert einen Eintrag als dauerhaft (beim Login automatisch eingehängt) oder hebt das auf; neu ans Ende, Gleichheit nach entryKey. */
+export function setPersistent(state, entry, persistent) {
+  const normalized = normalizeEntry(entry);
+  if (!normalized || typeof persistent !== 'boolean') {
+    throw makeStateError('INVALID', 'Ungültiger Eintrag.');
+  }
+  const key = entryKey(normalized);
+  const rest = normalizePinned(state.persistent).filter((e) => entryKey(e) !== key);
+  return { ...state, ...carry(state), persistent: persistent ? [...rest, normalized] : rest };
 }
 
 /** Übernimmt eine neue Reihenfolge der Favoriten; die Menge muss (nach entryKey) die aktuelle sein. */
@@ -781,6 +796,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
 
   const favorites = normalizeFavorites(state.favorites);
   const pinnedSshKeys = new Set(normalizePinned(state.pinned).filter((e) => e.kind === 'ssh').map(entryKey));
+  const persistentSshKeys = new Set(normalizePinned(state.persistent).filter((e) => e.kind === 'ssh').map(entryKey));
   const passwordSet = new Set(normalizePasswords(state.passwords));
   const groupSet = new Set(state.groups);
   const buckets = new Map();
@@ -806,6 +822,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
           ...(mount ? { mountpoint: mount.mountpoint } : {}),
           favorites: favKey !== undefined ? [...favorites[favKey]] : [],
           pinned: pinnedSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
+          persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           hasPassword: passwordSet.has(passwordKey('ssh', host.alias))
         };
 
