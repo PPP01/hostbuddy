@@ -79,6 +79,18 @@ Falls `sudo` systemweit mit `log_input` oder `log_stdin` konfiguriert ist, warnt
 - **Alle:** Die bisherige Serverliste mit Gruppen, Zuklappen und Bearbeiten-Modus. Wer im Menü »✎ Bearbeiten« einschaltet, landet automatisch auf diesem Reiter (die Wahl wird nicht gemerkt); danach lässt sich weiterhin frei zwischen den Reitern wechseln.
 - **Filter:** Das Feld »Filtern…« filtert bei jeder Eingabe den offenen Reiter (Teilwort, ohne Beachtung der Groß-/Kleinschreibung, über SSH-Alias, HostName und Benutzer bzw. SMB-Host und Freigabename). Unter »Alle« bleiben nur Gruppen mit Treffern, während der Suche aufgeklappt (der gespeicherte Klappzustand ändert sich nicht); ein SMB-Server passt auch über den Namen einer bekannten Freigabe. Der Bereich »Eingehängt« wird nicht gefiltert. Der Suchbegriff bleibt beim Reiterwechsel stehen, wird aber nicht gespeichert; Escape im Feld leert es. Während ein Filter aktiv ist, lässt sich nichts sortieren: Die Ziehgriffe der Favoriten sind ausgeblendet, und ein eingeschalteter Bearbeiten-Modus wirkt unter »Alle« erst wieder, wenn das Feld leer ist.
 
+## Dauerhafte Mounts
+
+Ausgewählte SSH-Hosts und SMB-Freigaben hängt die App bei jeder Anmeldung automatisch ein.
+
+- **Schalten:** Im Kontextmenü eines Eintrags »⚓ Dauerhaft einhängen« bzw. »⚓ Nicht mehr dauerhaft« oder der Knopf ⚓ im rechten Panel. Dauerhafte Einträge tragen in den Listen ein ⚓ als Kennzeichen. Sie erscheinen nicht unter »Zuletzt«.
+- **Einschalten hängt sofort ein:** Ist der Eintrag noch nicht eingehängt, wird er beim Einschalten direkt eingehängt. **Ausschalten hängt nicht aus** – ein bestehender Mount bleibt bis zum manuellen Aushängen bestehen.
+- **Einhängen bei der Anmeldung:** Das übernimmt der Benutzerdienst `ssh-mounter-automount.service`. Die App richtet ihn selbst ein, sobald der erste Eintrag dauerhaft markiert wird, und aktualisiert ihn bei Bedarf; ein Eingriff in `~/.config/systemd/user` ist nicht nötig. Schlägt ein Eintrag vorübergehend fehl (etwa weil das Netzwerk noch fehlt), versucht der Dienst es bis zu 5 Minuten lang immer wieder.
+- **Benachrichtigung:** Dauerhafte Fehler (etwa ein abgelehntes Passwort) und Fehler nach Ablauf der 5 Minuten meldet der Dienst als Desktop-Benachrichtigung, je Eintrag höchstens einmal je Sitzung. Bleiben nach den Wiederholungen Einträge offen, erscheint zusätzlich ein Sammelhinweis.
+- **Prüfen:** `systemctl --user status ssh-mounter-automount` zeigt den Zustand, `journalctl --user -u ssh-mounter-automount` das Protokoll des letzten Laufs.
+- **Voraussetzungen:** Passwörter müssen im Schlüsselbund gespeichert sein (der Login-Dialog erzwingt das beim Einschalten), der SSH-Host-Schlüssel muss bereits bekannt sein, und für Benachrichtigungen wird `notify-send` aus dem Paket `libnotify-bin` gebraucht – fehlt es, bleibt es bei der Protokollzeile.
+- **Projekt verschoben:** Der Dienst enthält den absoluten Pfad zum Projekt. Wurde das Verzeichnis verschoben, die App einmal starten – sie schreibt den Dienst dann neu.
+
 ## Passwörter
 
 Passwörter für SMB-Freigaben und SSH-Hosts (ohne hinterlegten Schlüssel) speichert die App im GNOME-Schlüsselbund. In `~/.config/ssh-mounter/state.json` steht je Host und Server nur ein boolesches Merkzeichen (im Feld `passwords`), das anzeigt, ob ein Passwort gespeichert ist – nie das Passwort selbst.

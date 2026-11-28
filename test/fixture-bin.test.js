@@ -175,6 +175,20 @@ describe('Fake-Starter und Fake-ssh', () => {
     }
   });
 
+  it('systemctl und notify-send protokollieren wie wezterm', () => {
+    const t = setupLaunch();
+    try {
+      exec(t, 'systemctl', ['--user', 'enable', 'ssh-mounter-automount.service']);
+      exec(t, 'notify-send', ['Titel mit Leerzeichen', 'Text']);
+      assert.equal(
+        fs.readFileSync(t.launchLog, 'utf8'),
+        'CALL systemctl\nARG --user\nARG enable\nARG ssh-mounter-automount.service\nCALL notify-send\nARG Titel mit Leerzeichen\nARG Text\n'
+      );
+    } finally {
+      t.cleanup();
+    }
+  });
+
   it('Starter laufen ohne launchLog und schreiben nichts', () => {
     const t = setup();
     try {

@@ -13,7 +13,7 @@ export const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
  * oder einfache Schlüsselbund- und CIFS-Operationen simulieren.
  *
  * Binaries: sshfs, fusermount3, ssh, sudo, ssm-cifs, smbclient, secret-tool,
- *           wezterm, code, xdg-open.
+ *           wezterm, code, xdg-open, systemctl, notify-send.
  * kein gio mehr (gvfs entfällt).
  */
 export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyringDir, mountRoot }) {
@@ -293,7 +293,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     ''
   ].join('\n');
 
-  // ── Starter (wezterm, code, xdg-open) ─────────────────────────────────────
+  // ── Starter (wezterm, code, xdg-open, systemctl, notify-send) ──
   const starter = (name) => [
     '#!/usr/bin/env bash',
     launchLog ? `LOG=${q(launchLog)}` : 'LOG=""',
@@ -313,7 +313,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     ['smbclient', smbclient],
     ['secret-tool', secret_tool]
   ];
-  for (const name of ['wezterm', 'code', 'xdg-open']) scripts.push([name, starter(name)]);
+  for (const name of ['wezterm', 'code', 'xdg-open', 'systemctl', 'notify-send']) scripts.push([name, starter(name)]);
 
   for (const [name, text] of scripts) {
     const file = path.join(dir, name);
