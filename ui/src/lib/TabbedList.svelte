@@ -139,6 +139,17 @@
 {/snippet}
 
 <div class="tabbed">
+  <!-- »Eingehängt« steht über Filter und Reitern und ist von beiden deutlich abgesetzt; ungefiltert in allen Reitern. -->
+  {#if mounted.length > 0}
+    <div class="mounted-block">
+      <MountedSection hosts={mounted}>
+        {#each mounted as host (host.alias)}
+          {@render mountedRow(host)}
+        {/each}
+      </MountedSection>
+    </div>
+  {/if}
+
   <input
     class="filter"
     type="search"
@@ -168,12 +179,6 @@
       </button>
     {/each}
   </div>
-
-  <MountedSection hosts={mounted}>
-    {#each mounted as host (host.alias)}
-      {@render mountedRow(host)}
-    {/each}
-  </MountedSection>
 
   <div class="panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${tab}`}>
     {#if tab === 'pinned'}
@@ -208,6 +213,11 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
+  }
+
+  .mounted-block {
+    padding-bottom: 1rem;
+    border-bottom: 2px solid var(--line);
   }
 
   .filter {
