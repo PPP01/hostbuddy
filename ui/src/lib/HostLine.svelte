@@ -31,7 +31,7 @@
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key, key === 'password' ? { host } : {})));
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
   }
 </script>
 

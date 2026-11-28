@@ -20,7 +20,7 @@
   } = $props();
 
   function hostMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key, key === 'password' ? { host } : {})));
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
   }
 </script>
 
@@ -47,8 +47,8 @@
       {host.title ?? host.alias}
     </h2>
     <p class="endpoint">{endpointLabel(host)}</p>
-    {#if host.mounted}
-      <p class="mountpoint">Eingehängt unter <code>{host.mountpoint}</code></p>
+    {#if host.mounted && (host.linkPath || host.mountpoint)}
+      <p class="mountpoint">Eingehängt unter <code>{host.linkPath ?? host.mountpoint}</code></p>
     {/if}
     <div class="actions">
       <HostActions {host} {actions} {buttonStyle} />

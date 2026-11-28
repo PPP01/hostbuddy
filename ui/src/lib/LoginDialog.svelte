@@ -35,8 +35,8 @@
   // Nach dem ersten Absenden zählt nur noch der Fehler des aktuellen Versuchs.
   const shownError = $derived(attempted ? localError : request?.error || '');
 
-  // Bei SMB im store-Modus: Benutzer ist Pflicht, sobald ein Passwort eingegeben ist.
-  const userRequired = $derived(!isSsh && isStore && password.length > 0);
+  // Bei SMB (beiden Modi): Benutzer ist Pflicht, sobald ein Passwort eingegeben ist.
+  const userRequired = $derived(!isSsh && password.length > 0);
 
   async function handleSubmit(e) {
     e.preventDefault();

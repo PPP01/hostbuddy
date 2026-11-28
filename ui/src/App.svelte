@@ -238,7 +238,10 @@
         await api.deleteHostPassword(req.alias);
       }
     } catch (err) {
+      // Kein Neuladen nach Fehler: refresh() würde globalError löschen.
+      login = null;
       globalError = err.message || 'Passwort konnte nicht entfernt werden.';
+      return;
     }
     login = null;
     await refresh();

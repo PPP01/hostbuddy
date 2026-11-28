@@ -21,8 +21,7 @@
   }
 
   function hostMenu(event) {
-    if (smbServer) return;
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key)));
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
   }
 </script>
 

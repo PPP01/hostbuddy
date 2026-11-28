@@ -1,0 +1,81 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+// Svelte-Runes-Shim für node --test: $state gibt den Anfangswert zurück (Reaktivität nicht benötigt).
+globalThis.$state = (v) => v;
+
+const { createHostActions } = await import('../ui/src/lib/hostActions.svelte.js');
+
+function makeApi() {
+  const calls = [];
+  return {
+    calls,
+    smbUnmount: (host, share, opts) => { calls.push({ fn: 'smbUnmount', host, share, opts }); return Promise.resolve({}); },
+    smbMount: (host, share, creds) => { calls.push({ fn: 'smbMount', host, share, creds }); return Promise.resolve({}); },
+    smbFavorite: (host, share, fav) => { calls.push({ fn: 'smbFavorite', host, share, fav }); return Promise.resolve({}); },
+    smbOpen: (host, share, opts) => { calls.push({ fn: 'smbOpen', host, share, opts }); return Promise.resolve({}); },
+    mount: (alias, creds) => { calls.push({ fn: 'mount', alias, creds }); return Promise.resolve({}); },
+    unmount: (alias, lazy) => { calls.push({ fn: 'unmount', alias, lazy }); return Promise.resolve({}); },
+    open: (alias, kind, opts) => { calls.push({ fn: 'open', alias, kind, opts }); return Promise.resolve({}); }
+  };
+}
+
+describe('createHostActions', () => {
+  it('SMB unmount sendet kein lazy, lazyUnmount sendet lazy: true', async () => {
+    const api = makeApi();
+    const ha = createHostActions(api, () => Promise.resolve());
+
+    await ha.run('nas/Filme', 'unmount');
+    assert.equal(api.calls.length, 1);
+    assert.equal(api.calls[0].fn, 'smbUnmount');
+    assert.equal(api.calls[0].host, 'nas');
+    assert.equal(api.calls[0].share, 'Filme');
+    assert.equal(api.calls[0].opts, undefined);
+
+    await ha.run('nas/Filme', 'lazyUnmount');
+    assert.equal(api.calls.length, 2);
+    assert.equal(api.calls[1].fn, 'smbUnmount');
+    assert.deepEqual(api.calls[1].opts, { lazy: true });
+  });
+
+  it('password-Aktion ruft onLogin mit mode store und macht keinen API-Aufruf', async () => {
+    const api = makeApi();
+    const logins = [];
+    const ha = createHostActions(api, () => Promise.resolve(), { onLogin: (req) => logins.push(req) });
+
+    const smbServerHost = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', user: 'max', domain: 'WORK', hasPassword: true };
+    await ha.runFor(smbServerHost, 'password');
+    assert.equal(api.calls.length, 0, 'Kein API-Aufruf bei password-Aktion');
+    assert.equal(logins.length, 1);
+    assert.deepEqual(logins[0], { kind: 'smb', mode: 'store', host: 'nas', user: 'max', domain: 'WORK', hasPassword: true });
+
+    const sshHost = { alias: 'meinserver', hasPassword: false };
+    await ha.runFor(sshHost, 'password');
+    assert.equal(api.calls.length, 0, 'Noch immer kein API-Aufruf');
+    assert.equal(logins.length, 2);
+    assert.deepEqual(logins[1], { kind: 'ssh', mode: 'store', alias: 'meinserver', hasPassword: false });
+  });
+
+  it('SSH mount mit AUTH_REQUIRED ruft onLogin mit mode auth', async () => {
+    const authErr = new Error('Anmeldung nötig');
+    authErr.code = 'AUTH_REQUIRED';
+    const api = { ...makeApi(), mount: () => Promise.reject(authErr) };
+    api.calls = [];
+    const logins = [];
+    const ha = createHostActions(api, () => Promise.resolve(), { onLogin: (req) => logins.push(req) });
+
+    await ha.run('meinserver', 'mount');
+    assert.equal(logins.length, 1);
+    assert.deepEqual(logins[0], { kind: 'ssh', mode: 'auth', alias: 'meinserver', error: '' });
+
+    // AUTH_FAILED liefert die Fehlermeldung
+    const failedErr = new Error('Passwort falsch');
+    failedErr.code = 'AUTH_FAILED';
+    const api2 = { ...makeApi(), mount: () => Promise.reject(failedErr) };
+    const logins2 = [];
+    const ha2 = createHostActions(api2, () => Promise.resolve(), { onLogin: (req) => logins2.push(req) });
+    await ha2.run('meinserver', 'mount');
+    assert.equal(logins2[0].error, 'Passwort falsch');
+    assert.equal(logins2[0].mode, 'auth');
+  });
+});

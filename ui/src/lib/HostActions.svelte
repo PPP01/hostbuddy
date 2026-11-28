@@ -25,7 +25,7 @@
         {detail}
         primary={action === 'mount'}
         disabled={st.busy}
-        onclick={() => actions.run(host.alias, action, action === 'password' ? { host } : {})}
+        onclick={() => actions.runFor(host, action)}
       />
     {/each}
   </div>

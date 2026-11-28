@@ -17,6 +17,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       case 'mount':
         return api.smbMount(host, share);
       case 'unmount':
+        return api.smbUnmount(host, share);
       case 'lazyUnmount':
         return api.smbUnmount(host, share, { lazy: true });
       case 'favorite':
@@ -137,5 +138,10 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     states[key] = { ...EMPTY, busy: cur.busy };
   }
 
-  return { stateFor, run, clear };
+  // Führt eine Aktion mit einem vollständigen Host-Objekt aus; übergibt host immer als opts.
+  function runFor(host, action, opts = {}) {
+    return run(host.alias, action, { ...opts, host });
+  }
+
+  return { stateFor, run, runFor, clear };
 }

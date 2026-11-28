@@ -52,7 +52,7 @@
   }
 
   function serverMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.run(host.alias, key, key === 'password' ? { host } : {})));
+    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
   }
 
   function toggleBrowser() {
