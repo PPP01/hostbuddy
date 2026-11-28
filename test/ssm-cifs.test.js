@@ -59,12 +59,13 @@ function setup() {
     '  exit 1',
     'fi',
     '# VFS-OPTIONS-Pruefung (Verteidigung in der Tiefe nach mount)',
+    '# Ausgabe mit -r: zwei Spalten durch Leerzeichen getrennt.',
     'if [ "$has_vfs_opts" = "1" ]; then',
     '  if [ -f "$OPTS_FILE" ]; then',
     '    cat "$OPTS_FILE"',
     '    exit 0',
     '  fi',
-    '  echo "rw,nosuid,nodev,relatime forceuid,uid=1000,gid=1000"',
+    '  echo "rw,nosuid,nodev,relatime forceuid,uid=1000,gid=1000,file_mode=0600,dir_mode=0700"',
     '  exit 0',
     'fi',
     '# Standard: Mountpunkt-Pruefung',
@@ -586,12 +587,33 @@ describe('ssm-cifs', () => {
     assert.equal(r.status, 3, `stderr: ${r.stderr}`);
     assert.match(r.stderr, /Mount-Optionen/);
 
-    // umount.args muss -l enthalten (lazy umount)
+    // umount.args muss -c, -l und -t cifs enthalten
     const umountArgs = t.readFile('umount.args');
     assert.ok(umountArgs !== null, 'umount.args muss existieren');
+    assert.match(umountArgs, /-c/);
     assert.match(umountArgs, /-l/);
+    assert.match(umountArgs, /-t\ncifs/);
 
     // Mountpunkt muss entfernt sein
+    assert.equal(fs.existsSync(t.mp('nas', 'daten')), false);
+  });
+
+  it('erkennt noforceuid und username=nosuid als ungenügend', () => {
+    // noforceuid enthält »forceuid« als Teilzeichenkette, und username=nosuid
+    // enthält »nosuid«; beides darf die Prüfung nicht bestehen.
+    fs.writeFileSync(
+      path.join(t.tmp, 'findmnt.opts'),
+      'rw,nodev,relatime username=nosuid,domain=WG,noforceuid,uid=1000'
+    );
+    const r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nWG\ngeheim\n');
+    assert.equal(r.status, 3, `stderr: ${r.stderr}`);
+    assert.match(r.stderr, /Mount-Optionen/);
+
+    const umountArgs = t.readFile('umount.args');
+    assert.ok(umountArgs !== null, 'umount.args muss existieren');
+    assert.match(umountArgs, /-c/);
+    assert.match(umountArgs, /-l/);
+    assert.match(umountArgs, /-t\ncifs/);
     assert.equal(fs.existsSync(t.mp('nas', 'daten')), false);
   });
 

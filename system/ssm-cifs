@@ -219,9 +219,12 @@ if [[ "$cmd" == "mount" ]]; then
     exit "$rc"
   fi
 
-  # Verteidigung in der Tiefe: nosuid, nodev und forceuid müssen gesetzt sein
-  mnt_opts=$(findmnt -C -M "$mp" -n -o VFS-OPTIONS,FS-OPTIONS 2>/dev/null) || true
-  if [[ ! "$mnt_opts" =~ nosuid ]] || [[ ! "$mnt_opts" =~ nodev ]] || [[ ! "$mnt_opts" =~ forceuid ]]; then
+  # Verteidigung in der Tiefe: nosuid und nodev als VFS-Optionen,
+  # forceuid als FS-Option – jeweils als ganzer Eintrag, damit
+  # »noforceuid« nicht fälschlich »forceuid« erfüllt und
+  # »username=nosuid« nicht »nosuid« vortäuscht.
+  read -r vfs fso <<<"$(findmnt -C -r -M "$mp" -n -o VFS-OPTIONS,FS-OPTIONS 2>/dev/null)" || true
+  if [[ ",$vfs," != *,nosuid,* ]] || [[ ",$vfs," != *,nodev,* ]] || [[ ",$fso," != *,forceuid,* ]]; then
     umount -c -l -t cifs "$mp" 2>/dev/null || true
     rmdir "$mp" 2>/dev/null || true
     die "Mount-Optionen unvollständig" 3
