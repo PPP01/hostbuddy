@@ -30,7 +30,10 @@ import {
   SMB_DEFAULT_GROUP,
   smbKey,
   setSmbFavorite,
-  migrateSmbGroups
+  migrateSmbGroups,
+  passwordKey,
+  setPasswordFlag,
+  hasPasswordFlag
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -53,7 +56,7 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/ssh-mounter/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
 
       const sample = {
         seeded: true,
@@ -64,14 +67,15 @@ describe('loadState & saveState', () => {
         collapsed: ['Home'],
         order: { Home: ['wrt'], '': ['x'] },
         smb: [{ host: 'nas', user: 'max', domain: '', favorites: [] }],
-        smbGrouped: false
+        smbGrouped: false,
+        passwords: []
       };
       saveState(statePath, sample);
       assert.deepEqual(loadState(statePath), sample);
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -652,7 +656,7 @@ describe('smb', () => {
     const state = addSmbServer(base(), { host: 'nas', user: 'max', domain: 'WG' });
     saveState(p, state);
     assert.deepEqual(loadState(p).smb, [{ host: 'nas', user: 'max', domain: 'WG', favorites: [] }]);
-    assert.ok(!/password/i.test(fs.readFileSync(p, 'utf8')));
+    assert.ok(!/"password"\s*:/.test(fs.readFileSync(p, 'utf8')));
   });
 
   it('addSmbServer fügt hinzu, erkennt Duplikate und ungültige Werte', () => {
@@ -863,5 +867,84 @@ describe('smb als Server', () => {
       assert.deepEqual(result.smb[0].favorites, ['Filme'], name);
       assert.equal(result.smbGrouped, true, name);
     }
+  });
+});
+
+describe('Merkzeichen (passwords)', () => {
+  const baseState = (extra = {}) => ({
+    seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS },
+    collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], ...extra
+  });
+
+  it('normalisiert passwords', () => {
+    // passwordKey für SMB und SSH
+    assert.equal(passwordKey('smb', 'NAS.local'), 'smb:nas.local');
+    assert.equal(passwordKey('ssh', 'DocKer1'), 'docker1');
+
+    // setPasswordFlag setzt das Merkzeichen
+    const s0 = baseState();
+    const s1 = setPasswordFlag(s0, 'smb:nas.local', true);
+    assert.deepEqual(s1.passwords, ['smb:nas.local']);
+    assert.equal(s0.passwords.length, 0); // unveränderlich
+
+    // hasPasswordFlag liest das Merkzeichen
+    assert.equal(hasPasswordFlag(s1, 'smb:nas.local'), true);
+    assert.equal(hasPasswordFlag(s1, 'smb:NAS.local'), true); // Groß/Kleinschreibung egal
+    assert.equal(hasPasswordFlag(s1, 'smb:other'), false);
+
+    // Doppeltes Setzen ergibt keine Duplikate
+    const s2 = setPasswordFlag(s1, 'SMB:NAS.local', true);
+    assert.deepEqual(s2.passwords, ['smb:nas.local']);
+
+    // Merkzeichen entfernen
+    const s3 = setPasswordFlag(s1, 'smb:nas.local', false);
+    assert.deepEqual(s3.passwords, []);
+
+    // Laden ohne passwords-Schlüssel ergibt []
+    const s4 = baseState();
+    delete s4.passwords;
+    assert.equal(hasPasswordFlag(s4, 'smb:nas.local'), false);
+  });
+
+  it('pruneState behält nur bekannte Schlüssel', () => {
+    const NAS = { host: 'nas', user: '', domain: '', favorites: [] };
+    const s = baseState({
+      smb: [NAS],
+      passwords: ['smb:nas', 'smb:weg', 'docker1', 'gone']
+    });
+    // 'weg' ist kein gespeicherter SMB-Server; 'gone' kein bekannter Alias
+    const r = pruneState(s, ['docker1']);
+    assert.deepEqual(r.passwords.sort(), ['docker1', 'smb:nas']);
+  });
+
+  it('removeSmbServer entfernt das Merkzeichen', () => {
+    const NAS = { host: 'nas', user: '', domain: '', favorites: [] };
+    const s = baseState({
+      smb: [NAS],
+      passwords: ['smb:nas', 'docker1']
+    });
+    const r = removeSmbServer(s, 'nas');
+    assert.deepEqual(r.passwords, ['docker1']);
+    assert.deepEqual(r.smb, []);
+  });
+
+  it('buildView setzt hasPassword', () => {
+    const hosts = [{ alias: 'docker1', sourceFile: 'c' }, { alias: 'web', sourceFile: 'c' }];
+    const smbHosts = [{ kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: false, mountedCount: 0, favorites: [] }];
+    const s = baseState({
+      groups: ['Samba'],
+      hostGroup: { 'smb:nas': 'Samba' },
+      passwords: ['docker1', 'smb:nas']
+    });
+    const view = buildView(hosts, s, [], smbHosts);
+    // SSH-Host docker1 hat Passwort, web nicht
+    const ungrouped = view.groups.find((g) => g.name === '');
+    const docker1 = ungrouped.hosts.find((h) => h.alias === 'docker1');
+    const web = ungrouped.hosts.find((h) => h.alias === 'web');
+    assert.equal(docker1.hasPassword, true);
+    assert.equal(web.hasPassword, false);
+    // SMB-Server nas hat Passwort
+    const sambaGroup = view.groups.find((g) => g.name === 'Samba');
+    assert.equal(sambaGroup.hosts[0].hasPassword, true);
   });
 });

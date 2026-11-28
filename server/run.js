@@ -5,10 +5,20 @@ const MAX_BUFFER = 1024 * 1024;
 
 /**
  * Führt einen externen Befehl ohne Shell aus und wirft nie.
+ * opts.dropEnv: string[] – diese Schlüssel fehlen in der Kindumgebung, auch wenn opts.env sie nicht setzt.
  */
 export function run(cmd, args, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const env = opts.env ? { ...process.env, ...opts.env } : process.env;
+  const hasDrop = Array.isArray(opts.dropEnv) && opts.dropEnv.length > 0;
+  let env;
+  if (opts.env || hasDrop) {
+    env = { ...process.env, ...(opts.env ?? {}) };
+    if (hasDrop) {
+      for (const key of opts.dropEnv) delete env[key];
+    }
+  } else {
+    env = process.env;
+  }
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
 
   return new Promise((resolve) => {

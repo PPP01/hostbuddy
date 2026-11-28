@@ -11,35 +11,36 @@ import { run as defaultRun } from './run.js';
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x1f\x7f]/;
 
-/** Hostname oder IPv4: 1–253 Zeichen, nur [A-Za-z0-9.-], kein führendes/endendes `.` oder `-`, kein `..`. */
+/** Hostname oder IPv4: 1–253 Byte, nur [A-Za-z0-9.-], kein führendes/endendes `.` oder `-`, kein `..`. */
 export function isValidHost(host) {
   if (typeof host !== 'string') return false;
-  if (host.length < 1 || host.length > 253) return false;
+  if (Buffer.byteLength(host) < 1 || Buffer.byteLength(host) > 253) return false;
   if (!/^[A-Za-z0-9.-]+$/.test(host)) return false;
   if (/^[.-]|[.-]$/.test(host)) return false;
   return !host.includes('..');
 }
 
-/** Freigabename: nicht leer, höchstens 80 Zeichen, keine Steuerzeichen, kein `/` oder `\`, kein führendes `-`, nicht `.`/`..`. */
+/** Freigabename: nicht leer, höchstens 80 Byte, keine Steuerzeichen, kein `/`, `\`, `|` oder `,`, kein führendes `-`, nicht `.`/`..`. */
 export function isValidShare(name) {
   if (typeof name !== 'string') return false;
-  if (name.length < 1 || name.length > 80) return false;
-  if (CONTROL.test(name) || /[/\\]/.test(name)) return false;
+  if (Buffer.byteLength(name) < 1 || Buffer.byteLength(name) > 80) return false;
+  if (CONTROL.test(name) || /[/\\|,]/.test(name)) return false;
   if (name === '.' || name === '..') return false;
   return !name.startsWith('-');
 }
 
-/** Benutzer oder Domain: höchstens 64 Zeichen, keine Steuerzeichen, kein `/ \ ; @`; leer erlaubt. */
+/** Benutzer oder Domain: höchstens 64 Byte, keine Steuerzeichen, kein `/ \ ; @ % , =`, keine führenden/endenden Leerzeichen; leer erlaubt. */
 export function isValidCredField(value) {
   if (typeof value !== 'string') return false;
-  if (value.length > 64) return false;
-  return !CONTROL.test(value) && !/[/\\;@]/.test(value);
+  if (Buffer.byteLength(value) > 64) return false;
+  if (value !== value.trim()) return false;
+  return !CONTROL.test(value) && !/[/\\;@%,=]/.test(value);
 }
 
-/** Passwort: 1–254 Zeichen (gio liest die Zeile mit 256-Byte-Puffer), keine Steuerzeichen (insbesondere kein Zeilenumbruch, da stdin zeilenweise gelesen wird). */
+/** Passwort: 1–254 Byte (gio liest die Zeile mit 256-Byte-Puffer), keine Steuerzeichen (insbesondere kein Zeilenumbruch, da stdin zeilenweise gelesen wird). */
 export function isValidPassword(value) {
   if (typeof value !== 'string') return false;
-  if (value.length < 1 || value.length > 254) return false;
+  if (Buffer.byteLength(value) < 1 || Buffer.byteLength(value) > 254) return false;
   return !CONTROL.test(value);
 }
 

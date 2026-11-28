@@ -54,4 +54,17 @@ describe('run', () => {
     const res = await run('node', ['-e', '0'], { input: 'x'.repeat(200000) });
     assert.equal(typeof res.code, 'number');
   });
+
+  it('dropEnv entfernt Variablen aus der Kindumgebung', async () => {
+    const backup = process.env.PASSWD;
+    process.env.PASSWD = 'x';
+    try {
+      const res = await run('node', ['-e', 'console.log(String(process.env.PASSWD))'], { dropEnv: ['PASSWD'] });
+      assert.equal(res.code, 0);
+      assert.equal(res.stdout, 'undefined\n');
+    } finally {
+      if (backup === undefined) delete process.env.PASSWD;
+      else process.env.PASSWD = backup;
+    }
+  });
 });

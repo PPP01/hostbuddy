@@ -31,6 +31,11 @@ describe('isValidShare', () => {
       assert.equal(isValidShare(s), false, JSON.stringify(s));
     }
   });
+  it('isValidShare lehnt | und , ab', () => {
+    assert.equal(isValidShare('a|b'), false);
+    assert.equal(isValidShare('a,b'), false);
+    assert.equal(isValidShare('Filme'), true);
+  });
 });
 
 describe('isValidCredField und isValidPassword', () => {
@@ -52,6 +57,25 @@ describe('isValidCredField und isValidPassword', () => {
     for (const c of ['a/b', 'a\\b', 'a;b', 'a@b', 'a'.repeat(65), 5]) assert.equal(isValidCredField(c), false);
     assert.equal(isValidPassword('x'.repeat(255)), false);
     assert.equal(isValidPassword('x'.repeat(254)), true);
+  });
+  it('isValidCredField lehnt % , = und Randleerzeichen ab', () => {
+    assert.equal(isValidCredField('a%b'), false);
+    assert.equal(isValidCredField('a,b'), false);
+    assert.equal(isValidCredField('a=b'), false);
+    assert.equal(isValidCredField(' max'), false);
+    assert.equal(isValidCredField('max '), false);
+    assert.equal(isValidCredField('max'), true);
+  });
+  it('Längen zählen Bytes', () => {
+    // isValidCredField: 64-Byte-Grenze (ä = 2 Bytes)
+    assert.equal(isValidCredField('ä'.repeat(41)), false); // 82 Byte > 64
+    assert.equal(isValidCredField('ä'.repeat(32)), true);  // 64 Byte = 64
+    // isValidShare: 80-Byte-Grenze
+    assert.equal(isValidShare('ä'.repeat(41)), false); // 82 Byte > 80
+    assert.equal(isValidShare('ä'.repeat(40)), true);  // 80 Byte = 80
+    // isValidPassword: 254-Byte-Grenze
+    assert.equal(isValidPassword('ä'.repeat(128)), false); // 256 Byte > 254
+    assert.equal(isValidPassword('ä'.repeat(127)), true);  // 254 Byte = 254
   });
 });
 

@@ -116,6 +116,34 @@ export function normalizeSmbServers(raw) {
   return out;
 }
 
+// Passwort-Merkzeichen: eindeutige, kleingeschriebene Schlüssel der Form `smb:<host>` oder `<alias>`.
+function normalizePasswords(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((k) => typeof k === 'string' && k.length > 0).map((k) => k.toLowerCase()))];
+}
+
+/** Erstellt den Passwort-Schlüssel für einen SSH-Alias (`kind === 'ssh'`) oder SMB-Server (`kind === 'smb'`). */
+export function passwordKey(kind, hostOrAlias) {
+  if (kind === 'smb') return `smb:${hostOrAlias.toLowerCase()}`;
+  return hostOrAlias.toLowerCase();
+}
+
+/** Setzt oder entfernt das Passwort-Merkzeichen für einen Schlüssel; gibt einen neuen Zustand zurück. */
+export function setPasswordFlag(state, key, flag) {
+  const existing = normalizePasswords(state.passwords);
+  const keyLower = key.toLowerCase();
+  const passwords = flag
+    ? existing.includes(keyLower) ? existing : [...existing, keyLower]
+    : existing.filter((k) => k !== keyLower);
+  return { ...state, passwords };
+}
+
+/** Prüft, ob das Passwort-Merkzeichen für einen Schlüssel gesetzt ist. */
+export function hasPasswordFlag(state, key) {
+  const passwords = Array.isArray(state.passwords) ? state.passwords : [];
+  return passwords.includes(key.toLowerCase());
+}
+
 // Einstellungen, Favoriten, Klappzustand und Reihenfolge als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
   return {
@@ -124,12 +152,13 @@ function carry(state) {
     collapsed: normalizeCollapsed(state.collapsed),
     order: normalizeOrder(state.order),
     smb: normalizeSmbServers(state.smb),
-    smbGrouped: state.smbGrouped === true
+    smbGrouped: state.smbGrouped === true,
+    passwords: normalizePasswords(state.passwords)
   };
 }
 
 function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false };
+  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] };
 }
 
 function makeStateError(code, message) {
@@ -207,7 +236,8 @@ export function loadState(statePath, now = () => new Date()) {
       collapsed: normalizeCollapsed(parsed.collapsed),
       order: normalizeOrder(parsed.order),
       smb: normalizeSmbServers(parsed.smb),
-      smbGrouped: parsed.smbGrouped === true
+      smbGrouped: parsed.smbGrouped === true,
+      passwords: normalizePasswords(parsed.passwords)
     };
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
@@ -296,7 +326,8 @@ export function pruneState(state, aliases) {
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),
     smb: carried.smb,
-    smbGrouped: carried.smbGrouped
+    smbGrouped: carried.smbGrouped,
+    passwords: normalizePasswords(state.passwords).filter((k) => allowed.has(k))
   };
 }
 
@@ -585,7 +616,9 @@ export function removeSmbServer(state, host) {
     const kept = list.filter((a) => a.toLowerCase() !== key);
     if (kept.length > 0) order[group] = kept;
   }
-  return { ...state, ...carry(state), hostGroup, order, smb: smb.filter((_, i) => i !== index) };
+  const removedKey = smbKey(smb[index].host);
+  const passwords = normalizePasswords(state.passwords).filter((k) => k !== removedKey);
+  return { ...state, ...carry(state), hostGroup, order, smb: smb.filter((_, i) => i !== index), passwords };
 }
 
 export function setSmbFavorite(state, host, share, favorite) {
@@ -631,6 +664,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   }
 
   const favorites = normalizeFavorites(state.favorites);
+  const passwordSet = new Set(normalizePasswords(state.passwords));
   const groupSet = new Set(state.groups);
   const buckets = new Map();
   for (const g of state.groups) {
@@ -647,13 +681,14 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
     // SMB-Server bringen mounted und favorites selbst mit.
     const viewEntry = host.kind === 'smb-server'
-      ? { ...host, group: inGroup ? groupName : '' }
+      ? { ...host, group: inGroup ? groupName : '', hasPassword: passwordSet.has(passwordKey('smb', host.host)) }
       : {
           ...host,
           group: inGroup ? groupName : '',
           mounted: Boolean(mount),
           ...(mount ? { mountpoint: mount.mountpoint } : {}),
-          favorites: favKey !== undefined ? [...favorites[favKey]] : []
+          favorites: favKey !== undefined ? [...favorites[favKey]] : [],
+          hasPassword: passwordSet.has(passwordKey('ssh', host.alias))
         };
 
     if (inGroup) {

@@ -927,7 +927,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', mountedView: 'compact' }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', mountedView: 'compact' }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [] };
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();
@@ -1106,10 +1106,10 @@ describe('SMB-Routen', () => {
       const text = await res.text();
       assert.equal(JSON.parse(text).ok, true);
       assert.ok(!text.includes('geheim-pw'));
-      assert.ok(!text.includes('password'));
+      assert.ok(!/"password"\s*:/.test(text));
       assert.deepEqual(h.getState().smb, [{ host: 'nas', user: 'neu', domain: 'WG', favorites: [] }]);
       assert.ok(!JSON.stringify(h.getState()).includes('geheim-pw'));
-      assert.ok(!JSON.stringify(h.getState()).includes('password'));
+      assert.ok(!/"password"\s*:/.test(JSON.stringify(h.getState())));
       assert.equal(h.smbCalls.find((c) => c.fn === 'mount').password, 'geheim-pw');
     });
   });
@@ -1324,7 +1324,7 @@ describe('SMB-Server in der Serverliste', () => {
       const view = await (await get('/api/hosts')).json();
       assert.deepEqual(samba(view).hosts, [{
         kind: 'smb-server', alias: 'smb:nas.local', host: 'nas.local', domain: '', hostName: 'nas.local', group: 'Samba',
-        mounted: false, mountedCount: 0, favorites: []
+        mounted: false, mountedCount: 0, favorites: [], hasPassword: false
       }]);
       assert.equal(h.getState().smbGrouped, true);
       assert.equal(h.getState().hostGroup['smb:nas.local'], 'Samba');
