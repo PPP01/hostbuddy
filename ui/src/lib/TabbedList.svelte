@@ -1,0 +1,272 @@
+<script>
+  import { untrack } from 'svelte';
+  import {
+    TABS,
+    initialTab,
+    resolveEntries,
+    filterGroups,
+    matchesQuery,
+    pinnedItems,
+    reorderPinned,
+    mountedItems
+  } from './viewModel.js';
+  import MountedSection from './MountedSection.svelte';
+  import SortableLayout from './SortableLayout.svelte';
+  import EntryList from './EntryList.svelte';
+
+  // row(host, handle, menuExtra) zeichnet eine Zeile im Reiterinhalt, mountedRow(host) eine im Bereich »Eingehängt«.
+  let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, row, mountedRow } = $props();
+
+  const uid = $props.id();
+
+  // Gewählter Reiter: nur eine ausdrückliche Wahl wird gemerkt; ohne sie entscheidet initialTab.
+  const TAB_KEY = 'ssh-mounter.tab';
+
+  function loadTab() {
+    try {
+      return localStorage.getItem(TAB_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function saveTab(id) {
+    try {
+      localStorage.setItem(TAB_KEY, id);
+    } catch {
+      /* Speicher nicht verfügbar – Reiter gilt nur für diese Sitzung */
+    }
+  }
+
+  // Startreiter einmalig beim Einblenden; spätere Änderungen an `pinned` wechseln den Reiter nicht.
+  let tab = $state(initialTab(loadTab(), untrack(() => view.pinned.length)));
+  // Suchbegriff: bleibt beim Reiterwechsel stehen, wird nicht gespeichert.
+  let query = $state('');
+  let tabEls = $state([]);
+
+  const filtering = $derived(query.trim() !== '');
+  const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
+
+  const pinnedRows = $derived(resolveEntries(view.pinned, view.groups, smb));
+  const pinnedVisible = $derived(pinnedItems(pinnedRows.filter((r) => matchesQuery(r.host, query))));
+
+  const recentRows = $derived(resolveEntries(view.recent, view.groups, smb));
+  // Gleiches ID-Schema wie bei den Favoriten; der Zeitpunkt steht als Tooltip am Eintrag.
+  const recentVisible = $derived(
+    pinnedItems(recentRows.filter((r) => matchesQuery(r.host, query))).map((item) => ({
+      ...item,
+      title: `Eingehängt am ${new Date(item.entry.at).toLocaleString('de-DE')}`
+    }))
+  );
+
+  const allView = $derived(filtering ? { ...view, groups: filterGroups(view.groups, query, smb) } : view);
+
+  function select(id) {
+    tab = id;
+    saveTab(id);
+  }
+
+  function onTabKeydown(e, index) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next = (index + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
+    select(TABS[next].id);
+    tabEls[next]?.focus();
+  }
+
+  function onQueryKeydown(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    query = '';
+  }
+
+  async function refreshQuietly() {
+    try {
+      await onRefresh();
+    } catch {
+      // Ein fehlgeschlagenes Neuladen meldet App selbst.
+    }
+  }
+
+  // Erst neu laden, dann melden: ein gelungenes Neuladen leert die Fehlermeldung in App.
+  async function mutate(task, message) {
+    try {
+      await task();
+    } catch (err) {
+      await refreshQuietly();
+      onError(err?.message || message);
+      return;
+    }
+    await refreshQuietly();
+  }
+
+  // Gesendet wird die rohe Liste: ausgeblendete Einträge behalten ihre Position (gleiche Menge für den Server).
+  function reorder(visibleEntries) {
+    return mutate(
+      () => api.setPinnedOrder(reorderPinned(view.pinned, visibleEntries)),
+      'Die Reihenfolge der Favoriten konnte nicht gespeichert werden.'
+    );
+  }
+
+  const recentMenu = (entry) => [
+    {
+      label: 'Aus Verlauf entfernen',
+      onSelect: () => mutate(() => api.deleteRecent(entry), 'Der Eintrag konnte nicht entfernt werden.')
+    }
+  ];
+
+  function clearRecent() {
+    mutate(() => api.clearRecent(), 'Der Verlauf konnte nicht geleert werden.');
+  }
+</script>
+
+{#snippet pinnedRow(item, handle)}
+  {@render row(item.host, handle)}
+{/snippet}
+
+{#snippet recentRow(item)}
+  {@render row(item.host, undefined, recentMenu(item.entry))}
+{/snippet}
+
+<div class="tabbed">
+  <input
+    class="filter"
+    type="search"
+    placeholder="Filtern…"
+    aria-label="Server filtern"
+    autocomplete="off"
+    spellcheck="false"
+    bind:value={query}
+    onkeydown={onQueryKeydown}
+  />
+
+  <div class="tabs" role="tablist" aria-label="Serverlisten">
+    {#each TABS as t, i (t.id)}
+      <button
+        type="button"
+        role="tab"
+        id={`${uid}-tab-${t.id}`}
+        aria-selected={tab === t.id}
+        aria-controls={`${uid}-panel`}
+        tabindex={tab === t.id ? 0 : -1}
+        class:active={tab === t.id}
+        bind:this={tabEls[i]}
+        onclick={() => select(t.id)}
+        onkeydown={(e) => onTabKeydown(e, i)}
+      >
+        {t.label}
+      </button>
+    {/each}
+  </div>
+
+  <MountedSection hosts={mounted}>
+    {#each mounted as host (host.alias)}
+      {@render mountedRow(host)}
+    {/each}
+  </MountedSection>
+
+  <div class="panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${tab}`}>
+    {#if tab === 'pinned'}
+      <EntryList
+        items={pinnedVisible}
+        sortable={!filtering}
+        emptyText={pinnedRows.length === 0
+          ? 'Noch keine Favoriten – im rechten Panel mit ☆ oder per Rechtsklick setzen.'
+          : 'Keine Treffer.'}
+        onReorder={reorder}
+        row={pinnedRow}
+      />
+    {:else if tab === 'recent'}
+      <EntryList
+        items={recentVisible}
+        emptyText={recentRows.length === 0 ? 'Noch nichts über die App eingehängt.' : 'Keine Treffer.'}
+        row={recentRow}
+      />
+      {#if view.recent.length > 0}
+        <button type="button" class="clear" onclick={clearRecent}>Verlauf leeren</button>
+      {/if}
+    {:else if filtering && allView.groups.length === 0}
+      <p class="empty">Keine Treffer.</p>
+    {:else}
+      <SortableLayout view={allView} editMode={editMode && !filtering} {disabled} {api} {onRefresh} {onError} {row} />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .tabbed {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .filter {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+  }
+
+  .filter:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin-top: -0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .tabs button {
+    padding: 0.35rem 0.7rem;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 6px 6px 0 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+    margin-bottom: -1px;
+  }
+
+  .tabs button.active {
+    border-color: var(--line);
+    background: var(--card);
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .tabs button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .empty {
+    margin: 0;
+    padding: 0.5rem 0.4rem;
+    color: var(--muted);
+  }
+
+  .clear {
+    align-self: flex-start;
+    padding: 0.25rem 0.6rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 4px;
+    background: var(--btn);
+    color: var(--fg);
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+</style>

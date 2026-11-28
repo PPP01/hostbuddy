@@ -3,7 +3,7 @@
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
 
-  let { host, label, actions, buttonStyle = 'both', menuExtra = [] } = $props();
+  let { host, label, actions, buttonStyle = 'both', handle, menuExtra = [] } = $props();
 
   function hostMenu(event) {
     openContextMenu(event, [
@@ -18,6 +18,7 @@
   <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="main" oncontextmenu={hostMenu}>
+    {@render handle?.()}
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <strong class="alias">{label ?? host.title}</strong>
     <span class="endpoint">{endpointLabel(host)}</span>

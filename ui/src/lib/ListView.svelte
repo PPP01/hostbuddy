@@ -1,7 +1,6 @@
 <script>
-  import { mountedItems, isSmbServer } from './viewModel.js';
-  import MountedSection from './MountedSection.svelte';
-  import SortableLayout from './SortableLayout.svelte';
+  import { isSmbServer } from './viewModel.js';
+  import TabbedList from './TabbedList.svelte';
   import HostLine from './HostLine.svelte';
   import SmbLine from './SmbLine.svelte';
 
@@ -19,13 +18,11 @@
     onSmbRemove,
     onSmbAutoLoad
   } = $props();
-
-  const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
 </script>
 
 <div class="list">
-  <MountedSection hosts={mounted}>
-    {#each mounted as host (host.alias)}
+  <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
+    {#snippet mountedRow(host)}
       {#if host.kind === 'smb'}
         <SmbLine {host} {actions} {buttonStyle} />
       {:else}
@@ -39,14 +36,15 @@
           {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad}
         />
       {/if}
-    {/each}
-  </MountedSection>
-
-  <SortableLayout {view} {editMode} {disabled} {api} {onRefresh} {onError}>
-    {#snippet row(host, handle)}
-      <HostLine {host} {handle} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
     {/snippet}
-  </SortableLayout>
+    {#snippet row(host, handle, menuExtra)}
+      {#if host.kind === 'smb'}
+        <SmbLine {host} {handle} {menuExtra} {actions} {buttonStyle} />
+      {:else}
+        <HostLine {host} {handle} {menuExtra} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
+      {/if}
+    {/snippet}
+  </TabbedList>
 </div>
 
 <style>

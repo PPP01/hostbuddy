@@ -1,7 +1,6 @@
 <script>
-  import { mountedItems, findEntry, sameAlias, smbEntries, isSmbServer } from './viewModel.js';
-  import MountedSection from './MountedSection.svelte';
-  import SortableLayout from './SortableLayout.svelte';
+  import { findEntry, sameAlias, smbEntries, isSmbServer } from './viewModel.js';
+  import TabbedList from './TabbedList.svelte';
   import HostListItem from './HostListItem.svelte';
   import HostPanel from './HostPanel.svelte';
 
@@ -21,7 +20,6 @@
     selectedAlias = $bindable('')
   } = $props();
 
-  const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
   const selectedHost = $derived(findEntry(view.groups, smbEntries(smb), selectedAlias));
 
   function select(alias) {
@@ -98,8 +96,8 @@
 
 <div class="columns" class:dragging bind:this={containerEl}>
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
-    <MountedSection hosts={mounted}>
-      {#each mounted as host (host.alias)}
+    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
+      {#snippet mountedRow(host)}
         <HostListItem
           {host}
           label={host.kind === 'smb' || isSmbServer(host) ? host.title : host.alias}
@@ -107,14 +105,19 @@
           {actions}
           onSelect={select}
         />
-      {/each}
-    </MountedSection>
-
-    <SortableLayout {view} {editMode} {disabled} {api} {onRefresh} {onError}>
-      {#snippet row(host, handle)}
-        <HostListItem {host} {handle} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
       {/snippet}
-    </SortableLayout>
+      {#snippet row(host, handle, menuExtra)}
+        <HostListItem
+          {host}
+          {handle}
+          {menuExtra}
+          label={host.kind === 'smb' ? host.title : undefined}
+          selected={sameAlias(host.alias, selectedAlias)}
+          {actions}
+          onSelect={select}
+        />
+      {/snippet}
+    </TabbedList>
   </div>
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
