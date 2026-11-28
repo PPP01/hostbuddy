@@ -5,7 +5,22 @@ import {
   isValidShare,
   isValidCredField,
   isValidPassword,
+  validateCreds,
 } from '../server/smb.js';
+
+describe('validateCreds', () => {
+  it('lehnt Nicht-Zeichenketten als INVALID ab statt zu werfen', () => {
+    assert.equal(validateCreds({ user: 123 })?.code, 'INVALID');
+    assert.equal(validateCreds({ domain: {} })?.code, 'INVALID');
+    assert.equal(validateCreds({ user: 'patric', password: 42 })?.code, 'INVALID');
+  });
+
+  it('akzeptiert leeren Benutzer ohne Passwort und verlangt Benutzer bei Passwort', () => {
+    assert.equal(validateCreds({ user: '' }), null);
+    assert.equal(validateCreds({ user: 'patric', password: 'geheim' }), null);
+    assert.equal(validateCreds({ password: 'geheim' })?.message, 'Benutzername fehlt.');
+  });
+});
 
 describe('isValidHost', () => {
   it('akzeptiert Hostnamen und IPv4', () => {

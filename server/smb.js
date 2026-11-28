@@ -1,7 +1,8 @@
 import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
-import { decodeOctalEscapes } from './mounts.js';
+import { procMountEntries } from './mounts.js';
+import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 
 // SMB-Freigaben über CIFS-Kernel-Mounts: Validierung, Parsing, Symlinks.
@@ -78,31 +79,16 @@ export function parseSmbclientList(stdout) {
 export function parseCifsMounts(text, mountRoot) {
   const root = mountRoot.replace(/\/+$/, '');
   const result = [];
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const fields = line.split(/\s+/);
-    if (fields.length < 3) continue;
-    const source = decodeOctalEscapes(fields[0]);
-    const mountpoint = decodeOctalEscapes(fields[1]);
-    const fstype = fields[2];
+  for (const { source, mountpoint, fstype } of procMountEntries(text)) {
     if (fstype !== 'cifs') continue;
     // Mountpunkt muss genau <mountRoot>/<host>/<share> sein
     if (!mountpoint.startsWith(root + '/')) continue;
-    const rest = mountpoint.slice(root.length + 1);
-    const slash = rest.indexOf('/');
-    if (slash <= 0) continue;                    // kein Host oder leerer Host
-    const host = rest.slice(0, slash);
-    const share = rest.slice(slash + 1);
-    if (!share || share.includes('/')) continue; // nicht genau zwei Segmente
+    const rel = mountpoint.slice(root.length + 1).split('/');
+    if (rel.length !== 2 || !rel[0] || !rel[1]) continue;
+    const [host, share] = rel;
     if (!isValidHost(host) || !isValidShare(share)) continue;
     // Quelle muss genau //<host>/<share> sein
-    if (!source.startsWith('//')) continue;
-    const srcRest = source.slice(2);
-    const srcSlash = srcRest.indexOf('/');
-    if (srcSlash <= 0) continue;
-    const srcShare = srcRest.slice(srcSlash + 1);
-    if (!srcShare || srcShare.includes('/')) continue;
+    if (!/^\/\/[^/]+\/[^/]+$/.test(source)) continue;
     result.push({ host, share, mountpoint });
   }
   return result;
@@ -125,7 +111,7 @@ export function syncLinks(base, mountRoot, mounted, fsImpl = fs) {
   for (const { host, share, mountpoint } of mounted) {
     const name = `${host}-${share}`;
     if (Buffer.byteLength(name) > 255) continue;
-    expected.set(name, { key: host.toLowerCase() + '/' + share.toLowerCase(), mountpoint });
+    expected.set(name, { key: entryKey(host, share), mountpoint });
   }
 
   // Verzeichnis bei Bedarf anlegen (z. B. ~/mnt nach Neustart)
@@ -189,10 +175,37 @@ export function syncLinks(base, mountRoot, mounted, fsImpl = fs) {
   return result;
 }
 
-function makeSmbError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
+/** Prüft user, domain und password; gibt einen Fehler oder null zurück. */
+export function validateCreds({ user, domain, password } = {}) {
+  if (user !== undefined && !isValidCredField(user)) {
+    return makeCodedError('INVALID', 'Ungültiger Benutzername.');
+  }
+  if (domain !== undefined && !isValidCredField(domain)) {
+    return makeCodedError('INVALID', 'Ungültige Domain.');
+  }
+  if (password !== undefined && !isValidPassword(password)) {
+    return makeCodedError('INVALID', 'Ungültiges Passwort.');
+  }
+  // Passwort ohne Benutzer ist nicht erlaubt
+  if (password !== undefined && !user) {
+    return makeCodedError('INVALID', 'Benutzername fehlt.');
+  }
+  return null;
+}
+
+/** Einheitlicher Schlüssel für Server/Freigabe-Kombination. */
+const entryKey = (host, share) => `${host.toLowerCase()}/${share.toLowerCase()}`;
+
+/** AUTH_FAILED oder AUTH_REQUIRED, je nachdem ob ein Passwort vorlag. */
+function authError(password) {
+  return password
+    ? makeCodedError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
+    : makeCodedError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+}
+
+/** UNREACHABLE-Fehler mit Hostname in der Meldung. */
+function unreachableError(host) {
+  return makeCodedError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
 }
 
 /** TCP-Erreichbarkeit des SMB-Ports; wirft nie. */
@@ -226,36 +239,33 @@ const SUDO_DENIED_RE =
  */
 function mapMountError(res, password, share, host) {
   const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
-  const redact = (s) => (password ? s.split(password).join('***') : s);
 
   // 1. mount error(13) → AUTH_* (vor sudo-Mustern prüfen)
   if (/mount error\(13\)/.test(text)) {
-    return password
-      ? makeSmbError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
-      : makeSmbError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+    return authError(password);
   }
   // 2. mount error(110|111|112|113) → UNREACHABLE
   if (/mount error\(11[0123]\)/.test(text)) {
-    return makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+    return unreachableError(host);
   }
   // 3. mount error(2|6) → MOUNT_FAILED »nicht gefunden«
   if (/mount error\([26]\)/.test(text)) {
-    return makeSmbError('MOUNT_FAILED', `Freigabe ${share} wurde auf ${host} nicht gefunden.`);
+    return makeCodedError('MOUNT_FAILED', `Freigabe ${share} wurde auf ${host} nicht gefunden.`);
   }
   // 4. mount error(95) → MOUNT_FAILED mit SMB1-Hinweis
   if (/mount error\(95\)/.test(text)) {
-    return makeSmbError(
+    return makeCodedError(
       'MOUNT_FAILED',
       `Freigabe ${share} auf ${host}: vermutlich spricht der Server nur SMB1.`
     );
   }
   // 5. Exit 124 oder timedOut → TIMEOUT
   if (res.code === 124 || res.timedOut) {
-    return makeSmbError('TIMEOUT', 'Zeitüberschreitung.');
+    return makeCodedError('TIMEOUT', 'Zeitüberschreitung.');
   }
   // 6. ENOENT oder sudo-Verweigerung → NOT_INSTALLED
   if (res.spawnError === 'ENOENT' || SUDO_DENIED_RE.test(res.stderr ?? '')) {
-    return makeSmbError(
+    return makeCodedError(
       'NOT_INSTALLED',
       'CIFS-Helfer nicht eingerichtet – `sudo bin/install-cifs` ausführen.'
     );
@@ -263,27 +273,21 @@ function mapMountError(res, password, share, host) {
   // 7. Exit 2/3 des Helfers → MOUNT_FAILED mit Helfer-Meldung
   if (res.code === 2 || res.code === 3) {
     const raw = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
-    return makeSmbError('MOUNT_FAILED', redact(raw) || 'Einhängen fehlgeschlagen.');
+    return makeCodedError('MOUNT_FAILED', redactSecret(raw, password) || 'Einhängen fehlgeschlagen.');
   }
   // 8. Sonstige Fehler → MOUNT_FAILED mit bereinigter Meldung
-  const msg = redact(
-    (res.stderr ?? '').trim() || (res.stdout ?? '').trim() || res.spawnError || 'Einhängen fehlgeschlagen.'
+  const msg = redactSecret(
+    (res.stderr ?? '').trim() || (res.stdout ?? '').trim() || res.spawnError || 'Einhängen fehlgeschlagen.',
+    password
   );
-  return makeSmbError('MOUNT_FAILED', msg);
+  return makeCodedError('MOUNT_FAILED', msg);
 }
 
 /** Prüft, ob unter `mountpoint` ein Nicht-CIFS-Eintrag in /proc/mounts steht. */
 function hasForeignMount(text, mountpoint) {
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const fields = line.split(/\s+/);
-    if (fields.length < 3) continue;
-    const mp = decodeOctalEscapes(fields[1]);
-    const fstype = fields[2];
-    if (mp === mountpoint && fstype !== 'cifs') return true;
-  }
-  return false;
+  return procMountEntries(text).some(
+    (e) => e.mountpoint === mountpoint && e.fstype !== 'cifs'
+  );
 }
 
 /**
@@ -313,51 +317,38 @@ export function createSmb(deps = {}) {
     const mounted = parseCifsMounts(text, mountRoot);
     const links = syncLinks(base, mountRoot, mounted);
     return mounted.map(({ host, share, mountpoint }) => {
-      const key = host.toLowerCase() + '/' + share.toLowerCase();
-      const linkPath = links.get(key);
+      const linkPath = links.get(entryKey(host, share));
       return linkPath ? { host, share, mountpoint, linkPath } : { host, share, mountpoint };
     });
   }
 
   function findMounted(host, share) {
-    const h = host.toLowerCase();
-    const s = share.toLowerCase();
-    return list().find((m) => m.host.toLowerCase() === h && m.share.toLowerCase() === s);
+    const key = entryKey(host, share);
+    return list().find((m) => entryKey(m.host, m.share) === key);
   }
 
   function mount({ host, share, user, domain, password } = {}) {
     // Validierung
-    if (!isValidHost(host)) return Promise.reject(makeSmbError('INVALID', 'Ungültiger Host.'));
-    if (!isValidShare(share)) return Promise.reject(makeSmbError('INVALID', 'Ungültiger Freigabename.'));
-    if (user !== undefined && !isValidCredField(user)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültiger Benutzername.'));
-    }
-    if (domain !== undefined && !isValidCredField(domain)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültige Domain.'));
-    }
-    if (password !== undefined && !isValidPassword(password)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültiges Passwort.'));
-    }
-    // Passwort ohne Benutzer ist nicht erlaubt
-    if (password !== undefined && !user) {
-      return Promise.reject(makeSmbError('INVALID', 'Benutzername fehlt.'));
-    }
+    if (!isValidHost(host)) return Promise.reject(makeCodedError('INVALID', 'Ungültiger Host.'));
+    if (!isValidShare(share)) return Promise.reject(makeCodedError('INVALID', 'Ungültiger Freigabename.'));
+    const credsErr = validateCreds({ user, domain, password });
+    if (credsErr) return Promise.reject(credsErr);
 
-    return enqueue(`${host}/${share}`.toLowerCase(), async () => {
+    return enqueue(entryKey(host, share), async () => {
       // Bereits eingehängt → vorhandenen Eintrag zurückgeben
       const existing = findMounted(host, share);
       if (existing) return existing;
 
       // Erreichbarkeit prüfen
       if (!(await probe(host))) {
-        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+        throw unreachableError(host);
       }
 
       // Fremden Dateisystemtyp am Mountpunkt erkennen
       const targetPath = `${mountRoot}/${host}/${share}`;
       const procText = readProcMounts();
       if (hasForeignMount(procText, targetPath)) {
-        throw makeSmbError(
+        throw makeCodedError(
           'MOUNT_FAILED',
           `Mountpunkt ${targetPath} ist bereits durch einen anderen Dateisystemtyp belegt.`
         );
@@ -374,7 +365,7 @@ export function createSmb(deps = {}) {
       if (res.code === 0) {
         const found = findMounted(host, share);
         if (found) return found;
-        throw makeSmbError('MOUNT_FAILED', 'Freigabe erscheint nach dem Einhängen nicht in /proc/mounts.');
+        throw makeCodedError('MOUNT_FAILED', 'Freigabe erscheint nach dem Einhängen nicht in /proc/mounts.');
       }
 
       throw mapMountError(res, password, share, host);
@@ -383,28 +374,28 @@ export function createSmb(deps = {}) {
 
   function unmount({ host, share, lazy = false } = {}) {
     if (!isValidHost(host) || !isValidShare(share)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültiger Host oder Freigabename.'));
+      return Promise.reject(makeCodedError('INVALID', 'Ungültiger Host oder Freigabename.'));
     }
-    return enqueue(`${host}/${share}`.toLowerCase(), async () => {
+    return enqueue(entryKey(host, share), async () => {
       const target = findMounted(host, share);
       if (!target) {
-        throw makeSmbError('NOT_MOUNTED', `Freigabe ${share} auf ${host} ist nicht eingehängt.`);
+        throw makeCodedError('NOT_MOUNTED', `Freigabe ${share} auf ${host} ist nicht eingehängt.`);
       }
 
       const args = ['-n', helperPath, 'umount', host, share, ...(lazy ? ['--lazy'] : [])];
       const res = await runFn('sudo', args, { timeoutMs: 15000, env: { LC_ALL: 'C' } });
 
       if (res.code === 124 || res.timedOut) {
-        throw makeSmbError('TIMEOUT', 'Zeitüberschreitung beim Aushängen.');
+        throw makeCodedError('TIMEOUT', 'Zeitüberschreitung beim Aushängen.');
       }
 
       const stderr = res.stderr ?? '';
       if (/target is busy|Device or resource busy/i.test(stderr)) {
-        throw makeSmbError('BUSY', stderr.trim() || 'Gerät oder Ressource ist beschäftigt.');
+        throw makeCodedError('BUSY', stderr.trim() || 'Gerät oder Ressource ist beschäftigt.');
       }
 
       if (res.code !== 0) {
-        throw makeSmbError('MOUNT_FAILED', stderr.trim() || 'Aushängen fehlgeschlagen.');
+        throw makeCodedError('MOUNT_FAILED', stderr.trim() || 'Aushängen fehlgeschlagen.');
       }
 
       // Symlink-Abgleich (entfernt den verwaisten Link)
@@ -421,25 +412,14 @@ export function createSmb(deps = {}) {
    */
   function listShares({ host, user, domain, password } = {}) {
     // Validierung vor der Queue
-    if (!isValidHost(host)) return Promise.reject(makeSmbError('INVALID', 'Ungültiger Host.'));
-    if (user !== undefined && !isValidCredField(user)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültiger Benutzername.'));
-    }
-    if (domain !== undefined && !isValidCredField(domain)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültige Domain.'));
-    }
-    if (password !== undefined && !isValidPassword(password)) {
-      return Promise.reject(makeSmbError('INVALID', 'Ungültiges Passwort.'));
-    }
-    // Passwort ohne Benutzer ist nicht erlaubt
-    if (password !== undefined && !user) {
-      return Promise.reject(makeSmbError('INVALID', 'Benutzername fehlt.'));
-    }
+    if (!isValidHost(host)) return Promise.reject(makeCodedError('INVALID', 'Ungültiger Host.'));
+    const credsErr = validateCreds({ user, domain, password });
+    if (credsErr) return Promise.reject(credsErr);
 
     return enqueue(`list:${host.toLowerCase()}`, async () => {
       // Erreichbarkeit prüfen
       if (!(await probe(host))) {
-        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+        throw unreachableError(host);
       }
 
       const hasPassword = password !== undefined;
@@ -459,16 +439,15 @@ export function createSmb(deps = {}) {
       }
 
       const res = await runFn('smbclient', args, runOpts);
-      const redact = (s) => (password ? s.split(password).join('***') : s);
 
       // Spawn-Fehler: smbclient nicht gefunden
       if (res.spawnError === 'ENOENT') {
-        throw makeSmbError('NOT_INSTALLED', 'smbclient nicht gefunden – Paket smbclient installieren.');
+        throw makeCodedError('NOT_INSTALLED', 'smbclient nicht gefunden – Paket smbclient installieren.');
       }
 
       // Zeitüberschreitung
       if (res.timedOut) {
-        throw makeSmbError('TIMEOUT', 'Zeitüberschreitung.');
+        throw makeCodedError('TIMEOUT', 'Zeitüberschreitung.');
       }
 
       // Erfolg: Freigaben parsen und cachen (je Host kleingeschrieben)
@@ -482,17 +461,15 @@ export function createSmb(deps = {}) {
       const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
 
       if (/NT_STATUS_LOGON_FAILURE|NT_STATUS_ACCESS_DENIED|NT_STATUS_ACCOUNT_DISABLED/.test(text)) {
-        throw hasPassword
-          ? makeSmbError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
-          : makeSmbError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+        throw authError(password);
       }
 
       if (/NT_STATUS_HOST_UNREACHABLE|NT_STATUS_CONNECTION_REFUSED|NT_STATUS_IO_TIMEOUT|Connection to .* failed/.test(text)) {
-        throw makeSmbError('UNREACHABLE', `Server ${host} ist nicht erreichbar.`);
+        throw unreachableError(host);
       }
 
       // Sonstiger nicht-null Exit-Code
-      throw makeSmbError('MOUNT_FAILED', redact(text.trim() || 'Auflisten fehlgeschlagen.'));
+      throw makeCodedError('MOUNT_FAILED', redactSecret(text.trim() || 'Auflisten fehlgeschlagen.', password));
     });
   }
 

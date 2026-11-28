@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { run as defaultRun } from './run.js';
+import { makeCodedError, redactSecret } from './errors.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath } from './state.js';
 
@@ -9,9 +10,27 @@ export function decodeOctalEscapes(str) {
 }
 
 function makeMountError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
+  return makeCodedError(code, message);
+}
+
+/**
+ * Parst /proc/mounts-Text in dekodierte Einträge.
+ * Jede nicht-leere Zeile mit mindestens drei Feldern ergibt { source, mountpoint, fstype }.
+ */
+export function procMountEntries(text) {
+  const entries = [];
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const fields = line.split(/\s+/);
+    if (fields.length < 3) continue;
+    entries.push({
+      source: decodeOctalEscapes(fields[0]),
+      mountpoint: decodeOctalEscapes(fields[1]),
+      fstype: fields[2]
+    });
+  }
+  return entries;
 }
 
 /**
@@ -19,24 +38,14 @@ function makeMountError(code, message) {
  */
 export function parseProcMounts(text, base) {
   const resolvedBase = path.resolve(base);
-  const entries = [];
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const fields = line.split(/\s+/);
-    if (fields.length < 3) continue;
-    const source = decodeOctalEscapes(fields[0]);
-    const mountpoint = decodeOctalEscapes(fields[1]);
-    const fstype = fields[2];
-    if (path.dirname(mountpoint) !== resolvedBase) continue;
-    entries.push({
+  return procMountEntries(text)
+    .filter(({ mountpoint }) => path.dirname(mountpoint) === resolvedBase)
+    .map(({ source, mountpoint, fstype }) => ({
       folder: path.basename(mountpoint),
       mountpoint,
       fstype,
       source
-    });
-  }
-  return entries;
+    }));
 }
 
 /**
@@ -61,10 +70,12 @@ export function toSshfsMounts(entries) {
   return mounts;
 }
 
+const COMMON_SSHFS_OPTIONS = 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8';
+
 export function sshfsArgs(alias, mountpoint, { password = false } = {}) {
   const opts = password
-    ? 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes'
-    : 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8,BatchMode=yes,StrictHostKeyChecking=accept-new';
+    ? `${COMMON_SSHFS_OPTIONS},password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes`
+    : `${COMMON_SSHFS_OPTIONS},BatchMode=yes,StrictHostKeyChecking=accept-new`;
   return [`${alias}:/`, mountpoint, '-o', opts];
 }
 
@@ -117,8 +128,6 @@ export function createMounts(deps) {
       }
 
       const hasPassword = typeof password === 'string' && password.length > 0;
-      // Passwort aus Fehlermeldungen entfernen, damit es nie in Antworten erscheint
-      const clean = (s) => (hasPassword ? s.split(password).join('***') : s);
 
       const mountpoint = path.join(base, alias);
       await mkdir(mountpoint);
@@ -132,7 +141,7 @@ export function createMounts(deps) {
         const after = list().find((m) => m.alias.toLowerCase() === lower);
         if (after) return after;
         await rmdir(mountpoint);
-        throw makeMountError('TIMEOUT', clean(res.stderr).trim() || 'Zeitüberschreitung beim Einhängen.');
+        throw makeMountError('TIMEOUT', redactSecret(res.stderr, hasPassword && password).trim() || 'Zeitüberschreitung beim Einhängen.');
       }
 
       if (res.spawnError === 'ENOENT') {
@@ -157,7 +166,7 @@ export function createMounts(deps) {
             `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
           );
         }
-        let msg = clean(res.stderr).trim() || res.spawnError || 'Einhängen fehlgeschlagen.';
+        let msg = redactSecret(res.stderr, hasPassword && password).trim() || res.spawnError || 'Einhängen fehlgeschlagen.';
         if (/remote host has disconnected/i.test(res.stderr)) {
           msg += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
         }

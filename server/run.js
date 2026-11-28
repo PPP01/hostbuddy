@@ -9,16 +9,8 @@ const MAX_BUFFER = 1024 * 1024;
  */
 export function run(cmd, args, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const hasDrop = Array.isArray(opts.dropEnv) && opts.dropEnv.length > 0;
-  let env;
-  if (opts.env || hasDrop) {
-    env = { ...process.env, ...(opts.env ?? {}) };
-    if (hasDrop) {
-      for (const key of opts.dropEnv) delete env[key];
-    }
-  } else {
-    env = process.env;
-  }
+  const env = { ...process.env, ...(opts.env ?? {}) };
+  for (const k of opts.dropEnv ?? []) delete env[k];
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
 
   return new Promise((resolve) => {

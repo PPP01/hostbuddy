@@ -87,14 +87,22 @@ function findHost(hosts, alias) {
   return hosts.find((h) => h.alias.toLowerCase() === lower);
 }
 
+const STATUS_BY_CODE = {
+  INVALID: 400,
+  INVALID_ALIAS: 400,
+  UNKNOWN_SERVER: 404,
+  AUTH_REQUIRED: 401,
+  AUTH_FAILED: 401,
+  NOT_MOUNTED: 409,
+  BUSY: 409,
+  NOT_INSTALLED: 503,
+  NO_KEYRING: 503,
+  KEYRING_FAILED: 502,
+  TIMEOUT: 504
+};
+
 function mapMountErrorStatus(code) {
-  if (code === 'INVALID_ALIAS' || code === 'INVALID') return 400;
-  if (code === 'AUTH_REQUIRED' || code === 'AUTH_FAILED') return 401;
-  if (code === 'BUSY' || code === 'NOT_MOUNTED') return 409;
-  if (code === 'NOT_INSTALLED' || code === 'NO_KEYRING') return 503;
-  if (code === 'KEYRING_FAILED') return 502;
-  if (code === 'TIMEOUT') return 504;
-  return 502;
+  return STATUS_BY_CODE[code] ?? 502;
 }
 
 function mapBrowseErrorStatus(code) {
@@ -124,45 +132,39 @@ function sendStateError(res, err) {
 }
 
 function mapSmbErrorStatus(code) {
-  switch (code) {
-    case 'INVALID': return 400;
-    case 'UNKNOWN_SERVER': return 404;
-    case 'AUTH_REQUIRED':
-    case 'AUTH_FAILED': return 401;
-    case 'NOT_MOUNTED':
-    case 'BUSY': return 409;
-    case 'NOT_INSTALLED':
-    case 'NO_KEYRING': return 503;
-    case 'TIMEOUT': return 504;
-    default: return 502;
-  }
+  return STATUS_BY_CODE[code] ?? 502;
 }
 
 /**
- * Löst SMB-Zugangsdaten auf: Body-Passwort, Schlüsselbund oder Gast.
+ * Löst ein gespeichertes Passwort auf: Body → Schlüsselbund → keins.
  * Wirft bei Schlüsselbund-Fehler AUTH_REQUIRED; die Route antwortet dann 401.
  */
-async function resolveSmbCreds(server, body, state, secrets) {
-  const user = body.user ?? server.user;
-  const domain = body.domain ?? server.domain;
-
+async function resolveStoredPassword(kind, key, body, state, secrets) {
   if (body.password !== undefined) {
-    return { user, domain, password: body.password, source: 'body' };
+    return { password: body.password, source: 'body' };
   }
-  if (hasPasswordFlag(state, passwordKey('smb', server.host))) {
+  if (hasPasswordFlag(state, passwordKey(kind, key))) {
     let pw;
     try {
-      pw = await secrets.get({ kind: 'smb', host: server.host });
+      pw = await secrets.get({ kind, host: key });
     } catch {
       const err = new Error('Schlüsselbund nicht erreichbar.');
       err.code = 'AUTH_REQUIRED';
       throw err;
     }
     if (typeof pw === 'string' && pw !== '') {
-      return { user, domain, password: pw, source: 'keyring' };
+      return { password: pw, source: 'keyring' };
     }
   }
-  return { user, domain, password: undefined, source: 'none' };
+  return { password: undefined, source: 'none' };
+}
+
+/**
+ * Löst SMB-Zugangsdaten auf: Body-Passwort, Schlüsselbund oder Gast.
+ */
+async function resolveSmbCreds(server, body, state, secrets) {
+  const { password, source } = await resolveStoredPassword('smb', server.host, body, state, secrets);
+  return { user: body.user ?? server.user, domain: body.domain ?? server.domain, password, source };
 }
 
 /**
@@ -244,38 +246,61 @@ export function createApp(deps) {
     return server;
   }
 
-  // AUTH-Fehler nach Quelle zuordnen (beide SMB-Routen).
-  function sendSmbAuthError(res, err, source) {
+  // AUTH-Fehler nach Quelle zuordnen (SMB- und SSH-Routen).
+  function sendAuthError(res, err, source) {
     if ((err.code === 'AUTH_FAILED' || err.code === 'AUTH_REQUIRED') && source === 'keyring') {
       sendJson(res, 401, { error: 'Gespeichertes Passwort wurde abgelehnt.', code: 'AUTH_FAILED' });
     } else if ((err.code === 'AUTH_FAILED' || err.code === 'AUTH_REQUIRED') && source === 'none') {
       sendJson(res, 401, { error: err.message, code: 'AUTH_REQUIRED' });
     } else {
-      sendSmbError(res, err);
+      sendJson(res, STATUS_BY_CODE[err.code] ?? 502, { error: err.message, code: err.code });
     }
+  }
+
+  /**
+   * Speichert ein Passwort im Schlüsselbund und setzt das Merkzeichen.
+   * Gibt eine Hinweis-Meldung zurück, wenn das Speichern scheitert.
+   */
+  async function rememberPassword(kind, key, password) {
+    try {
+      await secrets.set({ kind, host: key, password });
+      stateStore.save(setPasswordFlag(stateStore.load(), passwordKey(kind, key), true));
+    } catch (err) {
+      return `Passwort konnte nicht gespeichert werden: ${err.message}`;
+    }
+  }
+
+  /**
+   * Entfernt ein Passwort aus dem Schlüsselbund und löscht das Merkzeichen.
+   * Merkzeichen wird immer entfernt; Schlüsselbund-Fehler werden durchgereicht.
+   */
+  async function forgetPassword(kind, key) {
+    try {
+      stateStore.save(setPasswordFlag(stateStore.load(), passwordKey(kind, key), false));
+    } catch {
+      // Zustand nicht beschreibbar
+    }
+    await secrets.remove({ kind, host: key });
   }
 
   // Nach erfolgreichem SMB-Mount oder -Auflisten: Benutzer/Domain merken und Passwort speichern.
   // memorize steuert beides: ohne Anmeldung (bereits eingehängt) wird weder gemerkt noch gespeichert.
   async function afterSmbSuccess(body, server, creds, { memorize = true } = {}) {
+    if (!memorize) return;
     let note;
-    if (memorize && (body.user !== undefined || body.domain !== undefined)) {
+    if (body.user !== undefined || body.domain !== undefined) {
       try {
         stateStore.save(updateSmbServer(stateStore.load(), server.host, {
-          user: body.user ?? server.user,
-          domain: body.domain ?? server.domain
+          user: creds.user,
+          domain: creds.domain
         }));
       } catch (err) {
         if (err?.code !== 'UNKNOWN_SERVER') note = 'Zugangsdaten konnten nicht gespeichert werden.';
       }
     }
-    if (memorize && creds.source === 'body' && body.save === true) {
-      try {
-        await secrets.set({ kind: 'smb', host: server.host, password: creds.password });
-        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('smb', server.host), true));
-      } catch (err) {
-        note = note ?? `Passwort konnte nicht gespeichert werden: ${err.message}`;
-      }
+    if (creds.source === 'body' && body.save === true) {
+      const pwNote = await rememberPassword('smb', server.host, creds.password);
+      if (pwNote) note = note ?? pwNote;
     }
     return note;
   }
@@ -346,23 +371,14 @@ export function createApp(deps) {
       }
 
       // Passwort auflösen: Body, Schlüsselbund oder keins
-      let password;
-      let source = 'none';
-      if (body.password !== undefined) {
-        password = body.password;
-        source = 'body';
-      } else if (hasPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias))) {
-        try {
-          const pw = await secrets.get({ kind: 'ssh', host: host.alias });
-          if (typeof pw === 'string' && pw !== '') {
-            password = pw;
-            source = 'keyring';
-          }
-        } catch {
-          sendJson(res, 401, { error: 'Schlüsselbund nicht erreichbar.', code: 'AUTH_REQUIRED' });
-          return;
-        }
+      let resolved;
+      try {
+        resolved = await resolveStoredPassword('ssh', host.alias, body, stateStore.load(), secrets);
+      } catch {
+        sendJson(res, 401, { error: 'Schlüsselbund nicht erreichbar.', code: 'AUTH_REQUIRED' });
+        return;
       }
+      const { password, source } = resolved;
 
       // Bereits eingehängt? Dann kein Speichern nach Erfolg.
       const wasMounted = mounts.list().some(
@@ -371,23 +387,13 @@ export function createApp(deps) {
 
       try {
         const mount = await mounts.mount(host.alias, password !== undefined ? { password } : undefined);
-        // Nach Erfolg mit Body-Passwort und save === true: im Schlüsselbund speichern
         let note;
         if (!wasMounted && source === 'body' && body.save === true) {
-          try {
-            await secrets.set({ kind: 'ssh', host: host.alias, password });
-            stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias), true));
-          } catch (err) {
-            note = `Passwort konnte nicht gespeichert werden: ${err.message}`;
-          }
+          note = await rememberPassword('ssh', host.alias, password);
         }
         sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
       } catch (err) {
-        if ((err.code === 'AUTH_FAILED' || err.code === 'AUTH_REQUIRED') && source === 'keyring') {
-          sendJson(res, 401, { error: 'Gespeichertes Passwort wurde abgelehnt.', code: 'AUTH_FAILED' });
-        } else {
-          sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
-        }
+        sendAuthError(res, err, source);
       }
     }],
 
@@ -588,14 +594,8 @@ export function createApp(deps) {
     ['POST /api/smb/password/delete', async (_req, res, body) => {
       const server = requireSmbServer(res, body.host);
       if (!server) return;
-      // Merkzeichen immer entfernen, auch wenn der Schlüsselbund-Zugriff scheitert
       try {
-        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('smb', server.host), false));
-      } catch {
-        // Zustand nicht beschreibbar
-      }
-      try {
-        await secrets.remove({ kind: 'smb', host: server.host });
+        await forgetPassword('smb', server.host);
         sendJson(res, 200, { ok: true });
       } catch (err) {
         sendSmbError(res, err);
@@ -635,12 +635,7 @@ export function createApp(deps) {
         return;
       }
       try {
-        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey('ssh', host.alias), false));
-      } catch {
-        // Zustand nicht beschreibbar
-      }
-      try {
-        await secrets.remove({ kind: 'ssh', host: host.alias });
+        await forgetPassword('ssh', host.alias);
         sendJson(res, 200, { ok: true });
       } catch (err) {
         sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
@@ -670,7 +665,7 @@ export function createApp(deps) {
           password: creds.password
         });
       } catch (err) {
-        sendSmbAuthError(res, err, creds.source);
+        sendAuthError(res, err, creds.source);
         return;
       }
 
@@ -707,7 +702,7 @@ export function createApp(deps) {
           password: creds.password
         });
       } catch (err) {
-        sendSmbAuthError(res, err, creds.source);
+        sendAuthError(res, err, creds.source);
         return;
       }
 

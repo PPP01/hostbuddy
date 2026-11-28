@@ -124,7 +124,7 @@ function normalizePasswords(raw) {
 
 /** Erstellt den Passwort-Schlüssel für einen SSH-Alias (`kind === 'ssh'`) oder SMB-Server (`kind === 'smb'`). */
 export function passwordKey(kind, hostOrAlias) {
-  if (kind === 'smb') return `smb:${hostOrAlias.toLowerCase()}`;
+  if (kind === 'smb') return smbKey(hostOrAlias);
   return hostOrAlias.toLowerCase();
 }
 
@@ -616,8 +616,7 @@ export function removeSmbServer(state, host) {
     const kept = list.filter((a) => a.toLowerCase() !== key);
     if (kept.length > 0) order[group] = kept;
   }
-  const removedKey = smbKey(smb[index].host);
-  const passwords = normalizePasswords(state.passwords).filter((k) => k !== removedKey);
+  const passwords = normalizePasswords(state.passwords).filter((k) => k !== key);
   return { ...state, ...carry(state), hostGroup, order, smb: smb.filter((_, i) => i !== index), passwords };
 }
 

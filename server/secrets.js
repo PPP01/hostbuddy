@@ -1,27 +1,22 @@
 import { isValidHost, isValidPassword } from './smb.js';
 import { ALIAS_RE } from './sshconfig.js';
+import { makeCodedError } from './errors.js';
 import { run as defaultRun } from './run.js';
 
 // Schlüsselbund-Zugriff über `secret-tool` (Paket libsecret-tools).
 // Jede Operation bekommt genau die Attribute application/kind/host;
 // das Passwort geht ausschließlich über stdin, nie über Argumente.
 
-function makeSecretsError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
-}
-
 /** Prüft kind und host; gibt einen Fehler oder null zurück. */
 function validate(kind, host) {
   if (kind !== 'smb' && kind !== 'ssh') {
-    return makeSecretsError('INVALID', 'Ungültiger Typ – erlaubt sind »smb« und »ssh«.');
+    return makeCodedError('INVALID', 'Ungültiger Typ – erlaubt sind »smb« und »ssh«.');
   }
   if (kind === 'smb' && !isValidHost(host)) {
-    return makeSecretsError('INVALID', 'Ungültiger SMB-Host.');
+    return makeCodedError('INVALID', 'Ungültiger SMB-Host.');
   }
   if (kind === 'ssh' && (typeof host !== 'string' || !ALIAS_RE.test(host))) {
-    return makeSecretsError('INVALID', 'Ungültiger SSH-Alias.');
+    return makeCodedError('INVALID', 'Ungültiger SSH-Alias.');
   }
   return null;
 }
@@ -34,13 +29,16 @@ function entryLabel(kind, host) {
 /** Einheitliche Fehlerabbildung für set und remove (non-zero Exit). */
 function mapRunError(res) {
   if (res.spawnError === 'ENOENT') {
-    return makeSecretsError('NO_KEYRING', 'secret-tool nicht gefunden – Paket libsecret-tools installieren.');
+    return makeCodedError('NO_KEYRING', 'secret-tool nicht gefunden – Paket libsecret-tools installieren.');
   }
   if (res.timedOut) {
-    return makeSecretsError('TIMEOUT', 'Zeitüberschreitung.');
+    return makeCodedError('TIMEOUT', 'Zeitüberschreitung.');
   }
-  return makeSecretsError('KEYRING_FAILED', 'Schlüsselbund-Fehler.');
+  return makeCodedError('KEYRING_FAILED', 'Schlüsselbund-Fehler.');
 }
+
+/** Attribut-Paare für secret-tool (application, kind, host). */
+const attrs = (kind, host) => ['application', 'ssh-mounter', 'kind', kind, 'host', host.toLowerCase()];
 
 /**
  * Schlüsselbund-Zugriff mit injizierbarem `run`.
@@ -58,30 +56,22 @@ export function createSecrets(deps = {}) {
     const invalid = validate(kind, host);
     if (invalid) throw invalid;
 
-    const hostLower = host.toLowerCase();
     const res = await runFn(
       'secret-tool',
-      ['lookup', 'application', 'ssh-mounter', 'kind', kind, 'host', hostLower],
+      ['lookup', ...attrs(kind, host)],
       { timeoutMs: 30000, env: ENV }
     );
 
-    // Reihenfolge: ENOENT → TIMEOUT → Passwort / null / Fehler
-    if (res.spawnError === 'ENOENT') {
-      throw makeSecretsError('NO_KEYRING', 'secret-tool nicht gefunden – Paket libsecret-tools installieren.');
-    }
-    if (res.timedOut) {
-      throw makeSecretsError('TIMEOUT', 'Zeitüberschreitung.');
+    if (res.code === 0) {
+      // Genau ein abschließendes \r?\n entfernen, nie trim().
+      return res.stdout.replace(/\r?\n$/, '');
     }
     if (res.code === 1 && !res.stderr) {
       // secret-tool gibt Exit 1 ohne stderr aus, wenn kein Eintrag gefunden wurde.
       return null;
     }
-    if (res.code === 0) {
-      // Genau ein abschließendes \r?\n entfernen, nie trim().
-      return res.stdout.replace(/\r?\n$/, '');
-    }
-    // Exit 1 mit stderr, Exit 2 usw.
-    throw makeSecretsError('KEYRING_FAILED', 'Schlüsselbund-Fehler.');
+    // ENOENT, TIMEOUT, Exit 1 mit stderr, Exit 2 usw.
+    throw mapRunError(res);
   }
 
   /**
@@ -92,14 +82,13 @@ export function createSecrets(deps = {}) {
     const invalid = validate(kind, host);
     if (invalid) throw invalid;
     if (!isValidPassword(password)) {
-      throw makeSecretsError('INVALID', 'Ungültiges Passwort.');
+      throw makeCodedError('INVALID', 'Ungültiges Passwort.');
     }
 
-    const hostLower = host.toLowerCase();
     const label = entryLabel(kind, host);
     const res = await runFn(
       'secret-tool',
-      ['store', `--label=${label}`, 'application', 'ssh-mounter', 'kind', kind, 'host', hostLower],
+      ['store', `--label=${label}`, ...attrs(kind, host)],
       { input: password, timeoutMs: 30000, env: ENV }
     );
 
@@ -114,10 +103,9 @@ export function createSecrets(deps = {}) {
     const invalid = validate(kind, host);
     if (invalid) throw invalid;
 
-    const hostLower = host.toLowerCase();
     const res = await runFn(
       'secret-tool',
-      ['clear', 'application', 'ssh-mounter', 'kind', kind, 'host', hostLower],
+      ['clear', ...attrs(kind, host)],
       { timeoutMs: 5000, env: ENV }
     );
 

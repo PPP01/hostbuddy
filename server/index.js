@@ -41,13 +41,15 @@ export function procMountsNotice(env = process.env) {
   return `Hinweis: SSM_PROC_MOUNTS aktiv – Mount-Zustand kommt aus ${file}, nicht aus /proc/mounts.\n`;
 }
 
+const CIFS_HINTS = [
+  ['SSM_CIFS_HELPER', 'CIFS-Helfer'],
+  ['SSM_CIFS_MOUNT_ROOT', 'Mount-Baum']
+];
+
 export function cifsNotice(env = process.env) {
   let out = '';
-  if (env.SSM_CIFS_HELPER) {
-    out += `Hinweis: SSM_CIFS_HELPER aktiv – CIFS-Helfer: ${env.SSM_CIFS_HELPER}.\n`;
-  }
-  if (env.SSM_CIFS_MOUNT_ROOT) {
-    out += `Hinweis: SSM_CIFS_MOUNT_ROOT aktiv – Mount-Baum: ${env.SSM_CIFS_MOUNT_ROOT}.\n`;
+  for (const [key, label] of CIFS_HINTS) {
+    if (env[key]) out += `Hinweis: ${key} aktiv – ${label}: ${env[key]}.\n`;
   }
   return out;
 }
