@@ -15,6 +15,19 @@ function makeFakeBrowser(dir, name, body) {
   return p;
 }
 
+// Minimaler PATH ohne Browser: nur Symlinks auf die vom Skript benötigten Werkzeuge.
+function makeToolDir(dir, { withNode }) {
+  const toolDir = path.join(dir, 'tools');
+  fs.mkdirSync(toolDir, { recursive: true });
+  const tools = ['bash', 'env', 'readlink', 'dirname', 'ls', 'sort', 'tail'];
+  for (const t of tools) {
+    const found = ['/usr/bin', '/bin'].map((d) => path.join(d, t)).find((f) => fs.existsSync(f));
+    fs.symlinkSync(found, path.join(toolDir, t));
+  }
+  if (withNode) fs.symlinkSync(process.execPath, path.join(toolDir, 'node'));
+  return toolDir;
+}
+
 describe('bin/ssh-mounter & bin/install-desktop', () => {
   it('startet Server und Browser ohne Token in Prozessargumenten und räumt auf (Test 1)', async () => {
     const { home, cleanup } = makeTempHome();
@@ -66,6 +79,38 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
       });
       assert.equal(res.code, 0, res.stderr);
       assert.equal(fs.existsSync(marker), true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('--automount startet weder Browser noch Server und braucht keinen Browser', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const toolDir = makeToolDir(home, { withNode: true });
+      const res = await run(SCRIPT_PATH, ['--automount'], {
+        timeoutMs: 10000,
+        env: { HOME: home, PATH: toolDir }
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(fs.existsSync(path.join(home, '.cache/ssh-mounter/start.html')), false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('--automount findet node über ~/.nvm', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const binDir = path.join(home, '.nvm/versions/node/v1.0.0/bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      fs.symlinkSync(process.execPath, path.join(binDir, 'node'));
+      const toolDir = makeToolDir(home, { withNode: false });
+      const res = await run(SCRIPT_PATH, ['--automount'], {
+        timeoutMs: 10000,
+        env: { HOME: home, PATH: toolDir }
+      });
+      assert.equal(res.code, 0, res.stderr);
     } finally {
       cleanup();
     }

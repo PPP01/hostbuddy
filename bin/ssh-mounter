@@ -5,6 +5,22 @@ umask 077
 SCRIPT_PATH="$(readlink -f "$0")"
 ROOT_DIR="$(dirname "$(dirname "$SCRIPT_PATH")")"
 
+# Aus dem Anwendungsmenü fehlt der PATH-Eintrag von nvm (kommt aus ~/.bashrc).
+if ! command -v node >/dev/null 2>&1; then
+  NVM_NODE_BIN="$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [[ -n "$NVM_NODE_BIN" ]]; then
+    PATH="$NVM_NODE_BIN:$PATH"
+  fi
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "node nicht gefunden (weder im PATH noch unter ~/.nvm)." >&2
+  exit 1
+fi
+
+if [[ "${1:-}" == "--automount" ]]; then
+  exec node "$ROOT_DIR/server/automount.js"
+fi
+
 if [[ -n "${SSH_MOUNTER_BROWSER:-}" ]]; then
   if ! command -v "$SSH_MOUNTER_BROWSER" >/dev/null 2>&1; then
     echo "Browser nicht gefunden: $SSH_MOUNTER_BROWSER" >&2
@@ -20,18 +36,6 @@ else
     echo "Kein unterstützter Browser gefunden (microsoft-edge oder brave-browser)." >&2
     exit 1
   fi
-fi
-
-# Aus dem Anwendungsmenü fehlt der PATH-Eintrag von nvm (kommt aus ~/.bashrc).
-if ! command -v node >/dev/null 2>&1; then
-  NVM_NODE_BIN="$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin 2>/dev/null | sort -V | tail -n 1 || true)"
-  if [[ -n "$NVM_NODE_BIN" ]]; then
-    PATH="$NVM_NODE_BIN:$PATH"
-  fi
-fi
-if ! command -v node >/dev/null 2>&1; then
-  echo "node nicht gefunden (weder im PATH noch unter ~/.nvm)." >&2
-  exit 1
 fi
 
 OUT_FILE="$(mktemp)"
