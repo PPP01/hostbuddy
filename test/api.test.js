@@ -1505,10 +1505,38 @@ describe('Schlüsselbund-Verdrahtung', () => {
 
   const smbErr = (code, message = 'Fehler') => Object.assign(new Error(message), { code });
 
-  it('neue Passwort-Routen verlangen X-SSM', async () => {
-    await withHarness({}, async ({ post }) => {
-      for (const route of ['/api/smb/password', '/api/smb/password/delete', '/api/hosts/password', '/api/hosts/password/delete']) {
+  it('neue Passwort-Routen verlangen X-SSM, JSON und Host', async () => {
+    await withHarness({}, async ({ post, baseUrl, cookie }) => {
+      const routes = ['/api/smb/password', '/api/smb/password/delete', '/api/hosts/password', '/api/hosts/password/delete'];
+      for (const route of routes) {
+        // Ohne X-SSM → 403
         assert.equal((await post(route, {}, {})).status, 403, `${route} ohne X-SSM`);
+        // Falscher Content-Type → 403 (Guard lehnt ab)
+        const badCt = await fetch(`${baseUrl}${route}`, {
+          method: 'POST',
+          headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'text/plain' },
+          body: 'kein json'
+        });
+        assert.equal(badCt.status, 403, `${route} mit falschem Content-Type`);
+        // Falscher Host-Header → 403
+        const u = new URL(baseUrl);
+        const badHost = await new Promise((resolve, reject) => {
+          const req = http.request({
+            hostname: u.hostname,
+            port: u.port,
+            path: route,
+            method: 'POST',
+            headers: {
+              Host: 'evil.local:1234',
+              Cookie: cookie,
+              'X-SSM': '1',
+              'Content-Type': 'application/json'
+            }
+          }, (res) => resolve(res.statusCode));
+          req.on('error', reject);
+          req.end('{}');
+        });
+        assert.equal(badHost, 403, `${route} mit falschem Host`);
       }
     });
   });
@@ -1668,6 +1696,10 @@ describe('Schlüsselbund-Verdrahtung', () => {
       await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu', domain: 'NEU' });
       assert.equal(h.getState().smb[0].user, 'neu');
       assert.equal(h.getState().smb[0].domain, 'NEU');
+      // Die tatsächlich benutzten Zugangsdaten stimmen mit den gemerkten überein
+      const call = h.smbCalls.find((c) => c.fn === 'mount');
+      assert.equal(call.user, 'neu');
+      assert.equal(call.domain, 'NEU');
       // Kein Passwort-Speichern
       assert.ok(!h.secretCalls.some((c) => c.fn === 'set'));
     });
@@ -1688,6 +1720,25 @@ describe('Schlüsselbund-Verdrahtung', () => {
       assert.equal(res.status, 200);
       assert.ok(h.secretCalls.some((c) => c.fn === 'set' && c.password === 'pw'));
       assert.ok(h.getState().passwords.includes('smb:nas'));
+    });
+  });
+
+  it('smb/mount speichert nicht bei bereits eingehängter Freigabe', async () => {
+    const smb = { list: () => [{ host: 'nas', share: 'daten', mountpoint: '/g/mp' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'u', password: 'pw', save: true });
+      assert.equal(res.status, 200);
+      assert.ok(!h.secretCalls.some((c) => c.fn === 'set'), 'Kein Speichern bei bereits eingehängter Freigabe');
+      assert.ok(!(h.getState().passwords ?? []).includes('smb:nas'));
+    });
+  });
+
+  it('mount (SSH) speichert nicht bei bereits eingehängtem Host', async () => {
+    await withHarness({ mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }] }, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1', password: 'pw', save: true });
+      assert.equal(res.status, 200);
+      assert.ok(!h.secretCalls.some((c) => c.fn === 'set'), 'Kein Speichern bei bereits eingehängtem Host');
+      assert.ok(!(h.getState().passwords ?? []).includes('docker1'));
     });
   });
 
@@ -1761,6 +1812,15 @@ describe('Schlüsselbund-Verdrahtung', () => {
     await withHarness({}, async ({ h, post }) => {
       await post('/api/mount', { alias: 'docker1', password: 'body-pw' });
       assert.ok(!h.secretCalls.some((c) => c.fn === 'set'));
+    });
+  });
+
+  it('mount (SSH) mit ungültigem Passwort → 400 ohne mounts.mount', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1', password: 'a\nb' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).code, 'INVALID');
+      assert.equal(h.mountCalls.length, 0);
     });
   });
 
