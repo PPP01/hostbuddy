@@ -229,8 +229,8 @@ if [[ "$cmd" == "umount" ]]; then
     lazy="-l"
   fi
 
-  # Baum-Komponenten prüfen
-  for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host" "$mp"; do
+  # Elternkomponenten prüfen: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755
+  for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host"; do
     if [[ -L "$check_dir" ]]; then
       die "Symlink im Baum: »$check_dir«" 3
     fi
@@ -247,9 +247,20 @@ if [[ "$cmd" == "umount" ]]; then
     fi
   done
 
-  # Mountpunkt muss ein bestätigter CIFS-Mount sein – Ausgabe muss genau dem Mountpunkt entsprechen
-  local_target=$(findmnt -M "$mp" -t cifs -n -o TARGET 2>/dev/null) || true
-  if [[ "$local_target" != "$mp" ]]; then
+  # Mountpunkt selbst: nur Verzeichnis und kein Symlink – stat auf einen eingehängten
+  # Mountpunkt liefert uid/mode des eingehängten Dateisystems (forceuid → SUDO_UID,
+  # dir_mode=0700), nicht die Werte des darunterliegenden Ordners.
+  if [[ -L "$mp" ]]; then
+    die "Symlink im Baum: »$mp«" 3
+  fi
+  if [[ ! -d "$mp" ]]; then
+    die "Kein Verzeichnis: »$mp«" 3
+  fi
+
+  # Mountpunkt muss ein bestätigter CIFS-Mount sein – FSTYPE prüfen, nicht TARGET,
+  # weil findmnt unter LC_ALL=C Nicht-ASCII-Bytes als \xNN kodiert.
+  local_fstype=$(findmnt -M "$mp" -t cifs -n -o FSTYPE 2>/dev/null) || true
+  if [[ "$local_fstype" != "cifs" ]]; then
     die "Kein CIFS-Mount: »$mp«" 3
   fi
 

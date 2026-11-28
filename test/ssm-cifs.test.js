@@ -21,9 +21,9 @@ function setup() {
   fs.mkdirSync(run, { mode: 0o755, recursive: true });
 
   // Gefaelschtes findmnt:
-  // - Liest optionale Ausgabe aus tmp/findmnt.out (Standard: der uebergebene -M-Pfad).
-  // - Bei -M "$TREE" (ohne -t): prueft tmp/rootmounted statt tmp/mounted.
-  // - Sonst: prueft tmp/mounted.
+  // - Ohne -t und Pfad == Baum-Wurzel: prueft tmp/rootmounted.
+  // - Ohne -t (mount-Pruefung): prueft tmp/mounted, gibt $mp aus.
+  // - Mit -t (umount-Pruefung, -o FSTYPE): prueft tmp/mounted, gibt tmp/findmnt.out oder »cifs« aus.
   // Protokolliert Argumente nach tmp/findmnt.args.
   const findmnt = [
     '#!/usr/bin/env bash',
@@ -52,9 +52,15 @@ function setup() {
     'fi',
     '# Standard: Mountpunkt-Pruefung',
     'if [ -e "$MOUNTED" ]; then',
-    '  if [ -f "$OUT_FILE" ]; then',
-    '    cat "$OUT_FILE"',
+    '  if [ "$has_t" = "1" ]; then',
+    '    # Mit -t: FSTYPE-Ausgabe (fuer umount-Pruefung)',
+    '    if [ -f "$OUT_FILE" ]; then',
+    '      cat "$OUT_FILE"',
+    '    else',
+    '      echo "cifs"',
+    '    fi',
     '  else',
+    '    # Ohne -t: TARGET-Ausgabe (fuer mount-Pruefung)',
     '    echo "$mp"',
     '  fi',
     '  exit 0',
@@ -65,12 +71,15 @@ function setup() {
 
   // Gefaelschtes mount: Argumente und komplette Umgebung protokollieren.
   // Passwort von PASSWD_FD nach tmp/pw.seen. Exit aus tmp/mount.exit oder 0.
+  // Bei Erfolg: chmod 0700 auf den Mountpunkt (simuliert dir_mode=0700) und
+  // tmp/mounted anlegen, damit findmnt den Mount erkennt.
   const mount = [
     '#!/usr/bin/env bash',
     `ARGS=${q(path.join(tmp, 'mount.args'))}`,
     `PW_SEEN=${q(path.join(tmp, 'pw.seen'))}`,
     `ENV_FILE=${q(path.join(tmp, 'mount.env'))}`,
     `EXIT_FILE=${q(path.join(tmp, 'mount.exit'))}`,
+    `MOUNTED_MARKER=${q(path.join(tmp, 'mounted'))}`,
     'printf "%s\\n" "$@" > "$ARGS"',
     '# Komplette Umgebung und alle Argumente protokollieren',
     'env > "$ENV_FILE"',
@@ -87,6 +96,12 @@ function setup() {
     '    exit "$rc"',
     '  fi',
     'fi',
+    '# Erfolg: Mountpunkt auf 0700 setzen (simuliert dir_mode) und als eingehaengt markieren',
+    'mp_arg="$4"',
+    'if [ -d "$mp_arg" ]; then',
+    '  chmod 0700 "$mp_arg"',
+    'fi',
+    ': > "$MOUNTED_MARKER"',
     'exit 0',
     ''
   ].join('\n');
@@ -283,17 +298,20 @@ describe('ssm-cifs', () => {
     const r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nWG\ngeheim\n');
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
 
-    // Jede Komponente muss 0755 haben
+    // Elternkomponenten muessen 0755 haben
     for (const dir of [
       t.run,
       path.join(t.run, 'mnt'),
       path.join(t.run, 'mnt', uid),
-      path.join(t.run, 'mnt', uid, 'nas'),
-      t.mp('nas', 'daten')
+      path.join(t.run, 'mnt', uid, 'nas')
     ]) {
       const mode = fs.statSync(dir).mode & 0o777;
       assert.equal(mode, 0o755, `Modus von ${dir} ist ${mode.toString(8)}, erwartet 755`);
     }
+
+    // Mountpunkt hat 0700 nach dem (simulierten) Mount (dir_mode=0700)
+    const mpMode = fs.statSync(t.mp('nas', 'daten')).mode & 0o777;
+    assert.equal(mpMode, 0o700, `Mountpunkt hat Modus ${mpMode.toString(8)}, erwartet 700 (dir_mode)`);
   });
 
   it('lässt die Domain weg, wenn leer', () => {
@@ -426,7 +444,7 @@ describe('ssm-cifs', () => {
     assert.match(lazyArgs, /-c\n-l\n-t\ncifs\n/);
   });
 
-  it('verweigert umount, wenn findmnt einen anderen Pfad liefert', () => {
+  it('verweigert umount, wenn der Dateisystemtyp nicht cifs ist', () => {
     const mp = t.mp('nas', 'daten');
     for (const dir of [
       path.join(t.run, 'mnt'),
@@ -437,8 +455,8 @@ describe('ssm-cifs', () => {
       fs.mkdirSync(dir, { mode: 0o755 });
     }
     fs.writeFileSync(path.join(t.tmp, 'mounted'), '');
-    // findmnt gibt einen anderen Pfad zurueck
-    fs.writeFileSync(path.join(t.tmp, 'findmnt.out'), '/some/other/path\n');
+    // findmnt liefert einen anderen Dateisystemtyp
+    fs.writeFileSync(path.join(t.tmp, 'findmnt.out'), 'fuse.sshfs\n');
 
     const r = t.runHelper(['umount', 'nas', 'daten']);
     assert.equal(r.status, 3);
@@ -481,5 +499,51 @@ describe('ssm-cifs', () => {
     r = t.runHelper(['--version']);
     assert.equal(r.status, 0);
     assert.match(r.stdout, /ssm-cifs 1/);
+  });
+
+  it('hängt mit Modus 0700 am Mountpunkt aus (simuliert dir_mode)', () => {
+    // mount erzeugt den Baum und setzt den Mountpunkt auf 0700
+    const r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nWG\ngeheim\n');
+    assert.equal(r.status, 0, `mount stderr: ${r.stderr}`);
+
+    const mp = t.mp('nas', 'daten');
+    // Fake-mount hat den Mountpunkt auf 0700 gesetzt und mounted-Marker geschrieben
+    assert.equal(fs.statSync(mp).mode & 0o777, 0o700);
+    assert.ok(fs.existsSync(path.join(t.tmp, 'mounted')));
+
+    // Alte Dateien loeschen, damit neue geschrieben werden
+    for (const f of ['mount.args', 'mount.env', 'timeout.args', 'findmnt.args']) {
+      const fp = path.join(t.tmp, f);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    }
+
+    // umount muss trotz 0700 am Mountpunkt gelingen
+    const u = t.runHelper(['umount', 'nas', 'daten']);
+    assert.equal(u.status, 0, `umount stderr: ${u.stderr}`);
+    assert.equal(fs.existsSync(mp), false);
+  });
+
+  it('hängt Freigaben mit Nicht-ASCII-Namen ein und aus', () => {
+    // Einhängen mit Umlaut im Freigabenamen
+    const r = t.runHelper(['mount', 'nas', 'Müll'], 'patric\nWG\ngeheim\n');
+    assert.equal(r.status, 0, `mount stderr: ${r.stderr}`);
+
+    const mp = t.mp('nas', 'Müll');
+    assert.match(mp, /Müll/);
+
+    // mount.args muss den Umlaut im UNC-Pfad enthalten
+    const mountArgs = t.readFile('mount.args');
+    assert.match(mountArgs, /\/\/nas\/Müll/);
+
+    // Alte Dateien loeschen, damit neue geschrieben werden
+    for (const f of ['mount.args', 'mount.env', 'timeout.args', 'findmnt.args']) {
+      const fp = path.join(t.tmp, f);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    }
+
+    // Aushängen muss trotz Nicht-ASCII gelingen (FSTYPE-Vergleich statt TARGET)
+    const u = t.runHelper(['umount', 'nas', 'Müll']);
+    assert.equal(u.status, 0, `umount stderr: ${u.stderr}`);
+    assert.equal(fs.existsSync(mp), false);
   });
 });
