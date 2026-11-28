@@ -1056,6 +1056,22 @@ describe('SMB-Routen', () => {
     });
   });
 
+  it('GET /api/smb liefert linkPath für eingehängte Freigaben', async () => {
+    const smb = {
+      list: () => [
+        { host: 'nas', share: 'Musik', mountpoint: '/r/nas/Musik', linkPath: '/home/u/mnt/nas-Musik' },
+        { host: 'nas', share: 'daten', mountpoint: '/r/nas/daten' }
+      ]
+    };
+    await withHarness({ smb }, async ({ get }) => {
+      const data = await (await get('/api/smb')).json();
+      const musik = data.servers[0].shares.find((s) => s.name === 'Musik');
+      const daten = data.servers[0].shares.find((s) => s.name === 'daten');
+      assert.equal(musik.linkPath, '/home/u/mnt/nas-Musik');
+      assert.ok(!daten.linkPath, 'daten darf kein linkPath haben');
+    });
+  });
+
   it('GET /api/smb: loaded unabhängig von eingehängten Freigaben', async () => {
     const list = () => [{ host: 'nas', share: 'incoming', mountpoint: '/g/x' }];
     await withHarness({ smb: { list } }, async ({ get }) => {

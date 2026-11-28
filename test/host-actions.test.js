@@ -66,7 +66,16 @@ describe('createHostActions', () => {
 
     await ha.run('meinserver', 'mount');
     assert.equal(logins.length, 1);
-    assert.deepEqual(logins[0], { kind: 'ssh', mode: 'auth', alias: 'meinserver', error: '' });
+    assert.deepEqual(logins[0], { kind: 'ssh', mode: 'auth', alias: 'meinserver', error: 'Anmeldung nötig' });
+
+    // AUTH_REQUIRED mit generischem Text → kein Fehler im Dialog
+    const genericErr = new Error('Anmeldung erforderlich.');
+    genericErr.code = 'AUTH_REQUIRED';
+    const api3 = { ...makeApi(), mount: () => Promise.reject(genericErr) };
+    const logins3 = [];
+    const ha3 = createHostActions(api3, () => Promise.resolve(), { onLogin: (req) => logins3.push(req) });
+    await ha3.run('meinserver', 'mount');
+    assert.equal(logins3[0].error, '', 'generischer AUTH_REQUIRED-Text wird nicht als Fehler gezeigt');
 
     // AUTH_FAILED liefert die Fehlermeldung
     const failedErr = new Error('Passwort falsch');

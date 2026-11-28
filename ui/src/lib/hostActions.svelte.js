@@ -105,7 +105,10 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
         const smb = parseSmbAlias(alias);
         states[key] = { ...EMPTY };
-        const errorMsg = err.code === 'AUTH_FAILED' ? err.message : '';
+        // Meldung zeigen bei AUTH_FAILED immer, bei AUTH_REQUIRED nur wenn
+        // eine spezifische Meldung vorliegt (nicht der generische Text).
+        const generic = err.message === 'Anmeldung erforderlich.';
+        const errorMsg = err.code === 'AUTH_FAILED' || (err.message && !generic) ? err.message : '';
         if (smb) {
           onLogin?.({ kind: 'smb', mode: 'auth', host: smb.host, share: smb.share, error: errorMsg });
         } else {

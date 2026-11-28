@@ -127,6 +127,20 @@ describe('syncLinks', () => {
     }
   });
 
+  it('legt base bei Bedarf an und erzeugt den Link', () => {
+    const base = path.join(os.tmpdir(), `synclinks-mkdir-${Date.now()}`);
+    try {
+      assert.ok(!fs.existsSync(base), 'base darf vorher nicht existieren');
+      const mounted = [{ host: 'nas', share: 'x', mountpoint: '/r/nas/x' }];
+      const links = syncLinks(base, '/r', mounted);
+      assert.ok(fs.existsSync(base), 'base muss jetzt existieren');
+      assert.equal(links.get('nas/x'), path.join(base, 'nas-x'));
+      assert.equal(fs.readlinkSync(path.join(base, 'nas-x')), '/r/nas/x');
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('ersetzt eigene Links mit falschem Ziel', () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'synclinks-replace-'));
     try {
@@ -808,6 +822,21 @@ describe('buildSmbView', () => {
       { name: 'Musik', mounted: false }
     ]);
     assert.equal(view.servers[0].user, 'max');
+  });
+
+  it('buildSmbView übergibt linkPath aus den eingehängten Freigaben', () => {
+    const view = buildSmbView(
+      [{ host: 'nas', user: '', domain: '' }],
+      [
+        { host: 'nas', share: 'Musik', mountpoint: '/r/nas/Musik', linkPath: '/home/u/mnt/nas-Musik' },
+        { host: 'nas', share: 'daten', mountpoint: '/r/nas/daten' }
+      ],
+      () => []
+    );
+    const musik = view.servers[0].shares.find((s) => s.name === 'Musik');
+    const daten = view.servers[0].shares.find((s) => s.name === 'daten');
+    assert.equal(musik.linkPath, '/home/u/mnt/nas-Musik');
+    assert.ok(!('linkPath' in daten), 'daten darf kein linkPath haben');
   });
 
   it('buildSmbView liefert loaded; ohne vierten Parameter gilt cached(host).length > 0', () => {

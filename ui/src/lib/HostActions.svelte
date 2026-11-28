@@ -42,7 +42,7 @@
           <button type="button" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount')}>
             ↻ Erneut versuchen
           </button>
-          {#if st.errorCode === 'BUSY'}
+          {#if st.errorCode === 'BUSY' || st.errorCode === 'TIMEOUT'}
             <button type="button" class="danger" disabled={st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount')}>
               Trotzdem lösen
             </button>

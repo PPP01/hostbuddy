@@ -38,6 +38,7 @@ import {
   smbPanelSections,
   mountedItems
 } from '../ui/src/lib/viewModel.js';
+import { buildSmbView } from '../server/smb.js';
 
 const groups = [
   { name: 'G1', collapsed: false, hosts: [{ alias: 'zeta', mounted: true, group: 'G1' }] },
@@ -410,14 +411,26 @@ describe('SMB-Server als Einträge', () => {
     assert.deepEqual(hostActions({ kind: 'smb', mounted: true }), ['code', 'files', 'unmount']);
   });
 
-  it('smbEntries übernimmt hasPassword', () => {
-    const smb = [{ host: 'nas', hasPassword: true, shares: [
-      { name: 'Filme', mounted: true, mountpoint: '/m/Filme', linkPath: '~/mnt/nas-Filme' },
-      { name: 'Musik', mounted: false }
-    ]}];
-    const entries = smbEntries(smb);
-    assert.equal(entries[0].server.hasPassword, true);
+  it('smbEntries übernimmt hasPassword und linkPath aus buildSmbView', () => {
+    // buildSmbView liefert linkPath, wenn es im mounted-Array vorhanden ist
+    const view = buildSmbView(
+      [{ host: 'nas', user: '', domain: '', favorites: [] }],
+      [
+        { host: 'nas', share: 'Filme', mountpoint: '/m/Filme', linkPath: '~/mnt/nas-Filme' },
+        { host: 'nas', share: 'Musik', mountpoint: '/m/Musik' }
+      ],
+      () => [], () => false, () => true
+    );
+    // linkPath muss im Ergebnis von buildSmbView stehen
+    const filme = view.servers[0].shares.find((s) => s.name === 'Filme');
+    const musik = view.servers[0].shares.find((s) => s.name === 'Musik');
+    assert.equal(filme.linkPath, '~/mnt/nas-Filme');
+    assert.ok(!('linkPath' in musik), 'Musik darf kein linkPath haben');
+
+    // smbEntries reicht linkPath weiter
+    const entries = smbEntries(view.servers.map((s) => ({ ...s, shares: s.shares ?? [] })));
     assert.equal(entries[0].hosts[0].linkPath, '~/mnt/nas-Filme');
     assert.equal(entries[0].hosts[1].linkPath, undefined);
+    assert.equal(entries[0].server.hasPassword, true);
   });
 });

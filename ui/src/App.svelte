@@ -150,7 +150,9 @@
         await refresh();
       } catch (err) {
         if (needsLogin(err)) {
-          login = buildLoginRequest({ kind: 'smb', mode: 'auth', host: server.host, share: null, error: err.code === 'AUTH_FAILED' ? err.message : '' });
+          const generic = err.message === 'Anmeldung erforderlich.';
+          const errorMsg = err.code === 'AUTH_FAILED' || (err.message && !generic) ? err.message : '';
+          login = buildLoginRequest({ kind: 'smb', mode: 'auth', host: server.host, share: null, error: errorMsg });
         } else {
           globalError = err.message || 'Freigaben konnten nicht geladen werden.';
         }

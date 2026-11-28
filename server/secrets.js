@@ -15,7 +15,7 @@ function makeSecretsError(code, message) {
 /** Prüft kind und host; gibt einen Fehler oder null zurück. */
 function validate(kind, host) {
   if (kind !== 'smb' && kind !== 'ssh') {
-    return makeSecretsError('INVALID', 'Ungültiger Typ – erlaubt sind "smb" und "ssh".');
+    return makeSecretsError('INVALID', 'Ungültiger Typ – erlaubt sind »smb« und »ssh«.');
   }
   if (kind === 'smb' && !isValidHost(host)) {
     return makeSecretsError('INVALID', 'Ungültiger SMB-Host.');
