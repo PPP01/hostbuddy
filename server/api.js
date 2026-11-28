@@ -35,8 +35,6 @@ import {
 } from './state.js';
 import { buildSmbView, buildSmbHosts, isValidPassword, isValidCredField } from './smb.js';
 
-const PERSISTENT_PASSWORD_HINT =
-  'Falls für diesen Eintrag ein Passwort nötig ist, über »Passwort…« im Schlüsselbund speichern – sonst klappt das Einhängen bei der Anmeldung nicht.';
 const AUTH_MAX_BYTES = 4 * 1024;
 const JSON_MAX_BYTES = 64 * 1024;
 
@@ -206,19 +204,6 @@ export function createApp(deps) {
     } catch {
       // Eingehängt ist eingehängt; der Verlauf ist nur Komfort.
     }
-  }
-
-  function isMountedNow(entry) {
-    try {
-      if (entry.kind === 'ssh') return mounts.list().some((m) => m.alias.toLowerCase() === entry.alias.toLowerCase());
-      return smb.list().some((m) => m.host.toLowerCase() === entry.host.toLowerCase() && m.share.toLowerCase() === entry.share.toLowerCase());
-    } catch {
-      return false;
-    }
-  }
-
-  function flagKeyOf(entry) {
-    return entry.kind === 'ssh' ? passwordKey('ssh', entry.alias) : passwordKey('smb', entry.host);
   }
 
   function sendSmbError(res, err) {
@@ -561,33 +546,26 @@ export function createApp(deps) {
         sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
         return;
       }
-      // Passwort-Hinweis (nur beim Aktivieren, eingehängt und ohne Merkzeichen) plus Hinweis des Dienstes.
-      const finish = (resolved) => async (next) => {
-        const notes = [];
-        if (body.persistent && isMountedNow(resolved) && !hasPasswordFlag(next, flagKeyOf(resolved))) {
-          notes.push(PERSISTENT_PASSWORD_HINT);
-        }
+      // Nach dem Speichern den Dienst abgleichen; dessen Hinweis (falls vorhanden) geht an die Oberfläche.
+      const finish = async (next) => {
         const sync = await automountService.sync((next.persistent ?? []).length);
-        if (sync?.note) notes.push(sync.note);
-        return notes.length ? { note: notes.join(' ') } : {};
+        return sync?.note ? { note: sync.note } : {};
       };
       if (entry.kind === 'smb') {
         const server = requireSmbServer(res, entry.host);
         if (!server) return;
         const resolved = { ...entry, host: server.host };
-        await mutateStateLocal(res, (s) => setPersistent(s, resolved, body.persistent), finish(resolved));
+        await mutateStateLocal(res, (s) => setPersistent(s, resolved, body.persistent), finish);
         return;
       }
-      let resolved = null;
       await mutateState(res, (s, data) => {
         const host = findHost(data.hosts, entry.alias);
         if (!host) {
           sendJson(res, 404, { error: 'Unbekannter Host.' });
           return null;
         }
-        resolved = { kind: 'ssh', alias: host.alias };
-        return setPersistent(s, resolved, body.persistent);
-      }, (next) => finish(resolved)(next));
+        return setPersistent(s, { kind: 'ssh', alias: host.alias }, body.persistent);
+      }, finish);
     }],
 
     ['POST /api/pinned/order', async (_req, res, body) => {

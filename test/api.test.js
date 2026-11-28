@@ -2145,7 +2145,6 @@ describe('Favoriten und Verlauf', () => {
 
 describe('Dauerhafte Mounts', () => {
   const NAS = { host: 'nas.local', user: '', domain: '' };
-  const HINT = 'Falls für diesen Eintrag ein Passwort nötig ist, über »Passwort…« im Schlüsselbund speichern – sonst klappt das Einhängen bei der Anmeldung nicht.';
   const state = (extra = {}) => ({
     seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {}, smb: [NAS], ...extra
   });
@@ -2254,79 +2253,30 @@ describe('Dauerhafte Mounts', () => {
     }
   });
 
-  it('Passwort-Hinweis nur bei aktivieren, eingehängt und ohne Merkzeichen (SSH)', async () => {
+  it('gibt keinen Passwort-Hinweis aus, auch nicht bei eingehängtem Eintrag ohne Merkzeichen', async () => {
+    // Die App kann nicht wissen, ob ein Eintrag ein Passwort braucht (SSH mit Schlüssel, SMB als Gast).
     const mounted = [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }];
-    const ssh = { kind: 'ssh', alias: 'docker1' };
-    const a = await setup({ mounted });
-    try {
-      let res = await a.post('/api/persistent', { entry: ssh, persistent: true });
-      assert.deepEqual(await res.json(), { ok: true, note: HINT });
-      res = await a.post('/api/persistent', { entry: ssh, persistent: false });
-      assert.deepEqual(await res.json(), { ok: true });
-    } finally {
-      await a.h.stop();
-    }
-    const b = await setup({ mounted, initialState: state({ passwords: ['docker1'] }) });
-    try {
-      const res = await b.post('/api/persistent', { entry: ssh, persistent: true });
-      assert.deepEqual(await res.json(), { ok: true });
-    } finally {
-      await b.h.stop();
-    }
-    const c = await setup({ mounted: [] });
-    try {
-      const res = await c.post('/api/persistent', { entry: ssh, persistent: true });
-      assert.deepEqual(await res.json(), { ok: true });
-    } finally {
-      await c.h.stop();
-    }
-  });
-
-  it('Passwort-Hinweis für eingehängte SMB-Freigaben', async () => {
     const smb = { list: () => [{ host: 'nas.local', share: 'Filme', mountpoint: '/g/x' }] };
-    const entry = { kind: 'smb', host: 'NAS.local', share: 'Filme' };
-    const a = await setup({ smb });
+    const { h, post } = await setup({ mounted, smb });
     try {
-      const res = await a.post('/api/persistent', { entry, persistent: true });
-      assert.deepEqual(await res.json(), { ok: true, note: HINT });
-    } finally {
-      await a.h.stop();
-    }
-    const probe = await setup({ smb, initialState: state({ passwords: ['smb:nas.local'] }) });
-    try {
-      const res = await probe.post('/api/persistent', { entry, persistent: true });
+      let res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true });
+      res = await post('/api/persistent', { entry: { kind: 'smb', host: 'NAS.local', share: 'Filme' }, persistent: true });
       assert.deepEqual(await res.json(), { ok: true });
     } finally {
-      await probe.h.stop();
+      await h.stop();
     }
   });
 
-  it('Passwort-Hinweis erkennt SMB-Freigabe ohne Beachtung der Schreibweise', async () => {
-    const smb = { list: () => [{ host: 'nas.local', share: 'FILME', mountpoint: '/g/x' }] };
-    const a = await setup({ smb });
+  it('reicht den Hinweis des Dienstes durch', async () => {
+    const { h, post } = await setup({ syncResult: { note: 'Dienst-Hinweis.' } });
     try {
-      const res = await a.post('/api/persistent', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, persistent: true });
-      assert.deepEqual(await res.json(), { ok: true, note: HINT });
-    } finally {
-      await a.h.stop();
-    }
-  });
-
-  it('reicht den Hinweis des Dienstes durch und verbindet beide mit Leerzeichen', async () => {
-    const a = await setup({ syncResult: { note: 'Dienst-Hinweis.' } });
-    try {
-      const res = await a.post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      let res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      assert.deepEqual(await res.json(), { ok: true, note: 'Dienst-Hinweis.' });
+      res = await post('/api/persistent', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, persistent: true });
       assert.deepEqual(await res.json(), { ok: true, note: 'Dienst-Hinweis.' });
     } finally {
-      await a.h.stop();
-    }
-    const mounted = [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }];
-    const b = await setup({ mounted, syncResult: { note: 'Dienst-Hinweis.' } });
-    try {
-      const res = await b.post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
-      assert.deepEqual(await res.json(), { ok: true, note: `${HINT} Dienst-Hinweis.` });
-    } finally {
-      await b.h.stop();
+      await h.stop();
     }
   });
 
