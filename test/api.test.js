@@ -1281,6 +1281,7 @@ describe('SMB-Routen', () => {
       const res = await post('/api/smb/mount', { host: 'nas', share: 'daten', user: 'neu' });
       assert.equal(res.status, 200);
       assert.equal(h.getSaveCalls(), 1); // nur der Verlaufseintrag
+      assert.equal(h.getState().recent.length, 1);
       assert.equal(h.getState().smb[0].user, 'alt');
     });
   });
@@ -2048,6 +2049,41 @@ describe('Favoriten und Verlauf', () => {
     try {
       assert.equal((await post('/api/mount', { alias: 'docker1' })).status, 200);
       assert.equal(h.getState().recent.length, 1);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('bereits eingehängte SMB-Freigabe zählt ebenfalls für den Verlauf', async () => {
+    const smb = { list: () => [{ host: 'nas.local', share: 'Filme', mountpoint: '/g/mp' }] };
+    const { h, post } = await setup({ smb });
+    try {
+      assert.equal((await post('/api/smb/mount', { host: 'nas.local', share: 'Filme' })).status, 200);
+      assert.deepEqual(h.getState().recent.map(({ kind, host, share }) => ({ kind, host, share })), [
+        { kind: 'smb', host: 'nas.local', share: 'Filme' }
+      ]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('SMB: 401 ohne Zugangsdaten zeichnet nichts auf, der Erfolg danach genau einen Eintrag', async () => {
+    const smb = {
+      list: () => [],
+      mount: async (a) => {
+        if (!a.password) throw Object.assign(new Error('Passwort nötig'), { code: 'AUTH_REQUIRED' });
+        return { host: a.host, share: a.share, mountpoint: `/r/${a.host}/${a.share}`, linkPath: `/m/${a.host}-${a.share}` };
+      },
+      unmount: async () => {}
+    };
+    const { h, post } = await setup({ smb });
+    try {
+      assert.equal((await post('/api/smb/mount', { host: 'nas.local', share: 'Filme' })).status, 401);
+      assert.deepEqual(h.getState().recent ?? [], []);
+      const res = await post('/api/smb/mount', { host: 'nas.local', share: 'Filme', user: 'u', password: 'geheim' });
+      assert.equal(res.status, 200);
+      assert.equal(h.getState().recent.length, 1);
+      assert.equal(h.getState().recent[0].kind, 'smb');
     } finally {
       await h.stop();
     }

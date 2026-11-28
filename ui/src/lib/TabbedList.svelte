@@ -44,6 +44,16 @@
   let query = $state('');
   let tabEls = $state([]);
 
+  // Beim Einschalten des Bearbeiten-Modus auf »Alle« wechseln (ohne zu speichern); danach bleibt der Reiterwechsel frei.
+  let wasEditing = false;
+  $effect(() => {
+    const editing = editMode;
+    untrack(() => {
+      if (editing && !wasEditing) tab = 'all';
+      wasEditing = editing;
+    });
+  });
+
   const filtering = $derived(query.trim() !== '');
   const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
 

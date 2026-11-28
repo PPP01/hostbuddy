@@ -53,10 +53,11 @@
         class="star"
         class:on={host.pinned}
         title={host.pinned ? 'Favorit entfernen' : 'Als Favorit setzen'}
+        aria-label={`Favorit: ${host.title ?? host.alias}`}
         aria-pressed={host.pinned}
         onclick={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })}
       >
-        {host.pinned ? '★' : '☆'}
+        <span aria-hidden="true">{host.pinned ? '★' : '☆'}</span>
       </button>
     </h2>
     <p class="endpoint">{endpointLabel(host)}</p>

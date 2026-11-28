@@ -196,7 +196,7 @@ export function hasPasswordFlag(state, key) {
   return passwords.includes(key.toLowerCase());
 }
 
-// Einstellungen, Favoriten, Klappzustand und Reihenfolge als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
+// Einstellungen, Favoritenliste (pinned), Verlauf (recent), Klappzustand und Reihenfolge als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
   const settings = normalizeSettings(state.settings);
   return {
