@@ -5,21 +5,40 @@ import path from 'node:path';
 const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
 /**
- * Legt gefälschte sshfs/fusermount3 an, die statt eines echten Mounts nur
- * die Datei procFile (Ersatz für /proc/mounts) verändern, dazu ssh (Ordnerbrowser
- * lokal, ssh -G echt) sowie wezterm/code/xdg-open, die ihre Aufrufe in
- * launchLog protokollieren (ohne launchLog nichts). Mit gvfsDir entsteht zusätzlich
- * ein gefälschtes gio (SMB-Mount und -Liste; Passwort in der Fixture: »geheim«).
+ * Legt gefälschte Binaries an, die statt echter Systemwerkzeuge nur die
+ * Datei procFile (Ersatz für /proc/mounts) verändern, Aktionen protokollieren
+ * oder einfache Schlüsselbund- und CIFS-Operationen simulieren.
+ *
+ * Binaries: sshfs, fusermount3, ssh, sudo, ssm-cifs, smbclient, secret-tool,
+ *           wezterm, code, xdg-open.
+ * kein gio mehr (gvfs entfällt).
  */
-export function createFakeBinaries(dir, { procFile, busyFile, launchLog, gvfsDir }) {
+export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyringDir, mountRoot }) {
   fs.mkdirSync(dir, { recursive: true });
 
+  // ── sshfs ─────────────────────────────────────────────────────────────────
+  // Host »passwort« verlangt password_stdin in den Optionen und »geheim« auf stdin.
   const sshfs = [
     '#!/usr/bin/env bash',
     `PROC=${q(procFile)}`,
     'src="$1"',
     'mp="$2"',
     'alias="${src%%:*}"',
+    '# Host passwort: password_stdin prüfen und Passwort von stdin lesen',
+    'if [ "$alias" = "passwort" ]; then',
+    '  has_pw_stdin=0',
+    '  for a in "$@"; do',
+    '    case "$a" in *password_stdin*) has_pw_stdin=1 ;; esac',
+    '  done',
+    '  pw=""',
+    '  if [ "$has_pw_stdin" = 1 ]; then',
+    '    IFS= read -r pw',
+    '  fi',
+    '  if [ "$has_pw_stdin" = 0 ] || [ "$pw" != "geheim" ]; then',
+    '    echo "Permission denied (publickey,password)." >&2',
+    '    exit 1',
+    '  fi',
+    'fi',
     'if [ "$alias" = "fehler" ]; then',
     '  echo "ssh: connect to host fehler port 22: Connection refused" >&2',
     '  exit 1',
@@ -30,6 +49,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, gvfsDir
     ''
   ].join('\n');
 
+  // ── fusermount3 ────────────────────────────────────────────────────────────
   const fusermount3 = [
     '#!/usr/bin/env bash',
     `PROC=${q(procFile)}`,
@@ -47,6 +67,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, gvfsDir
     ''
   ].join('\n');
 
+  // ── ssh ────────────────────────────────────────────────────────────────────
   const ssh = [
     '#!/usr/bin/env bash',
     'self="$(cd "$(dirname "$0")" && pwd -P)"',
@@ -85,80 +106,172 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, gvfsDir
     ''
   ].join('\n');
 
-  // Gefälschtes gio: Anmeldung gültig mit Passwort »geheim« auf stdin oder mit der
-  // Marker-Datei <gvfsDir>/../smb-saved (gespeicherte Zugangsdaten).
-  const gio = gvfsDir ? [
+  // ── sudo ───────────────────────────────────────────────────────────────────
+  // Verwirft ein führendes -n und führt den Rest aus.
+  const sudo = [
     '#!/usr/bin/env bash',
-    `GVFS=${q(gvfsDir)}`,
-    'SAVED="$GVFS/../smb-saved"',
+    '[ "$1" = "-n" ] && shift',
+    'exec "$@"',
+    ''
+  ].join('\n');
+
+  // ── ssm-cifs ───────────────────────────────────────────────────────────────
+  // Simuliert den echten CIFS-Helfer: mount liest drei Zeilen von stdin
+  // (Benutzer, Domain, Passwort); umount entfernt Datei und Ordner.
+  // Passwort »geheim«; Freigabe Musik auf nas.test auch als Gast (leeres PW).
+  // Leerzeichen werden im procFile als \040 kodiert.
+  const ssm_cifs = [
+    '#!/usr/bin/env bash',
+    `PROC=${q(procFile)}`,
+    `BUSY=${q(busyFile)}`,
+    `MROOT=${q(mountRoot)}`,
     'sub="$1"',
-    'unmount=0',
-    'upath=""',
-    'if [ "$sub" = "mount" ] && [ "$2" = "-u" ]; then',
-    '  unmount=1; url="$3"',
-    '  case "$url" in /*) upath="$url"; url="" ;; esac',
-    'else url="$2"; fi',
-    'rest="${url#smb://}"',
-    'auth="${rest%%/*}"',
-    'case "$rest" in */*) share="${rest#*/}" ;; *) share="" ;; esac',
-    'hasuser=0',
-    'case "$auth" in *@*) hasuser=1; host="${auth#*@}" ;; *) host="$auth" ;; esac',
-    'share="${share%/}"',
-    'case "$share" in */*|..) echo "gio: ungültiger Ort" >&2; exit 1 ;; esac',
-    'name="smb-share:server=$host,share=${share,,}"',
-    'name="${name// /%20}"',
-    'dir="$GVFS/$name"',
-    'login() {',
-    '  [ -e "$SAVED" ] && return 0',
-    '  echo "Anmeldung erforderlich"',
-    '  [ "$hasuser" = 0 ] && printf "User [fixture]: "',
-    '  printf "Domain [WORKGROUP]: "',
-    '  printf "Password: "',
-    '  user=""; dom=""; pw=""',
-    '  [ "$hasuser" = 0 ] && IFS= read -r user',
-    '  IFS= read -r dom',
+    'host="$2"',
+    'share="$3"',
+    'lazy="$4"',
+    'mp="$MROOT/$host/$share"',
+    '# Leerzeichen als \\040 kodieren (für procFile)',
+    'enc_mp="${mp// /\\\\040}"',
+    'enc_src="//${host}/${share}"',
+    'enc_src="${enc_src// /\\\\040}"',
+    '',
+    'if [ "$sub" = "mount" ]; then',
+    '  IFS= read -r user',
+    '  IFS= read -r domain',
     '  IFS= read -r pw',
-    '  [ "$pw" = "geheim" ] || exit 2',
-    '  : > "$SAVED"',
-    '}',
-    'if [ "$sub" = "list" ]; then',
-    '  if [ ! -e "$SAVED" ]; then',
-    '    echo "gio: smb://$host/: Der angegebene Ort ist nicht eingehängt" >&2',
-    '    exit 2',
+    '  if [ "$host" = "weg.test" ]; then',
+    '    echo "mount error(113): No route to host" >&2',
+    '    exit 32',
     '  fi',
-    '  printf "%s\\n" "Filme" "Meine Fotos" "Musik" \'admin$\'',
+    '  # Leeres Passwort: nur Musik auf nas.test als Gast erlaubt',
+    '  if [ -z "$pw" ]; then',
+    '    if [ "$host" = "nas.test" ] && [ "$share" = "Musik" ]; then',
+    '      :  # Gast-Zugriff erlaubt',
+    '    else',
+    '      echo "mount error(13): Permission denied" >&2',
+    '      exit 32',
+    '    fi',
+    '  elif [ "$pw" != "geheim" ]; then',
+    '    echo "mount error(13): Permission denied" >&2',
+    '    exit 32',
+    '  fi',
+    '  mkdir -p "$mp"',
+    '  printf \'%s %s cifs rw 0 0\\n\' "$enc_src" "$enc_mp" >> "$PROC"',
+    '  touch "$mp/beispiel.txt"',
     '  exit 0',
     'fi',
-    'if [ "$sub" != "mount" ]; then',
-    '  echo "gio: Unbekannter Befehl" >&2',
-    '  exit 1',
-    'fi',
-    'if [ "$unmount" = 1 ]; then',
-    '  if [ -n "$upath" ]; then',
-    '    case "$upath" in *..*) echo "gio: ungültiger Ort" >&2; exit 1 ;; esac',
-    '    case "$upath" in "$GVFS"/smb-share:*) dir="$upath"; url="$upath" ;; *) echo "gio: $upath: ungültiger Ort" >&2; exit 1 ;; esac',
+    '',
+    'if [ "$sub" = "umount" ]; then',
+    '  if [ -e "$BUSY" ] && [ "$lazy" != "--lazy" ]; then',
+    '    echo "umount: $mp: target is busy." >&2',
+    '    exit 32',
     '  fi',
-    '  if [ ! -d "$dir" ]; then',
-    '    echo "gio: $url: Der angegebene Ort ist nicht eingehängt" >&2',
-    '    exit 2',
-    '  fi',
-    '  rm -rf "$dir"',
+    '  rm -f "$mp/beispiel.txt"',
+    '  rmdir "$mp" 2>/dev/null || true',
+    '  tmp="$PROC.tmp.$$"',
+    '  # ENVIRON statt -v, damit \\040 nicht als Awk-Escape gedeutet wird',
+    '  SSM_AWK_MP="$enc_mp" awk \'$2 != ENVIRON["SSM_AWK_MP"]\' "$PROC" > "$tmp"',
+    '  mv "$tmp" "$PROC"',
     '  exit 0',
     'fi',
-    'if [ -z "$share" ]; then',
-    '  login',
+    '',
+    'echo "ssm-cifs: unbekannter Befehl: $sub" >&2',
+    'exit 2',
+    ''
+  ].join('\n');
+
+  // ── smbclient ──────────────────────────────────────────────────────────────
+  // Simuliert »smbclient -L <host> -g«: ohne -N Passwort-Prompt auf stdout,
+  // Passwort von stdin lesen. nas.test verlangt »geheim«, gast.test erlaubt
+  // -U guest -N ohne Passwort.
+  const smbclient = [
+    '#!/usr/bin/env bash',
+    'host=""',
+    'user="guest"',
+    'no_pass=0',
+    '# Argumente durchgehen: -L host, -U user, -W domain, -N',
+    'prev=""',
+    'for a in "$@"; do',
+    '  case "$prev" in',
+    '    -L) host="$a" ;;',
+    '    -U) user="$a" ;;',
+    '    -W) ;;',
+    '  esac',
+    '  case "$a" in',
+    '    -N) no_pass=1 ;;',
+    '  esac',
+    '  prev="$a"',
+    'done',
+    '# Ohne -N: Passwort-Prompt auf stdout, dann von stdin lesen',
+    'if [ "$no_pass" = 0 ]; then',
+    "  printf 'Password for [WORKGROUP\\\\%s]:' \"$user\"",
+    '  IFS= read -r pw',
+    'else',
+    '  pw=""',
+    'fi',
+    '# Zugriff prüfen',
+    'ok=0',
+    'case "$host" in',
+    '  nas.test)',
+    '    [ "$pw" = "geheim" ] && ok=1',
+    '    ;;',
+    '  gast.test)',
+    '    [ "$no_pass" = 1 ] && [ "$user" = "guest" ] && ok=1',
+    '    ;;',
+    'esac',
+    'if [ "$ok" = 1 ]; then',
+    "  printf 'Disk|Filme|\\nDisk|Meine Fotos|\\nDisk|Musik|\\nDisk|admin$|\\nIPC|IPC$|\\n'",
     '  exit 0',
     'fi',
-    'if [ -d "$dir" ]; then',
-    '  echo "gio: $url: Ort ist bereits eingehängt" >&2',
-    '  exit 2',
-    'fi',
-    'login',
-    'mkdir -p "$dir"',
+    'echo "session setup failed: NT_STATUS_LOGON_FAILURE"',
+    'exit 1',
+    ''
+  ].join('\n');
+
+  // ── secret-tool ────────────────────────────────────────────────────────────
+  // Simuliert store/lookup/clear auf Dateien <keyringDir>/<kind>-<host>.
+  // Die Attribute werden nach store/lookup/clear aus den Argument-Paaren gelesen.
+  // store: schreibt stdin als Datei (kein Zeilenumbruch hinzugefügt).
+  // lookup: gibt Dateiinhalt ohne Zeilenumbruch aus, Exit 1 wenn fehlend.
+  // clear: löscht die Datei.
+  const secret_tool = [
+    '#!/usr/bin/env bash',
+    `KEYRING=${q(keyringDir)}`,
+    'sub="$1"',
+    'shift',
+    '# Attribut-Paare durchsuchen: kind und host finden',
+    'kind=""',
+    'host=""',
+    'key=""',
+    'for a in "$@"; do',
+    '  # --label=… und andere Optionen überspringen',
+    '  case "$a" in --*) key=""; continue ;; esac',
+    '  if [ "$key" = "kind" ]; then kind="$a"; key=""; continue; fi',
+    '  if [ "$key" = "host" ]; then host="$a"; key=""; continue; fi',
+    '  key="$a"',
+    'done',
+    'file="$KEYRING/${kind}-${host}"',
+    'case "$sub" in',
+    '  store)',
+    '    cat > "$file"',
+    '    ;;',
+    '  lookup)',
+    '    [ -f "$file" ] || exit 1',
+    '    cat "$file"',
+    '    ;;',
+    '  clear)',
+    '    rm -f "$file"',
+    '    ;;',
+    '  *)',
+    '    echo "secret-tool: unbekannter Befehl: $sub" >&2',
+    '    exit 1',
+    '    ;;',
+    'esac',
     'exit 0',
     ''
-  ].join('\n') : null;
+  ].join('\n');
 
+  // ── Starter (wezterm, code, xdg-open) ─────────────────────────────────────
   const starter = (name) => [
     '#!/usr/bin/env bash',
     launchLog ? `LOG=${q(launchLog)}` : 'LOG=""',
@@ -169,8 +282,15 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, gvfsDir
     ''
   ].join('\n');
 
-  const scripts = [['sshfs', sshfs], ['fusermount3', fusermount3], ['ssh', ssh]];
-  if (gio) scripts.push(['gio', gio]);
+  const scripts = [
+    ['sshfs', sshfs],
+    ['fusermount3', fusermount3],
+    ['ssh', ssh],
+    ['sudo', sudo],
+    ['ssm-cifs', ssm_cifs],
+    ['smbclient', smbclient],
+    ['secret-tool', secret_tool]
+  ];
   for (const name of ['wezterm', 'code', 'xdg-open']) scripts.push([name, starter(name)]);
 
   for (const [name, text] of scripts) {

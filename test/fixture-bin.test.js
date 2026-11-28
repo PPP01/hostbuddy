@@ -12,20 +12,40 @@ function setup() {
   const bin = path.join(home, 'bin');
   const procFile = path.join(home, 'proc-mounts');
   const busyFile = path.join(home, 'busy');
+  const keyringDir = path.join(home, 'keyring');
+  const mountRoot = path.join(home, 'cifs-mnt');
   fs.writeFileSync(procFile, '', 'utf8');
-  createFakeBinaries(bin, { procFile, busyFile });
+  fs.mkdirSync(keyringDir, { recursive: true });
+  fs.mkdirSync(mountRoot, { recursive: true });
+  createFakeBinaries(bin, { procFile, busyFile, keyringDir, mountRoot });
   const env = { PATH: `${bin}:${process.env.PATH}` };
   const read = () => fs.readFileSync(procFile, 'utf8');
-  return { home, bin, procFile, busyFile, env, read, cleanup };
+  return { home, bin, procFile, busyFile, keyringDir, mountRoot, env, read, cleanup };
 }
 
 describe('createFakeBinaries', () => {
   it('legt ausführbare Skripte an', () => {
     const t = setup();
     try {
-      for (const name of ['sshfs', 'fusermount3']) {
+      for (const name of ['sshfs', 'fusermount3', 'sudo', 'ssm-cifs', 'smbclient', 'secret-tool']) {
         assert.equal(fs.statSync(path.join(t.bin, name)).mode & 0o777, 0o755);
       }
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('legt sudo, ssm-cifs, smbclient und secret-tool an, kein gio', () => {
+    const t = setup();
+    try {
+      for (const name of ['sudo', 'ssm-cifs', 'smbclient', 'secret-tool']) {
+        assert.equal(
+          fs.statSync(path.join(t.bin, name)).mode & 0o777,
+          0o755,
+          `${name} fehlt oder ist nicht ausführbar`
+        );
+      }
+      assert.equal(fs.existsSync(path.join(t.bin, 'gio')), false, 'gio sollte nicht angelegt werden');
     } finally {
       t.cleanup();
     }
@@ -86,13 +106,55 @@ describe('createFakeBinaries', () => {
       t.cleanup();
     }
   });
+
+  it('sshfs passwort verlangt password_stdin und geheim', async () => {
+    const t = setup();
+    try {
+      // Ohne password_stdin → Permission denied
+      const noPwOpt = await run(
+        'sshfs',
+        ['passwort:/', '/m/passwort', '-o', 'reconnect'],
+        { env: t.env }
+      );
+      assert.equal(noPwOpt.code, 1);
+      assert.match(noPwOpt.stderr, /Permission denied \(publickey,password\)\./);
+      assert.equal(t.read(), '');
+
+      // Mit password_stdin aber falsches Passwort → Permission denied
+      const wrongPw = await run(
+        'sshfs',
+        ['passwort:/', '/m/passwort', '-o', 'password_stdin,reconnect'],
+        { env: t.env, input: 'falsch\n' }
+      );
+      assert.equal(wrongPw.code, 1);
+      assert.match(wrongPw.stderr, /Permission denied \(publickey,password\)\./);
+      assert.equal(t.read(), '');
+
+      // Mit password_stdin und richtigem Passwort → Erfolg
+      const ok = await run(
+        'sshfs',
+        ['passwort:/', '/m/passwort', '-o', 'password_stdin,reconnect'],
+        { env: t.env, input: 'geheim\n' }
+      );
+      assert.equal(ok.code, 0);
+      assert.match(t.read(), /passwort:\/\s+\/m\/passwort fuse\.sshfs/);
+    } finally {
+      t.cleanup();
+    }
+  });
 });
 
 describe('Fake-Starter und Fake-ssh', () => {
   function setupLaunch() {
     const t = setup();
     const launchLog = path.join(t.home, 'launch.log');
-    createFakeBinaries(t.bin, { procFile: t.procFile, busyFile: t.busyFile, launchLog });
+    createFakeBinaries(t.bin, {
+      procFile: t.procFile,
+      busyFile: t.busyFile,
+      launchLog,
+      keyringDir: t.keyringDir,
+      mountRoot: t.mountRoot
+    });
     return { ...t, launchLog, env: { ...process.env, PATH: `${t.bin}:${process.env.PATH}` } };
   }
   const exec = (t, cmd, args, env = t.env) =>
@@ -205,139 +267,199 @@ describe('Fake-Starter und Fake-ssh', () => {
   });
 });
 
-describe('Fake-gio', () => {
-  function setupGio() {
-    const { home, cleanup } = makeTempHome();
-    const bin = path.join(home, 'bin');
-    const gvfsDir = path.join(home, 'gvfs');
-    fs.mkdirSync(gvfsDir, { recursive: true });
-    createFakeBinaries(bin, {
-      procFile: path.join(home, 'proc-mounts'),
-      busyFile: path.join(home, 'busy'),
-      gvfsDir
-    });
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
-    const gio = (args, input = '') => {
-      try {
-        const stdout = execFileSync('gio', args, { env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
-        return { code: 0, stdout, stderr: '' };
-      } catch (err) {
-        return { code: err.status, stdout: err.stdout, stderr: err.stderr };
-      }
-    };
-    const dir = path.join(gvfsDir, 'smb-share:server=nas.test,share=meine%20fotos');
-    return { home, bin, gvfsDir, dir, gio, cleanup };
-  }
-
-  it('legt gio nur mit gvfsDir an', () => {
+describe('Fake-ssm-cifs', () => {
+  it('ssm-cifs mount schreibt die cifs-Zeile mit \\040, umount entfernt Zeile und Ordner', async () => {
     const t = setup();
     try {
-      assert.equal(fs.existsSync(path.join(t.bin, 'gio')), false);
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+
+      // Einhängen: Meine Fotos (enthält Leerzeichen) mit Passwort
+      const mount = await run(
+        'ssm-cifs',
+        ['mount', 'nas.test', 'Meine Fotos'],
+        { env, input: 'admin\nWORKGROUP\ngeheim\n' }
+      );
+      assert.equal(mount.code, 0, `ssm-cifs mount exit ${mount.code}: ${mount.stderr}`);
+
+      const mp = path.join(t.mountRoot, 'nas.test', 'Meine Fotos');
+      assert.equal(fs.existsSync(path.join(mp, 'beispiel.txt')), true, 'beispiel.txt fehlt');
+
+      const encSrc = '//nas.test/Meine\\040Fotos';
+      const encMp = path.join(t.mountRoot, 'nas.test', 'Meine\\040Fotos');
+      const procLine = t.read();
+      assert.match(procLine, new RegExp(escapeRe(encSrc)), 'Quelle nicht \\040-kodiert');
+      assert.match(procLine, new RegExp(escapeRe(encMp)), 'Mountpunkt nicht \\040-kodiert');
+      assert.match(procLine, /cifs rw 0 0/);
+
+      // Zweiter Mount (ohne Leerzeichen)
+      await run('ssm-cifs', ['mount', 'nas.test', 'Filme'], { env, input: 'admin\nWORKGROUP\ngeheim\n' });
+      assert.equal(t.read().trim().split('\n').length, 2, 'Zwei Einträge erwartet');
+
+      // Aushängen des ersten
+      const umount = await run('ssm-cifs', ['umount', 'nas.test', 'Meine Fotos'], { env });
+      assert.equal(umount.code, 0, `ssm-cifs umount exit ${umount.code}: ${umount.stderr}`);
+      assert.equal(fs.existsSync(mp), false, 'Ordner nach umount noch vorhanden');
+      const after = t.read();
+      assert.doesNotMatch(after, new RegExp(escapeRe(encMp)), 'Zeile noch im procFile');
+      assert.match(after, /Filme/, 'Filme-Eintrag fehlt nach umount');
     } finally {
       t.cleanup();
     }
   });
 
-  it('Einhängen, doppeltes Einhängen, Aushängen und gespeicherte Zugangsdaten', () => {
-    const t = setupGio();
+  it('ssm-cifs busy nur ohne --lazy', async () => {
+    const t = setup();
     try {
-      const url = 'smb://admin@nas.test/Meine%20Fotos';
-      const ok = t.gio(['mount', url], '\ngeheim\n');
-      assert.equal(ok.code, 0);
-      assert.match(ok.stdout, /Password:/);
-      assert.equal(fs.statSync(t.dir).isDirectory(), true);
-      const again = t.gio(['mount', url]);
-      assert.equal(again.code, 2);
-      assert.match(again.stderr, /bereits eingehängt/);
-      assert.equal(t.gio(['mount', '-u', url]).code, 0);
-      assert.equal(fs.existsSync(t.dir), false);
-      const gone = t.gio(['mount', '-u', url]);
-      assert.equal(gone.code, 2);
-      assert.match(gone.stderr, /nicht eingehängt/);
-      assert.equal(t.gio(['mount', url]).code, 0);
-      assert.equal(fs.statSync(t.dir).isDirectory(), true);
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      await run('ssm-cifs', ['mount', 'nas.test', 'Filme'], { env, input: 'admin\n\ngeheim\n' });
+      fs.writeFileSync(t.busyFile, '', 'utf8');
+
+      // Ohne --lazy → busy
+      const busy = await run('ssm-cifs', ['umount', 'nas.test', 'Filme'], { env });
+      assert.equal(busy.code, 32);
+      assert.match(busy.stderr, /target is busy/);
+
+      // Mit --lazy → Erfolg trotz busyFile
+      const lazy = await run('ssm-cifs', ['umount', 'nas.test', 'Filme', '--lazy'], { env });
+      assert.equal(lazy.code, 0, `lazy umount exit ${lazy.code}: ${lazy.stderr}`);
     } finally {
       t.cleanup();
     }
   });
 
-  it('Aushängen über den gvfs-Pfad; Pfade außerhalb von gvfsDir und Pfad-Ausbrüche werden abgewiesen', () => {
-    const t = setupGio();
+  it('ssm-cifs: falsches Passwort → exit 32 / mount error(13)', async () => {
+    const t = setup();
     try {
-      assert.equal(t.gio(['mount', 'smb://admin@nas.test/Meine%20Fotos'], '\ngeheim\n').code, 0);
-      const outside = t.gio(['mount', '-u', path.join(t.gvfsDir, '..', 'x')]);
-      assert.equal(outside.code, 1);
-      assert.match(outside.stderr, /ungültiger Ort/);
-      assert.equal(fs.existsSync(t.dir), true);
-      assert.equal(t.gio(['mount', '-u', t.dir]).code, 0);
-      assert.equal(fs.existsSync(t.dir), false);
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      const res = await run('ssm-cifs', ['mount', 'nas.test', 'Filme'], {
+        env,
+        input: 'admin\n\nfalsch\n'
+      });
+      assert.equal(res.code, 32);
+      assert.match(res.stderr, /mount error\(13\)/);
     } finally {
       t.cleanup();
     }
   });
 
-  it('Freigabe mit / oder .. wird abgewiesen', () => {
-    const t = setupGio();
+  it('ssm-cifs: Host weg.test → exit 32 / mount error(113)', async () => {
+    const t = setup();
     try {
-      for (const url of ['smb://nas.test/..', 'smb://nas.test/a/b', 'smb://nas.test/../x']) {
-        const res = t.gio(['mount', url], '\ngeheim\n');
-        assert.equal(res.code, 1, url);
-        assert.match(res.stderr, /ungültiger Ort/);
-      }
-      assert.deepEqual(fs.readdirSync(t.gvfsDir), []);
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      const res = await run('ssm-cifs', ['mount', 'weg.test', 'Filme'], {
+        env,
+        input: 'admin\n\ngeheim\n'
+      });
+      assert.equal(res.code, 32);
+      assert.match(res.stderr, /mount error\(113\)/);
     } finally {
       t.cleanup();
     }
   });
 
-  it('falsches Passwort ohne Marker: Exit 2, Prompts, kein Ordner', () => {
-    const t = setupGio();
+  it('ssm-cifs: Musik auf nas.test auch als Gast (leeres Passwort)', async () => {
+    const t = setup();
     try {
-      const res = t.gio(['mount', 'smb://nas.test/Meine%20Fotos'], 'admin\n\nfalsch\n');
-      assert.equal(res.code, 2);
-      assert.match(res.stdout, /Anmeldung erforderlich/);
-      assert.match(res.stdout, /User \[/);
-      assert.match(res.stdout, /Domain \[/);
-      assert.match(res.stdout, /Password:/);
-      assert.equal(fs.existsSync(t.dir), false);
-      const withUser = t.gio(['mount', 'smb://admin@nas.test/Meine%20Fotos'], '\nfalsch\n');
-      assert.equal(withUser.code, 2);
-      assert.doesNotMatch(withUser.stdout, /User \[/);
-      assert.match(withUser.stdout, /Password:/);
-    } finally {
-      t.cleanup();
-    }
-  });
-
-  it('gio list ohne Marker fragt nie und scheitert mit Exit 2', () => {
-    const t = setupGio();
-    try {
-      const res = t.gio(['list', 'smb://nas.test']);
-      assert.equal(res.code, 2);
-      assert.match(res.stderr, /nicht eingehängt/);
-      assert.doesNotMatch(res.stdout + res.stderr, /Password:|Domain \[/);
-    } finally {
-      t.cleanup();
-    }
-  });
-
-  it('Server-Mount mit geheim speichert Zugangsdaten ohne Ordner, danach geht gio list', () => {
-    const t = setupGio();
-    try {
-      const bad = t.gio(['mount', 'smb://nas.test'], 'x\n\nfalsch\n');
-      assert.equal(bad.code, 2);
-      assert.match(bad.stdout, /Domain \[/);
-      assert.match(bad.stdout, /Password:/);
-      const good = t.gio(['mount', 'smb://nas.test'], 'admin\n\ngeheim\n');
-      assert.equal(good.code, 0);
-      assert.match(good.stdout, /Password:/);
-      assert.equal(fs.existsSync(path.join(t.gvfsDir, '..', 'smb-saved')), true);
-      assert.deepEqual(fs.readdirSync(t.gvfsDir), []);
-      const list = t.gio(['list', 'smb://nas.test']);
-      assert.equal(list.code, 0);
-      assert.deepEqual(list.stdout.split('\n').filter(Boolean), ['Filme', 'Meine Fotos', 'Musik', 'admin$']);
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      const res = await run('ssm-cifs', ['mount', 'nas.test', 'Musik'], {
+        env,
+        input: 'guest\n\n\n'
+      });
+      assert.equal(res.code, 0, `Gast-Mount von Musik exit ${res.code}: ${res.stderr}`);
+      assert.equal(
+        fs.existsSync(path.join(t.mountRoot, 'nas.test', 'Musik', 'beispiel.txt')),
+        true
+      );
     } finally {
       t.cleanup();
     }
   });
 });
+
+describe('Fake-smbclient', () => {
+  it('fragt das Passwort über stdin ab und verlangt geheim für nas.test, erlaubt Gast nur für gast.test', async () => {
+    const t = setup();
+    try {
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+
+      // nas.test: Prompt erscheint, richtiges Passwort → Freigabeliste
+      const ok = await run('smbclient', ['-L', 'nas.test', '-g', '-U', 'admin'], {
+        env,
+        input: 'geheim\n'
+      });
+      assert.equal(ok.code, 0, `nas.test exit ${ok.code}: ${ok.stderr}`);
+      assert.match(ok.stdout, /Password for \[WORKGROUP\\admin\]:/);
+      assert.match(ok.stdout, /Disk\|Filme\|/);
+      assert.match(ok.stdout, /Disk\|Meine Fotos\|/);
+      assert.match(ok.stdout, /Disk\|Musik\|/);
+      assert.match(ok.stdout, /IPC\|IPC\$\|/);
+
+      // nas.test: falsches Passwort → Fehler
+      const badPw = await run('smbclient', ['-L', 'nas.test', '-g', '-U', 'admin'], {
+        env,
+        input: 'falsch\n'
+      });
+      assert.equal(badPw.code, 1);
+      assert.match(badPw.stdout, /NT_STATUS_LOGON_FAILURE/);
+
+      // gast.test: -U guest -N → kein Prompt, Erfolg
+      const guest = await run('smbclient', ['-L', 'gast.test', '-g', '-U', 'guest', '-N'], { env });
+      assert.equal(guest.code, 0, `gast.test exit ${guest.code}: ${guest.stderr}`);
+      assert.doesNotMatch(guest.stdout, /Password for/);
+      assert.match(guest.stdout, /Disk\|Filme\|/);
+
+      // gast.test ohne -N und ohne richtiges Passwort → Fehler
+      const guestBad = await run('smbclient', ['-L', 'gast.test', '-g', '-U', 'admin'], {
+        env,
+        input: 'falsch\n'
+      });
+      assert.equal(guestBad.code, 1);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+describe('Fake-secret-tool', () => {
+  it('store/lookup/clear arbeiten auf keyringDir ohne Zeilenumbruch', async () => {
+    const t = setup();
+    try {
+      const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
+      const attrs = ['application', 'ssh-mounter', 'kind', 'smb', 'host', 'nas.test'];
+
+      // lookup vor store → exit 1
+      const miss = await run('secret-tool', ['lookup', ...attrs], { env });
+      assert.equal(miss.code, 1);
+      assert.equal(miss.stdout, '');
+
+      // store: Passwort ohne Zeilenumbruch auf stdin
+      const store = await run('secret-tool', ['store', '--label=test', ...attrs], {
+        env,
+        input: 'geheim'
+      });
+      assert.equal(store.code, 0, `store exit ${store.code}: ${store.stderr}`);
+      const file = path.join(t.keyringDir, 'smb-nas.test');
+      assert.equal(fs.readFileSync(file, 'utf8'), 'geheim');
+
+      // lookup → Passwort ohne Zeilenumbruch
+      const look = await run('secret-tool', ['lookup', ...attrs], { env });
+      assert.equal(look.code, 0);
+      assert.equal(look.stdout, 'geheim');
+
+      // clear → Datei weg, lookup wieder exit 1
+      const clear = await run('secret-tool', ['clear', ...attrs], { env });
+      assert.equal(clear.code, 0);
+      assert.equal(fs.existsSync(file), false);
+
+      const miss2 = await run('secret-tool', ['lookup', ...attrs], { env });
+      assert.equal(miss2.code, 1);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+// Hilfsfunktion: Sonderzeichen für RegExp escapen
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

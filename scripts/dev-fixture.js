@@ -34,6 +34,9 @@ fs.writeFileSync(
     '    User test',
     'Host schluessel',
     '    HostName 192.0.2.2',
+    '    User test',
+    'Host passwort',
+    '    HostName 192.0.2.3',
     '    User test'
   ].join('\n') + '\n',
   { mode: 0o600 }
@@ -52,21 +55,36 @@ fs.writeFileSync(
 const procFile = path.join(home, 'proc-mounts');
 const busyFile = path.join(home, 'busy');
 const launchLog = path.join(home, 'launch.log');
+const keyringDir = path.join(home, 'fake-keyring');
+const mountRoot = path.join(home, 'cifs-mnt');
 const binDir = path.join(home, 'fake-bin');
+
 fs.writeFileSync(procFile, '', { mode: 0o600 });
-const gvfsDir = path.join(home, 'gvfs');
-fs.mkdirSync(gvfsDir, { recursive: true });
-createFakeBinaries(binDir, { procFile, busyFile, launchLog, gvfsDir });
+fs.mkdirSync(keyringDir, { recursive: true });
+fs.mkdirSync(mountRoot, { recursive: true });
+
+createFakeBinaries(binDir, { procFile, busyFile, launchLog, keyringDir, mountRoot });
+
 process.stdout.write(`Simulierter Mount: busyFile anlegen → Aushängen meldet »belegt«: ${busyFile}\n`);
 process.stdout.write(`Gestartete Programme (wezterm, code, xdg-open) werden protokolliert: ${launchLog}\n`);
-process.stdout.write('SMB in der Fixture: Das Passwort lautet »geheim«, z. B. mit dem Host nas.test (Freigaben: Filme, Meine Fotos, Musik).\n');
+process.stdout.write('SMB in der Fixture:\n');
+process.stdout.write('  nas.test   – Passwort »geheim«; Freigaben: Filme, Meine Fotos, Musik, admin$.\n');
+process.stdout.write('  gast.test  – ohne Passwort (-U guest -N); gleiche Freigaben.\n');
+process.stdout.write('  weg.test   – Server nicht erreichbar (mount error 113).\n');
+process.stdout.write('SSH in der Fixture:\n');
+process.stdout.write('  passwort   – erwartet Passwort »geheim« (password_stdin).\n');
+process.stdout.write('  fehler     – Connection refused.\n');
+process.stdout.write('  schluessel – Host-Key-Konflikt.\n');
+process.stdout.write(`Schlüsselbund-Verzeichnis (fake-keyring): ${keyringDir}\n`);
 
 const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
     HOME: home,
     SSM_PROC_MOUNTS: procFile,
-    SSM_GVFS_DIR: gvfsDir,
+    SSM_CIFS_HELPER: path.join(binDir, 'ssm-cifs'),
+    SSM_CIFS_MOUNT_ROOT: mountRoot,
+    SSM_FAKE_MOUNT_ROOT: mountRoot,
     SSM_SMB_PROBE: '0',
     PATH: `${binDir}:${process.env.PATH}`,
     SSM_IDLE_GRACE_MS: '600000',
