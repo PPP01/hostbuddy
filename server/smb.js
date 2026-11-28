@@ -30,12 +30,12 @@ export function isValidShare(name) {
   return !name.startsWith('-');
 }
 
-/** Benutzer oder Domain: höchstens 64 Byte, keine Steuerzeichen, kein `/ \ ; @ % , =`, keine führenden/endenden Leerzeichen; leer erlaubt. */
+/** Benutzer oder Domain: höchstens 64 Byte, keine Steuerzeichen, kein `/ \ ; @ % , = " '`, keine führenden/endenden Leerzeichen; leer erlaubt. */
 export function isValidCredField(value) {
   if (typeof value !== 'string') return false;
   if (Buffer.byteLength(value) > 64) return false;
   if (value !== value.trim()) return false;
-  return !CONTROL.test(value) && !/[/\\;@%,=]/.test(value);
+  return !CONTROL.test(value) && !/[/\\;@%,="']/.test(value);
 }
 
 /** Passwort: 1–254 Byte, keine Steuerzeichen (kein Zeilenumbruch, da stdin zeilenweise gelesen wird). */
@@ -126,6 +126,13 @@ export function syncLinks(base, mountRoot, mounted, fsImpl = fs) {
     const name = `${host}-${share}`;
     if (Buffer.byteLength(name) > 255) continue;
     expected.set(name, { key: host.toLowerCase() + '/' + share.toLowerCase(), mountpoint });
+  }
+
+  // Verzeichnis bei Bedarf anlegen (z. B. ~/mnt nach Neustart)
+  try {
+    fsImpl.mkdirSync(base, { recursive: true });
+  } catch {
+    // Erstellen fehlgeschlagen – weiter unten lesbar oder nicht
   }
 
   // Bestehende Einträge einlesen
@@ -511,7 +518,7 @@ export function buildSmbView(servers, mounted, cached, isLoaded = (host) => cach
         if (m.host.toLowerCase() !== h) continue;
         const key = m.share.toLowerCase();
         const entry = byKey.get(key) ?? { name: m.share };
-        byKey.set(key, { name: entry.name, mounted: true, mountpoint: m.mountpoint });
+        byKey.set(key, { name: entry.name, mounted: true, mountpoint: m.mountpoint, ...(m.linkPath ? { linkPath: m.linkPath } : {}) });
       }
       const shares = [...byKey.values()].sort(
         (a, b) => Number(b.mounted) - Number(a.mounted) || a.name.localeCompare(b.name, 'de')

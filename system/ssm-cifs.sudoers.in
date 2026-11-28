@@ -1,4 +1,4 @@
 # sudoers-Regel für den CIFS-Helfer ssm-cifs.
 # Installiert von bin/install-cifs; __USER__ wird durch den Nutzernamen ersetzt.
-Defaults!/usr/local/sbin/ssm-cifs env_reset, !use_pty
+Defaults!/usr/local/sbin/ssm-cifs env_reset, !use_pty, !log_input
 __USER__ ALL=(root) NOPASSWD: /usr/local/sbin/ssm-cifs

@@ -55,10 +55,12 @@ describe('isValidCredField und isValidPassword', () => {
     assert.equal(isValidPassword('x'.repeat(255)), false);
     assert.equal(isValidPassword('x'.repeat(254)), true);
   });
-  it('isValidCredField lehnt % , = und Randleerzeichen ab', () => {
+  it('isValidCredField lehnt % , = " \' und Randleerzeichen ab', () => {
     assert.equal(isValidCredField('a%b'), false);
     assert.equal(isValidCredField('a,b'), false);
     assert.equal(isValidCredField('a=b'), false);
+    assert.equal(isValidCredField('a"b'), false);
+    assert.equal(isValidCredField("a'b"), false);
     assert.equal(isValidCredField(' max'), false);
     assert.equal(isValidCredField('max '), false);
     assert.equal(isValidCredField('max'), true);

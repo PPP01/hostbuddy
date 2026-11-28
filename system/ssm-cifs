@@ -7,10 +7,10 @@ export LC_ALL=C
 
 # -- Testnaht: nur wenn nicht Root und SSM_CIFS_TEST_DIR gesetzt --
 if [[ $EUID -ne 0 ]] && [[ -n "${SSM_CIFS_TEST_DIR:-}" ]]; then
-  PATH="$SSM_CIFS_TEST_DIR/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  export PATH="$SSM_CIFS_TEST_DIR/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   TREE="$SSM_CIFS_TEST_DIR/run"
 else
-  PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+  export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
   TREE="/run/ssm-cifs"
 fi
 
@@ -107,7 +107,7 @@ if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
   fi
 
   # -- Felder prüfen --
-  # Benutzer: höchstens 64 Byte, keine Steuerzeichen, kein / \ ; @ % , = , keine führenden/endenden Leerzeichen
+  # Benutzer: höchstens 64 Byte, keine Steuerzeichen, kein / \ ; @ % , = " ' , keine führenden/endenden Leerzeichen
   if [[ ${#user} -gt 64 ]]; then
     die "Ungültiger Benutzer" 2
   fi
@@ -115,7 +115,7 @@ if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
     if [[ "$user" =~ [[:cntrl:]] ]]; then
       die "Ungültiger Benutzer" 2
     fi
-    if [[ "$user" == *[/\\';'@%,=]* ]]; then
+    if [[ "$user" == *[/\\';'@%,=]* || "$user" == *'"'* || "$user" == *"'"* ]]; then
       die "Ungültiger Benutzer" 2
     fi
     if [[ "$user" == " "* || "$user" == *" " ]]; then
@@ -123,7 +123,7 @@ if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
     fi
   fi
 
-  # Domain: höchstens 64 Byte, gleiche Regeln wie Benutzer
+  # Domain: höchstens 64 Byte, gleiche Regeln wie Benutzer (inkl. " und ')
   if [[ ${#domain} -gt 64 ]]; then
     die "Ungültige Domain" 2
   fi
@@ -131,7 +131,7 @@ if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
     if [[ "$domain" =~ [[:cntrl:]] ]]; then
       die "Ungültige Domain" 2
     fi
-    if [[ "$domain" == *[/\\';'@%,=]* ]]; then
+    if [[ "$domain" == *[/\\';'@%,=]* || "$domain" == *'"'* || "$domain" == *"'"* ]]; then
       die "Ungültige Domain" 2
     fi
     if [[ "$domain" == " "* || "$domain" == *" " ]]; then
@@ -183,13 +183,13 @@ if [[ "$cmd" == "mount" ]]; then
     fi
   done
 
-  # Wurzel darf kein Mountpunkt sein
-  if findmnt -M "$TREE" -n -o TARGET >/dev/null 2>&1; then
+  # Wurzel darf kein Mountpunkt sein (-C = keine Pfadkanonisierung)
+  if findmnt -C -M "$TREE" -n -o TARGET >/dev/null 2>&1; then
     die "Wurzel ist Mountpunkt: »$TREE«" 3
   fi
 
-  # Mountpunkt darf nicht bereits eingehängt sein (ohne Typeinschränkung)
-  if findmnt -M "$mp" -n -o TARGET >/dev/null 2>&1; then
+  # Mountpunkt darf nicht bereits eingehängt sein (ohne Typeinschränkung, -C)
+  if findmnt -C -M "$mp" -n -o TARGET >/dev/null 2>&1; then
     die "Bereits eingehängt: »$mp«" 3
   fi
 
@@ -217,6 +217,14 @@ if [[ "$cmd" == "mount" ]]; then
     # Leeren Mountpunkt aufräumen
     rmdir "$mp" 2>/dev/null || true
     exit "$rc"
+  fi
+
+  # Verteidigung in der Tiefe: nosuid, nodev und forceuid müssen gesetzt sein
+  mnt_opts=$(findmnt -C -M "$mp" -n -o VFS-OPTIONS,FS-OPTIONS 2>/dev/null) || true
+  if [[ ! "$mnt_opts" =~ nosuid ]] || [[ ! "$mnt_opts" =~ nodev ]] || [[ ! "$mnt_opts" =~ forceuid ]]; then
+    umount -c -l -t cifs "$mp" 2>/dev/null || true
+    rmdir "$mp" 2>/dev/null || true
+    die "Mount-Optionen unvollständig" 3
   fi
 
   exit 0
@@ -247,19 +255,10 @@ if [[ "$cmd" == "umount" ]]; then
     fi
   done
 
-  # Mountpunkt selbst: nur Verzeichnis und kein Symlink – stat auf einen eingehängten
-  # Mountpunkt liefert uid/mode des eingehängten Dateisystems (forceuid → SUDO_UID,
-  # dir_mode=0700), nicht die Werte des darunterliegenden Ordners.
-  if [[ -L "$mp" ]]; then
-    die "Symlink im Baum: »$mp«" 3
-  fi
-  if [[ ! -d "$mp" ]]; then
-    die "Kein Verzeichnis: »$mp«" 3
-  fi
-
-  # Mountpunkt muss ein bestätigter CIFS-Mount sein – FSTYPE prüfen, nicht TARGET,
-  # weil findmnt unter LC_ALL=C Nicht-ASCII-Bytes als \xNN kodiert.
-  local_fstype=$(findmnt -M "$mp" -t cifs -n -o FSTYPE 2>/dev/null) || true
+  # Der Mountpunkt selbst wird nicht mit stat/lstat angefasst: bei einem toten NAS
+  # blockiert cifs_getattr minutenlang. Die Elternordner sind root-eigen, nur Root
+  # kann den Eintrag anlegen. findmnt -C (ohne Kanonisierung) prüft den Mount.
+  local_fstype=$(findmnt -C -M "$mp" -t cifs -n -o FSTYPE 2>/dev/null) || true
   if [[ "$local_fstype" != "cifs" ]]; then
     die "Kein CIFS-Mount: »$mp«" 3
   fi

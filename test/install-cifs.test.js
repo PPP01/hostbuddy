@@ -107,7 +107,7 @@ describe('install-cifs', () => {
     const sudoersFile = path.join(t.sudoersD, 'ssm-cifs-tester');
     assert.ok(fs.existsSync(sudoersFile), 'sudoers-Datei muss existieren');
     const content = fs.readFileSync(sudoersFile, 'utf8');
-    assert.match(content, /Defaults!\/usr\/local\/sbin\/ssm-cifs\s+env_reset,\s*!use_pty/);
+    assert.match(content, /Defaults!\/usr\/local\/sbin\/ssm-cifs\s+env_reset,\s*!use_pty,\s*!log_input/);
     assert.match(content, /^tester\s+ALL=\(root\)\s+NOPASSWD:\s+\/usr\/local\/sbin\/ssm-cifs$/m);
     // __USER__ darf nicht mehr vorkommen
     assert.doesNotMatch(content, /__USER__/);

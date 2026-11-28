@@ -24,31 +24,48 @@ function setup() {
   // - Ohne -t und Pfad == Baum-Wurzel: prueft tmp/rootmounted.
   // - Ohne -t (mount-Pruefung): prueft tmp/mounted, gibt $mp aus.
   // - Mit -t (umount-Pruefung, -o FSTYPE): prueft tmp/mounted, gibt tmp/findmnt.out oder »cifs« aus.
+  // - Mit -o VFS-OPTIONS,FS-OPTIONS: gibt tmp/findmnt.opts oder Standard-Optionen aus.
+  // -C wird akzeptiert und ignoriert (keine Pfadkanonisierung).
   // Protokolliert Argumente nach tmp/findmnt.args.
   const findmnt = [
     '#!/usr/bin/env bash',
     `MOUNTED=${q(path.join(tmp, 'mounted'))}`,
     `ROOT_MOUNTED=${q(path.join(tmp, 'rootmounted'))}`,
     `OUT_FILE=${q(path.join(tmp, 'findmnt.out'))}`,
+    `OPTS_FILE=${q(path.join(tmp, 'findmnt.opts'))}`,
     `ARGS=${q(path.join(tmp, 'findmnt.args'))}`,
     'printf "%s\\n" "$@" > "$ARGS"',
     'mp=""',
     'has_t=0',
+    'has_vfs_opts=0',
     'for ((i=1; i<=$#; i++)); do',
     '  if [ "${!i}" = "-M" ]; then',
     '    j=$((i+1))',
     '    mp="${!j}"',
     '  fi',
     '  if [ "${!i}" = "-t" ]; then has_t=1; fi',
+    '  if [ "${!i}" = "-o" ]; then',
+    '    j=$((i+1))',
+    '    case "${!j}" in VFS-OPTIONS*) has_vfs_opts=1 ;; esac',
+    '  fi',
     'done',
     '# Ohne -t und mit dem Baum-Wurzelpfad: Wurzel-Mountpunkt-Pruefung',
     `tree_root=${q(path.join(tmp, 'run'))}`,
-    'if [ "$mp" = "$tree_root" ] && [ "$has_t" = "0" ]; then',
+    'if [ "$mp" = "$tree_root" ] && [ "$has_t" = "0" ] && [ "$has_vfs_opts" = "0" ]; then',
     '  if [ -e "$ROOT_MOUNTED" ]; then',
     '    echo "$mp"',
     '    exit 0',
     '  fi',
     '  exit 1',
+    'fi',
+    '# VFS-OPTIONS-Pruefung (Verteidigung in der Tiefe nach mount)',
+    'if [ "$has_vfs_opts" = "1" ]; then',
+    '  if [ -f "$OPTS_FILE" ]; then',
+    '    cat "$OPTS_FILE"',
+    '    exit 0',
+    '  fi',
+    '  echo "rw,nosuid,nodev,relatime forceuid,uid=1000,gid=1000"',
+    '  exit 0',
     'fi',
     '# Standard: Mountpunkt-Pruefung',
     'if [ -e "$MOUNTED" ]; then',
@@ -520,6 +537,62 @@ describe('ssm-cifs', () => {
     const u = t.runHelper(['umount', 'nas', 'daten']);
     assert.equal(u.status, 0, `umount stderr: ${u.stderr}`);
     assert.equal(fs.existsSync(mp), false);
+  });
+
+  it('verweigert Anführungszeichen in Benutzer und Domain', () => {
+    // Doppeltes Anführungszeichen im Benutzer
+    let r = t.runHelper(['mount', 'nas', 'daten'], 'a"b\nWG\ngeheim\n');
+    assert.equal(r.status, 2, 'Benutzer a"b muss abgelehnt werden');
+    assert.equal(t.readFile('mount.args'), null);
+
+    // Einfaches Anführungszeichen im Benutzer
+    r = t.runHelper(['mount', 'nas', 'daten'], "a'b\nWG\ngeheim\n");
+    assert.equal(r.status, 2, "Benutzer a'b muss abgelehnt werden");
+    assert.equal(t.readFile('mount.args'), null);
+
+    // Doppeltes Anführungszeichen in der Domain
+    r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nW"G\ngeheim\n');
+    assert.equal(r.status, 2, 'Domain W"G muss abgelehnt werden');
+    assert.equal(t.readFile('mount.args'), null);
+
+    // Einfaches Anführungszeichen in der Domain
+    r = t.runHelper(['mount', 'nas', 'daten'], "patric\nW'G\ngeheim\n");
+    assert.equal(r.status, 2, "Domain W'G muss abgelehnt werden");
+    assert.equal(t.readFile('mount.args'), null);
+  });
+
+  it('verweigert verbotene Zeichen in der Domain', () => {
+    // Semikolon, @, %, Komma, Gleichheitszeichen, führendes Leerzeichen, Tab
+    const cases = [
+      ['patric\na;b\ngeheim\n', 'Semikolon'],
+      ['patric\na@b\ngeheim\n', '@'],
+      ['patric\na%b\ngeheim\n', '%'],
+      ['patric\na,b\ngeheim\n', 'Komma'],
+      ['patric\na=b\ngeheim\n', '='],
+      ['patric\n b\ngeheim\n', 'führendes Leerzeichen'],
+      ['patric\na\tb\ngeheim\n', 'Tab (Steuerzeichen)']
+    ];
+    for (const [stdin, label] of cases) {
+      const r = t.runHelper(['mount', 'nas', 'daten'], stdin);
+      assert.equal(r.status, 2, `Domain mit ${label} muss abgelehnt werden`);
+      assert.equal(t.readFile('mount.args'), null, `mount.args darf nicht existieren (${label})`);
+    }
+  });
+
+  it('verweigert Mount, wenn nosuid/nodev/forceuid in den Optionen fehlen', () => {
+    // findmnt.opts ohne nosuid → Helfer muss sofort wieder aushängen
+    fs.writeFileSync(path.join(t.tmp, 'findmnt.opts'), 'rw,nodev,relatime forceuid,uid=1000');
+    const r = t.runHelper(['mount', 'nas', 'daten'], 'patric\nWG\ngeheim\n');
+    assert.equal(r.status, 3, `stderr: ${r.stderr}`);
+    assert.match(r.stderr, /Mount-Optionen/);
+
+    // umount.args muss -l enthalten (lazy umount)
+    const umountArgs = t.readFile('umount.args');
+    assert.ok(umountArgs !== null, 'umount.args muss existieren');
+    assert.match(umountArgs, /-l/);
+
+    // Mountpunkt muss entfernt sein
+    assert.equal(fs.existsSync(t.mp('nas', 'daten')), false);
   });
 
   it('hängt Freigaben mit Nicht-ASCII-Namen ein und aus', () => {
