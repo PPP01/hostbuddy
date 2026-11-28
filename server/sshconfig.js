@@ -9,6 +9,13 @@ const FORBIDDEN_VALUE_RE = /[\s\x00-\x1f\x7f#"=]/;
 const GROUP_HINT_RE = /^#\s*[─-]{2,}\s*(.+?)\s*[─-]{2,}\s*$/;
 const MAX_INCLUDE_DEPTH = 16;
 
+/** Findet einen Host anhand seines Alias (ohne Beachtung der Schreibweise). */
+export function findHost(hosts, alias) {
+  if (typeof alias !== 'string' || !alias) return undefined;
+  const lower = alias.toLowerCase();
+  return hosts.find((h) => h.alias.toLowerCase() === lower);
+}
+
 function splitTokens(str) {
   const tokens = [];
   const re = /"([^"]*)"|'([^']*)'|(\S+)/g;

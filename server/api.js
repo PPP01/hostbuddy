@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveOpenPath } from './mounts.js';
 import { MODES as OPEN_MODES } from './workspace.js';
-import { ALIAS_RE, validateNewHost } from './sshconfig.js';
+import { ALIAS_RE, findHost, validateNewHost } from './sshconfig.js';
+import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
 import {
   normalizeRemotePath,
   seedFromHints,
@@ -86,12 +87,6 @@ function readBodyText(req, maxBytes) {
   });
 }
 
-function findHost(hosts, alias) {
-  if (typeof alias !== 'string' || !alias) return undefined;
-  const lower = alias.toLowerCase();
-  return hosts.find((h) => h.alias.toLowerCase() === lower);
-}
-
 const STATUS_BY_CODE = {
   INVALID: 400,
   INVALID_ALIAS: 400,
@@ -138,38 +133,6 @@ function sendStateError(res, err) {
 
 function mapSmbErrorStatus(code) {
   return STATUS_BY_CODE[code] ?? 502;
-}
-
-/**
- * Löst ein gespeichertes Passwort auf: Body → Schlüsselbund → keins.
- * Wirft bei Schlüsselbund-Fehler AUTH_REQUIRED; die Route antwortet dann 401.
- */
-async function resolveStoredPassword(kind, key, body, state, secrets) {
-  if (body.password !== undefined) {
-    return { password: body.password, source: 'body' };
-  }
-  if (hasPasswordFlag(state, passwordKey(kind, key))) {
-    let pw;
-    try {
-      pw = await secrets.get({ kind, host: key });
-    } catch {
-      const err = new Error('Schlüsselbund nicht erreichbar.');
-      err.code = 'AUTH_REQUIRED';
-      throw err;
-    }
-    if (typeof pw === 'string' && pw !== '') {
-      return { password: pw, source: 'keyring' };
-    }
-  }
-  return { password: undefined, source: 'none' };
-}
-
-/**
- * Löst SMB-Zugangsdaten auf: Body-Passwort, Schlüsselbund oder Gast.
- */
-async function resolveSmbCreds(server, body, state, secrets) {
-  const { password, source } = await resolveStoredPassword('smb', server.host, body, state, secrets);
-  return { user: body.user ?? server.user, domain: body.domain ?? server.domain, password, source };
 }
 
 /**
