@@ -1,0 +1,257 @@
+#!/bin/bash -p
+# Root-Helfer für CIFS-Mounts – wird über sudo aufgerufen.
+# Hängt SMB-Freigaben als Kernel-Mounts ein und aus.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+# -- Testnaht: nur wenn nicht Root und SSM_CIFS_TEST_DIR gesetzt --
+if [[ $EUID -ne 0 ]] && [[ -n "${SSM_CIFS_TEST_DIR:-}" ]]; then
+  PATH="$SSM_CIFS_TEST_DIR/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  TREE="$SSM_CIFS_TEST_DIR/run"
+else
+  PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+  TREE="/run/ssm-cifs"
+fi
+
+# -- Hilfsfunktionen --
+die() { echo "ssm-cifs: $1" >&2; exit "$2"; }
+
+# -- Unterbefehl und Argumentzahl prüfen --
+[[ $# -ge 1 ]] || die "Aufruf: ssm-cifs {mount|umount|--version|--probe} …" 2
+
+cmd="$1"
+shift
+
+case "$cmd" in
+  --version)
+    [[ $# -eq 0 ]] || die "Aufruf: ssm-cifs --version" 2
+    echo "ssm-cifs 1"
+    exit 0
+    ;;
+  --probe)
+    [[ $# -eq 0 ]] || die "Aufruf: ssm-cifs --probe" 2
+    ;;
+  mount)
+    [[ $# -eq 2 ]] || die "Aufruf: ssm-cifs mount <host> <freigabe>" 2
+    ;;
+  umount)
+    [[ $# -ge 2 && $# -le 3 ]] || die "Aufruf: ssm-cifs umount <host> <freigabe> [--lazy]" 2
+    if [[ $# -eq 3 && "$3" != "--lazy" ]]; then
+      die "Aufruf: ssm-cifs umount <host> <freigabe> [--lazy]" 2
+    fi
+    ;;
+  *)
+    die "Unbekannter Befehl: »$cmd«" 2
+    ;;
+esac
+
+# -- SUDO_UID und SUDO_GID prüfen --
+if [[ ! "${SUDO_UID:-}" =~ ^[0-9]+$ ]] || [[ "$SUDO_UID" -eq 0 ]]; then
+  die "nur über sudo aufrufen" 2
+fi
+if [[ ! "${SUDO_GID:-}" =~ ^[0-9]+$ ]]; then
+  die "nur über sudo aufrufen" 2
+fi
+
+# -- Host und Freigabe prüfen (bei mount, umount, --probe wird hier nur mount/umount gebraucht) --
+if [[ "$cmd" == "mount" || "$cmd" == "umount" ]]; then
+  host="$1"
+  share="$2"
+
+  # Host: 1–253 Byte, nur [A-Za-z0-9.-], kein führendes/endendes ./-,  kein ..
+  if [[ ! "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.\-]{0,251}[A-Za-z0-9]$ ]] && [[ ! "$host" =~ ^[A-Za-z0-9]$ ]]; then
+    die "Ungültiger Host: »$host«" 2
+  fi
+  if [[ "$host" == *..* ]]; then
+    die "Ungültiger Host: »$host«" 2
+  fi
+
+  # Freigabe: 1–80 Byte, keine Steuerzeichen, kein / \ | , , kein führendes -, nicht . oder ..
+  if [[ ${#share} -lt 1 || ${#share} -gt 80 ]]; then
+    die "Ungültige Freigabe" 2
+  fi
+  # Kein führendes -
+  if [[ "$share" == -* ]]; then
+    die "Ungültige Freigabe" 2
+  fi
+  # Nicht . oder ..
+  if [[ "$share" == "." || "$share" == ".." ]]; then
+    die "Ungültige Freigabe" 2
+  fi
+  # Keine verbotenen Zeichen: / \ | ,
+  if [[ "$share" =~ [/\\|,] ]]; then
+    die "Ungültige Freigabe" 2
+  fi
+  # Keine Steuerzeichen (Bytes 0x00–0x1F, 0x7F)
+  if [[ "$share" =~ [[:cntrl:]] ]]; then
+    die "Ungültige Freigabe" 2
+  fi
+fi
+
+# -- stdin lesen (mount und --probe) --
+if [[ "$cmd" == "mount" || "$cmd" == "--probe" ]]; then
+  # Genau drei Zeilen lesen, jede mit Zeilenumbruch abgeschlossen
+  IFS= read -r user    || die "stdin: drei Zeilen erwartet" 2
+  IFS= read -r domain  || die "stdin: drei Zeilen erwartet" 2
+  IFS= read -r pw      || die "stdin: drei Zeilen erwartet" 2
+
+  # Keine weitere Zeile erlaubt
+  if IFS= read -r extra; then
+    die "stdin: genau drei Zeilen erwartet" 2
+  fi
+
+  if [[ "$cmd" == "--probe" ]]; then
+    echo "probe ok"
+    exit 0
+  fi
+
+  # -- Felder prüfen --
+  # Benutzer: höchstens 64 Byte, keine Steuerzeichen, kein / \ ; @ % , = , keine führenden/endenden Leerzeichen
+  if [[ ${#user} -gt 64 ]]; then
+    die "Ungültiger Benutzer" 2
+  fi
+  if [[ -n "$user" ]]; then
+    if [[ "$user" =~ [[:cntrl:]] ]]; then
+      die "Ungültiger Benutzer" 2
+    fi
+    if [[ "$user" == *[/\\';'@%,=]* ]]; then
+      die "Ungültiger Benutzer" 2
+    fi
+    if [[ "$user" == " "* || "$user" == *" " ]]; then
+      die "Ungültiger Benutzer" 2
+    fi
+  fi
+
+  # Domain: höchstens 64 Byte, gleiche Regeln wie Benutzer
+  if [[ ${#domain} -gt 64 ]]; then
+    die "Ungültige Domain" 2
+  fi
+  if [[ -n "$domain" ]]; then
+    if [[ "$domain" =~ [[:cntrl:]] ]]; then
+      die "Ungültige Domain" 2
+    fi
+    if [[ "$domain" == *[/\\';'@%,=]* ]]; then
+      die "Ungültige Domain" 2
+    fi
+    if [[ "$domain" == " "* || "$domain" == *" " ]]; then
+      die "Ungültige Domain" 2
+    fi
+  fi
+
+  # Passwort: leer (Gast) oder 1–254 Byte, keine Steuerzeichen
+  if [[ ${#pw} -gt 254 ]]; then
+    die "Ungültiges Passwort" 2
+  fi
+  if [[ -n "$pw" ]]; then
+    if [[ "$pw" =~ [[:cntrl:]] ]]; then
+      die "Ungültiges Passwort" 2
+    fi
+  fi
+
+  # Passwort gesetzt → Benutzer darf nicht leer sein
+  if [[ -n "$pw" && -z "$user" ]]; then
+    die "Passwort ohne Benutzer" 2
+  fi
+fi
+
+# -- Mountpunkt bestimmen --
+mp="$TREE/mnt/$SUDO_UID/$host/$share"
+
+# -- Mount --
+if [[ "$cmd" == "mount" ]]; then
+  # Baum anlegen
+  mkdir -p "$mp"
+
+  # Jede Komponente prüfen: Verzeichnis, kein Symlink, Eigentümer gleich EUID
+  for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host" "$mp"; do
+    if [[ -L "$check_dir" ]]; then
+      die "Symlink im Baum: »$check_dir«" 3
+    fi
+    if [[ ! -d "$check_dir" ]]; then
+      die "Kein Verzeichnis: »$check_dir«" 3
+    fi
+    owner=$(stat -c %u "$check_dir")
+    if [[ "$owner" -ne $EUID ]]; then
+      die "Falscher Eigentümer: »$check_dir«" 3
+    fi
+  done
+
+  # Mountpunkt darf nicht bereits eingehängt sein
+  if findmnt -M "$mp" -t cifs -n -o TARGET >/dev/null 2>&1; then
+    die "Bereits eingehängt: »$mp«" 3
+  fi
+
+  # Mount-Optionen zusammenbauen
+  if [[ -z "$pw" ]]; then
+    # Gast
+    opts="guest,username=guest"
+  else
+    opts="username=$user"
+    if [[ -n "$domain" ]]; then
+      opts="$opts,domain=$domain"
+    fi
+  fi
+  opts="$opts,uid=$SUDO_UID,gid=$SUDO_GID,forceuid,forcegid,file_mode=0600,dir_mode=0700,nounix,soft,nosuid,nodev,iocharset=utf8"
+
+  # Einhängen
+  rc=0
+  if [[ -n "$pw" ]]; then
+    PASSWD_FD=3 timeout -k 3 18 mount -t cifs "//$host/$share" "$mp" -o "$opts" 3< <(printf '%s\n' "$pw") || rc=$?
+  else
+    timeout -k 3 18 mount -t cifs "//$host/$share" "$mp" -o "$opts" || rc=$?
+  fi
+
+  if [[ $rc -ne 0 ]]; then
+    # Leeren Mountpunkt aufräumen
+    rmdir "$mp" 2>/dev/null || true
+    exit "$rc"
+  fi
+
+  exit 0
+fi
+
+# -- Umount --
+if [[ "$cmd" == "umount" ]]; then
+  lazy=""
+  if [[ $# -ge 1 && "${!#}" == "--lazy" ]]; then
+    lazy="-l"
+  fi
+
+  # Baum-Komponenten prüfen
+  for check_dir in "$TREE" "$TREE/mnt" "$TREE/mnt/$SUDO_UID" "$TREE/mnt/$SUDO_UID/$host" "$mp"; do
+    if [[ -L "$check_dir" ]]; then
+      die "Symlink im Baum: »$check_dir«" 3
+    fi
+    if [[ ! -d "$check_dir" ]]; then
+      die "Kein Verzeichnis: »$check_dir«" 3
+    fi
+    owner=$(stat -c %u "$check_dir")
+    if [[ "$owner" -ne $EUID ]]; then
+      die "Falscher Eigentümer: »$check_dir«" 3
+    fi
+  done
+
+  # Mountpunkt muss ein bestätigter CIFS-Mount sein
+  if ! findmnt -M "$mp" -t cifs -n -o TARGET >/dev/null 2>&1; then
+    die "Kein CIFS-Mount: »$mp«" 3
+  fi
+
+  # Aushängen
+  rc=0
+  if [[ -n "$lazy" ]]; then
+    timeout -k 3 8 umount -c -l -t cifs "$mp" || rc=$?
+  else
+    timeout -k 3 8 umount -c -t cifs "$mp" || rc=$?
+  fi
+
+  if [[ $rc -ne 0 ]]; then
+    exit "$rc"
+  fi
+
+  # Aufräumen
+  rmdir "$mp" 2>/dev/null || true
+  rmdir --ignore-fail-on-non-empty "$(dirname "$mp")" 2>/dev/null || true
+
+  exit 0
+fi
