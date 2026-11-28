@@ -20,6 +20,11 @@ import {
   updateSmbServer,
   removeSmbServer,
   setPinned,
+  setPinnedOrder,
+  recordRecent,
+  removeRecent,
+  clearRecent,
+  normalizeEntry,
   migrateSmbGroups,
   smbKey,
   passwordKey,
@@ -182,6 +187,7 @@ export function createApp(deps) {
     loadHosts,
     addHost,
     stateStore,
+    now = () => new Date(),
     listKeys,
     exists,
     uiDir,
@@ -222,6 +228,15 @@ export function createApp(deps) {
       sendJson(res, 200, { ok: true, ...(extra ? extra(next) : {}) });
     } catch (err) {
       sendStateError(res, err);
+    }
+  }
+
+  // Verlauf nach erfolgreichem Einhängen; ein Speicherfehler darf das Einhängen nicht scheitern lassen.
+  function rememberRecent(entry) {
+    try {
+      stateStore.save(recordRecent(stateStore.load(), entry, now().toISOString()));
+    } catch {
+      // Eingehängt ist eingehängt; der Verlauf ist nur Komfort.
     }
   }
 
@@ -332,7 +347,7 @@ export function createApp(deps) {
         smbMounted = [];
       }
       const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
-      sendJson(res, 200, { ...view, complete, codeOpened: workspace.hasOpened() });
+      sendJson(res, 200, { ...view, pinned: state.pinned, recent: state.recent, complete, codeOpened: workspace.hasOpened() });
     }],
 
     ['GET /api/keys', async (_req, res) => {
@@ -391,6 +406,7 @@ export function createApp(deps) {
         if (!wasMounted && source === 'body' && body.save === true) {
           note = await rememberPassword('ssh', host.alias, password);
         }
+        rememberRecent({ kind: 'ssh', alias: host.alias });
         sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
       } catch (err) {
         sendAuthError(res, err, source);
@@ -534,6 +550,36 @@ export function createApp(deps) {
 
     ['POST /api/smb/servers', async (_req, res, body) => {
       mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
+    }],
+
+    ['POST /api/pinned', async (_req, res, body) => {
+      const entry = normalizeEntry(body.entry);
+      if (!entry || typeof body.pinned !== 'boolean') {
+        sendJson(res, 400, { error: 'Ungültiger Favorit.', code: 'INVALID' });
+        return;
+      }
+      if (entry.kind === 'smb') {
+        const server = requireSmbServer(res, entry.host);
+        if (!server) return;
+        mutateStateLocal(res, (s) => setPinned(s, { ...entry, host: server.host }, body.pinned));
+        return;
+      }
+      mutateState(res, (s, data) => {
+        const host = findHost(data.hosts, entry.alias);
+        if (!host) {
+          sendJson(res, 404, { error: 'Unbekannter Host.' });
+          return null;
+        }
+        return setPinned(s, { kind: 'ssh', alias: host.alias }, body.pinned);
+      });
+    }],
+
+    ['POST /api/pinned/order', async (_req, res, body) => {
+      mutateStateLocal(res, (s) => setPinnedOrder(s, body.entries));
+    }],
+
+    ['POST /api/recent/delete', async (_req, res, body) => {
+      mutateStateLocal(res, (s) => (body.all === true ? clearRecent(s) : removeRecent(s, body.entry)));
     }],
 
     ['POST /api/smb/favorites', async (_req, res, body) => {
@@ -707,6 +753,7 @@ export function createApp(deps) {
       }
 
       const note = await afterSmbSuccess(body, server, creds, { memorize: !wasMounted });
+      rememberRecent({ kind: 'smb', host: server.host, share: body.share });
       sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
     }],
 
