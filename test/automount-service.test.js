@@ -33,6 +33,14 @@ describe('unitTexts', () => {
     assert.ok(failed.includes('ExecStart=/usr/bin/notify-send ssh-mounter'));
   });
 
+  it('behält die Prozesse des Dienstes nach dem Lauf (sshfs läuft als Hintergrundprozess)', () => {
+    // Ohne RemainAfterExit=yes beendet systemd beim Dienstende die ganze Steuergruppe
+    // und damit auch die sshfs-Prozesse – die SSH-Mounts wären sofort wieder weg.
+    const { main } = unitTexts('/opt/ssm');
+    assert.ok(/^RemainAfterExit=yes$/m.test(main));
+    assert.equal(/^KillMode=/m.test(main), false);
+  });
+
   it('quotet Leerzeichen, Anführungszeichen und Prozent im Projektpfad', () => {
     assert.ok(unitTexts('/home/a b/100%"x').main.includes('ExecStart="/home/a b/100%%\\"x/bin/ssh-mounter" --automount'));
   });

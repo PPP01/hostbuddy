@@ -22,6 +22,7 @@ OnFailure=${FAILED_UNIT}
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=${quoteExec(`${rootDir}/bin/ssh-mounter`)} --automount
 TimeoutStartSec=180
 Restart=on-failure
