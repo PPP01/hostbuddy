@@ -410,10 +410,10 @@ export function pruneState(state, aliases) {
   // Einträge gehören nur zu bekannten SSH-Aliasen und gespeicherten SMB-Servern.
   const known = (e) => (e.kind === 'ssh' ? allowed.has(e.alias.toLowerCase()) : allowed.has(smbKey(e.host)));
   return {
-    ...filterEntries(carried, known),
     seeded: state.seeded,
     groups: [...state.groups],
     hostGroup,
+    ...filterEntries(carried, known),
     favorites,
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),

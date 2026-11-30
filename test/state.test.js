@@ -1308,3 +1308,29 @@ describe('Feldtabelle (STATE_FIELDS)', () => {
     assert.deepEqual(setPersistent(state, folder, true).persistent, [folder]);
   });
 });
+
+describe('Schlüsselreihenfolge bleibt bei unverändertem Inhalt gleich', () => {
+  // api.js speichert nur, wenn JSON.stringify(neu) !== JSON.stringify(geladen); die Reihenfolge der Schlüssel zählt.
+  it('Mutationen ohne inhaltliche Änderung liefern denselben JSON-Text', () => {
+    const { home } = makeTempHome();
+    const p = path.join(home, 'state.json');
+    fs.writeFileSync(p, JSON.stringify({ seeded: true, groups: ['A'], hostGroup: { a: 'A' }, favorites: {}, pinned: [], persistent: [], recent: [], settings: {}, collapsed: [], order: {}, smb: [], smbGrouped: true, passwords: [] }));
+    const loaded = loadState(p);
+    const json = JSON.stringify(loaded);
+    const same = {
+      pruneState: pruneState(loaded, ['a']),
+      seedFromHints: seedFromHints(loaded, {}, ['a']),
+      migrateSmbGroups: migrateSmbGroups(loaded),
+      setHostGroup: setHostGroup(loaded, 'a', 'A'),
+      setSettings: setSettings(loaded, {}),
+      setGroupCollapsed: setGroupCollapsed(loaded, 'A', false),
+      setPinned: setPinned(loaded, { kind: 'ssh', alias: 'x' }, false),
+      setPersistent: setPersistent(loaded, { kind: 'ssh', alias: 'x' }, false),
+      clearRecent: clearRecent(loaded),
+      setPasswordFlag: setPasswordFlag(loaded, 'x', false)
+    };
+    for (const [name, state] of Object.entries(same)) {
+      assert.equal(JSON.stringify(state), json, name);
+    }
+  });
+});
