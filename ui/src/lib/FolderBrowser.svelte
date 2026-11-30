@@ -112,7 +112,8 @@
               <span class="name">{dir.name}</span>
               <ActionBar
                 keys={[toggleAction]}
-                busy={disabled || actions.stateFor(host.alias).busy}
+                {disabled}
+                busy={actions.stateFor(host.alias).busy}
                 detail={dir.path}
                 {buttonStyle}
                 onRun={(key) => actions.run(host.alias, key, { path: dir.path })}

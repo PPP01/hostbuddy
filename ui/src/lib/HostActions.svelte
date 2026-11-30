@@ -1,10 +1,14 @@
 <script>
   import { mountTarget } from './mountTarget.js';
+  import { pathActions } from './viewModel.js';
   import ActionBar from './parts/ActionBar.svelte';
 
-  let { host, actions, buttonStyle = 'both', detail = '' } = $props();
+  // path: roher Ordnerpfad eines SSH-Hosts (Favoriten-Zeile), sonst der Eintrag selbst.
+  let { host, actions, path, buttonStyle = 'both', detail = '', disabled = false } = $props();
 
-  const target = $derived(mountTarget(host));
+  const target = $derived(mountTarget(host, path));
+  const keys = $derived(path === undefined ? target.actions : pathActions(host, path));
+  const opts = $derived(path === undefined ? {} : { path });
   const st = $derived(actions.stateFor(host.alias));
   const error = $derived(actions.visibleError(target));
   const errorText = $derived(
@@ -13,9 +17,10 @@
 </script>
 
 <div class="host-actions">
-  <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runFor(host, key)} />
+  <ActionBar {keys} busy={st.busy} {disabled} {detail} {buttonStyle} onRun={(key) => actions.runFor(host, key, opts)} />
 
-  {#if st.note}
+  <!-- Der Hinweis gehört dem Host, nicht den Ordnerzeilen darunter. -->
+  {#if st.note && path === undefined}
     <p class="note-warn">{st.note}</p>
   {/if}
 

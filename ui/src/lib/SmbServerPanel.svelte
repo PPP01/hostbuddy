@@ -4,11 +4,9 @@
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
+  import MountRow from './MountRow.svelte';
   import SmbIcon from './SmbIcon.svelte';
-  import FavoriteToggle from './parts/FavoriteToggle.svelte';
-  import PersistToggle from './parts/PersistToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
-  import MountLocation from './parts/MountLocation.svelte';
 
   let {
     host,
@@ -68,18 +66,15 @@
 </script>
 
 {#snippet shareRow(row)}
-  <li class="row">
-    <FavoriteToggle on={row.favorite} label={row.name} onToggle={() => actions.run(row.host.alias, 'pin', { pinned: !row.favorite })} />
-    <PersistToggle
-      on={row.host.persistent}
-      label={row.name}
-      onToggle={() => actions.run(row.host.alias, 'persist', { persistent: !row.host.persistent, mounted: row.host.mounted })}
-    />
-    <StatusDot mounted={row.mounted} />
-    <span class="name">{row.name}</span>
-    <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
-    <MountLocation target={mountTarget(row.host)} />
-  </li>
+  <MountRow
+    target={mountTarget(row.host)}
+    host={row.host}
+    {actions}
+    label={row.name}
+    {buttonStyle}
+    {disabled}
+    favorite={{ on: row.favorite, onToggle: () => actions.run(row.host.alias, 'pin', { pinned: !row.favorite }) }}
+  />
 {/snippet}
 
 <div class="panel">
@@ -231,34 +226,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
-  }
-
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.25rem 0.4rem;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-  }
-
-  .row :global(.host-actions) {
-    margin-left: auto;
-  }
-
-  .name {
-    flex: 1;
-    min-width: 8rem;
-    overflow-wrap: anywhere;
-  }
-
-  .row :global(.mount-location) {
-    flex-basis: 100%;
-    padding-left: 2rem;
-    font-size: 0.8rem;
-    color: var(--muted);
-    overflow-wrap: anywhere;
   }
 
   .small,
