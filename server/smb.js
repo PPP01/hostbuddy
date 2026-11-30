@@ -299,6 +299,9 @@ function hasForeignMount(text, mountpoint) {
   );
 }
 
+/** Standardpfad des privilegierten CIFS-Helfers. */
+export const DEFAULT_CIFS_HELPER = '/usr/local/sbin/ssm-cifs';
+
 /**
  * CIFS-Mount-Steuerung mit injizierbaren Abhängigkeiten.
  * `base` = ~/mnt (Symlinks), `mountRoot` = /run/ssm-cifs/mnt/<uid>.
@@ -309,7 +312,7 @@ export function createSmb(deps = {}) {
   const mountRoot = (deps.mountRoot ?? '').replace(/\/+$/, '');
   const readProcMounts = deps.readProcMounts ?? (() => fs.readFileSync('/proc/mounts', 'utf8'));
   const probe = deps.probe ?? defaultProbe;
-  const helperPath = deps.helper ?? '/usr/local/sbin/ssm-cifs';
+  const helperPath = deps.helper ?? DEFAULT_CIFS_HELPER;
 
   const { enqueue } = createKeyedQueue();
   const shareCache = new Map();

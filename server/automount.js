@@ -4,9 +4,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
 import { redactSecret } from './errors.js';
-import { createMounts, findMount } from './mounts.js';
+import { createBackends } from './backends.js';
+import { findMount } from './mounts.js';
 import { createSecrets } from './secrets.js';
-import { createSmb, defaultProbe } from './smb.js';
 import { run as defaultRun } from './run.js';
 import { findHost, parseSshConfig } from './sshconfig.js';
 import { entryKey, loadState } from './state.js';
@@ -161,22 +161,14 @@ export async function main() {
   const home = process.env.HOME || os.homedir();
   const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
   const sshConfigPath = path.join(home, '.ssh', 'config');
-  const mountsBase = path.join(home, 'mnt');
   const runtimeDir = process.env.XDG_RUNTIME_DIR;
 
-  const readProcMounts = procMountsReader();
+  const { mounts, smb } = createBackends({ home, run: defaultRun, readProcMounts: procMountsReader() });
   const deps = {
     loadState: () => loadState(statePath),
     loadHosts: () => parseSshConfig(sshConfigPath, { home }),
-    mounts: createMounts({ base: mountsBase, readProcMounts }),
-    smb: createSmb({
-      base: mountsBase,
-      mountRoot: process.env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${process.getuid()}`,
-      readProcMounts,
-      helper: process.env.SSM_CIFS_HELPER || '/usr/local/sbin/ssm-cifs',
-      run: defaultRun,
-      probe: process.env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe
-    }),
+    mounts,
+    smb,
     secrets: createSecrets(),
     notify: async (text) => {
       // Fehlt notify-send (spawnError ENOENT), bleibt es bei der Logzeile.

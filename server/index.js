@@ -8,13 +8,12 @@ import { createApp } from './api.js';
 import { createAutomountService } from './automountService.js';
 import { createLauncher } from './launch.js';
 import { acquireLock, createIdleWatcher } from './lifecycle.js';
-import { createMounts } from './mounts.js';
+import { createBackends } from './backends.js';
 import { procMountsReader } from './procmounts.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
 import { createSecrets } from './secrets.js';
-import { createSmb, defaultProbe } from './smb.js';
 import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
 import { createWorkspace } from './workspace.js';
@@ -77,7 +76,6 @@ export function main() {
   const sshDir = path.join(home, '.ssh');
   const sshConfigPath = path.join(sshDir, 'config');
   const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
-  const mountsBase = path.join(home, 'mnt');
   const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
   const automountService = createAutomountService({
     unitDir: path.join(home, '.config', 'systemd', 'user'),
@@ -149,17 +147,10 @@ export function main() {
     });
 
     const launcher = createLauncher();
-    const smb = createSmb({
-      base: mountsBase,
-      mountRoot: process.env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${process.getuid()}`,
-      readProcMounts: procMountsReader(),
-      helper: process.env.SSM_CIFS_HELPER || '/usr/local/sbin/ssm-cifs',
-      run: defaultRun,
-      probe: process.env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe
-    });
+    const { mounts, smb } = createBackends({ home, run: defaultRun, readProcMounts: procMountsReader() });
     appHandler = createApp({
       guard,
-      mounts: createMounts({ base: mountsBase, readProcMounts: procMountsReader() }),
+      mounts,
       secrets: createSecrets(),
       launcher,
       workspace: createWorkspace({ file: path.join(cacheDir, 'ssh-mounter.code-workspace'), launcher }),

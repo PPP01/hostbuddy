@@ -1,0 +1,71 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createBackends, DEFAULT_CIFS_HELPER } from '../server/backends.js';
+
+const SSHFS = (home) => `nas:/ ${home}/mnt/nas fuse.sshfs rw 0 0`;
+
+function tmpHome() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'backends-test-'));
+}
+
+describe('createBackends', () => {
+  it('verdrahtet SSH unter home/mnt und SMB unter SSM_CIFS_MOUNT_ROOT', () => {
+    const home = tmpHome();
+    fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
+    const procText = [SSHFS(home), '//srv/daten /x/srv/daten cifs rw 0 0'].join('\n');
+    const { mounts, smb, mountsBase } = createBackends({
+      home,
+      env: { SSM_CIFS_MOUNT_ROOT: '/x', SSM_CIFS_HELPER: '/h', SSM_SMB_PROBE: '0' },
+      uid: 1234,
+      run: async () => ({ code: 0, stdout: '', stderr: '' }),
+      readProcMounts: () => procText
+    });
+    assert.equal(mountsBase, path.join(home, 'mnt'));
+    assert.deepEqual(mounts.list().map((m) => m.alias), ['nas']);
+    assert.deepEqual(smb.list().map((m) => [m.host, m.share, m.mountpoint]), [['srv', 'daten', '/x/srv/daten']]);
+  });
+
+  it('übergibt den Helfer aus SSM_CIFS_HELPER an sudo', async () => {
+    const home = tmpHome();
+    fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
+    let mounted = false;
+    const calls = [];
+    const { smb } = createBackends({
+      home,
+      env: { SSM_CIFS_MOUNT_ROOT: '/x', SSM_CIFS_HELPER: '/h', SSM_SMB_PROBE: '0' },
+      uid: 1,
+      run: async (cmd, args) => {
+        calls.push([cmd, ...args]);
+        mounted = true;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      readProcMounts: () => (mounted ? '//srv/daten /x/srv/daten cifs rw 0 0' : '')
+    });
+    await smb.mount({ host: 'srv', share: 'daten' });
+    assert.deepEqual(calls, [['sudo', '-n', '/h', 'mount', 'srv', 'daten']]);
+  });
+
+  it('nimmt ohne env DEFAULT_CIFS_HELPER', async () => {
+    const home = tmpHome();
+    fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
+    let mounted = false;
+    const calls = [];
+    const { smb } = createBackends({
+      home,
+      env: { SSM_SMB_PROBE: '0' },
+      uid: 4711,
+      run: async (cmd, args) => {
+        calls.push([cmd, ...args]);
+        mounted = true;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      readProcMounts: () => (mounted ? '//srv/daten /run/ssm-cifs/mnt/4711/srv/daten cifs rw 0 0' : '')
+    });
+    const entry = await smb.mount({ host: 'srv', share: 'daten' });
+    assert.equal(entry.mountpoint, '/run/ssm-cifs/mnt/4711/srv/daten');
+    assert.deepEqual(calls, [['sudo', '-n', DEFAULT_CIFS_HELPER, 'mount', 'srv', 'daten']]);
+  });
+});
