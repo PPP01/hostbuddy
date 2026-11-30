@@ -7,6 +7,7 @@ import { makeTempHome } from './helpers.js';
 import { createGuard } from '../server/security.js';
 import { createApp } from '../server/api.js';
 import { createSmb } from '../server/smb.js';
+import { createMounts } from '../server/mounts.js';
 import { normalizeRemotePath } from '../server/paths.js';
 
 function makeHarness(overrides = {}) {
@@ -2402,6 +2403,93 @@ describe('Teilmounts (path)', () => {
       assert.equal(res.status, 400);
       res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'gibtsnicht', path: '/srv' }, persistent: true });
       assert.equal(res.status, 404);
+    });
+  });
+});
+
+describe('Routen über die Adapter', () => {
+  it('unbekannter SSH-Host: 404 mit code UNKNOWN_HOST auf allen Host-Routen', async () => {
+    const UNKNOWN = { error: 'Unbekannter Host.', code: 'UNKNOWN_HOST' };
+    await withHarness({}, async ({ h, post }) => {
+      const calls = [
+        ['/api/mount', { alias: 'gibtsnicht' }],
+        ['/api/open', { alias: 'gibtsnicht', kind: 'files' }],
+        ['/api/browse', { alias: 'gibtsnicht' }],
+        ['/api/favorites', { alias: 'gibtsnicht', path: '/x', favorite: true }],
+        ['/api/pinned', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, pinned: true }],
+        ['/api/persistent', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, persistent: true }],
+        ['/api/hosts/password', { alias: 'gibtsnicht', password: 'pw' }],
+        ['/api/hosts/password/delete', { alias: 'gibtsnicht' }]
+      ];
+      for (const [route, body] of calls) {
+        const res = await post(route, body);
+        assert.equal(res.status, 404, route);
+        assert.deepEqual(await res.json(), UNKNOWN, route);
+      }
+      assert.deepEqual(h.mountCalls, []);
+      assert.deepEqual(h.secretCalls, []);
+    });
+  });
+
+  // Echtes Backend mit Fake-Prozessen: Aushängen prüft nur Eingaben und /proc/mounts, nicht ~/.ssh/config.
+  function realMounts(home, runCalls) {
+    const base = path.join(home, 'mnt');
+    return createMounts({
+      base,
+      readProcMounts: () => `alt:/ ${base}/alt fuse.sshfs rw 0 0\n`,
+      mkdir: async () => {},
+      rmdir: async () => {},
+      run: async (cmd, args) => {
+        runCalls.push([cmd, ...args]);
+        return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+      }
+    });
+  }
+
+  it('/api/unmount hängt einen nicht konfigurierten, aber eingehängten Alias aus', async () => {
+    const runCalls = [];
+    const { home: mntHome, cleanup } = makeTempHome();
+    try {
+      await withHarness({ deps: { mounts: realMounts(mntHome, runCalls) } }, async ({ post }) => {
+        const res = await post('/api/unmount', { alias: 'alt' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true });
+        assert.deepEqual(runCalls, [['fusermount3', '-u', path.join(mntHome, 'mnt', 'alt')]]);
+
+        const missing = await post('/api/unmount', { alias: 'weg' });
+        assert.equal(missing.status, 409);
+        assert.equal((await missing.json()).code, 'NOT_MOUNTED');
+        assert.equal(runCalls.length, 1);
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('/api/unmount: ungültige Eingaben → 400 ohne Aushängen', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      for (const alias of [5, '', 'a/b', undefined]) {
+        const res = await post('/api/unmount', { alias });
+        assert.equal(res.status, 400, String(alias));
+        assert.equal((await res.json()).code, 'INVALID_ALIAS', String(alias));
+      }
+      const badPath = await post('/api/unmount', { alias: 'gibtsnicht', path: '../x' });
+      assert.equal(badPath.status, 400);
+      assert.equal((await badPath.json()).code, 'INVALID_PATH');
+      assert.deepEqual(h.mountCalls, []);
+    });
+  });
+
+  it('/api/smb/unmount ohne gespeicherten Server bleibt 200; ungültige Eingaben → 400', async () => {
+    await withHarness({ initialState: SMB_STATE({ smb: [] }) }, async ({ h, post }) => {
+      const res = await post('/api/smb/unmount', { host: 'nas', share: 'daten' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.smbCalls.filter((c) => c.fn === 'unmount'), [{ fn: 'unmount', host: 'nas', share: 'daten', lazy: false }]);
+
+      const bad = await post('/api/smb/unmount', { host: 'nas', share: '' });
+      assert.equal(bad.status, 400);
+      assert.deepEqual(await bad.json(), { error: 'Ungültiger Host oder Freigabename.', code: 'INVALID' });
+      assert.equal(h.smbCalls.filter((c) => c.fn === 'unmount').length, 1);
     });
   });
 });

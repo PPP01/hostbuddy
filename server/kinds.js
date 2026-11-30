@@ -22,6 +22,8 @@ const ssh = {
     ...(entry.path === undefined ? {} : { path: entry.path })
   }),
   isMounted: (host, entry, { mounts }) => findMount(mounts.list(), host.alias, entry.path) !== undefined,
+  /** Schlüssel des Passworts im Schlüsselbund (und seines Merkzeichens). */
+  secretKey: (host) => host.alias,
   resolveCreds: (host, body, state, secrets) => resolveStoredPassword('ssh', host.alias, body, state, secrets),
   mount(host, entry, creds, { mounts }) {
     const opts = {
@@ -42,6 +44,7 @@ const smb = {
   findTarget: (entry, { state }) => findSmbServer(state.smb ?? [], entry.host) ?? null,
   targetEntry: (server, entry) => ({ kind: KIND.SMB, host: server.host, share: entry.share }),
   isMounted: (server, entry, { smb: backend }) => findShare(backend.list(), server.host, entry.share) !== undefined,
+  secretKey: (server) => server.host,
   resolveCreds: (server, body, state, secrets) => resolveSmbCreds(server, body, state, secrets),
   mount: (server, entry, creds, { smb: backend }) =>
     backend.mount({ host: server.host, share: entry.share, user: creds.user, domain: creds.domain, password: creds.password }),

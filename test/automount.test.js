@@ -417,6 +417,32 @@ describe('runAutomount mit Ordner-Einträgen (Teilmounts)', () => {
     assert.equal(res.results[0].label, 'weg:/x');
   });
 
+  it('Ganz-Host- und Teilmount-Eintrag desselben Hosts sind unabhängig', async () => {
+    const persistent = [{ kind: 'ssh', alias: 'alpha' }, { kind: 'ssh', alias: 'alpha', path: '/opt/a' }];
+    const wholeMounted = makeEnv({
+      state: { persistent, passwords: [], smb: [] },
+      sshMounted: [{ alias: 'alpha', remotePath: '/', mountpoint: '/m/alpha', partial: false }]
+    });
+    const r1 = await runAutomount(wholeMounted.deps);
+    assert.deepEqual(r1.results.map((r) => [r.key, r.status]), [['ssh:alpha', 'skipped'], ['ssh:alpha:/opt/a', 'mounted']]);
+    assert.deepEqual(wholeMounted.mountCalls, [{ alias: 'alpha', opts: { path: '/opt/a' } }]);
+
+    const partMounted = makeEnv({
+      state: { persistent, passwords: [], smb: [] },
+      sshMounted: [{ alias: 'alpha', remotePath: '/opt/a', mountpoint: '/m/alpha.opt-a', partial: true }]
+    });
+    const r2 = await runAutomount(partMounted.deps);
+    assert.deepEqual(r2.results.map((r) => [r.key, r.status]), [['ssh:alpha', 'mounted'], ['ssh:alpha:/opt/a', 'skipped']]);
+    assert.deepEqual(partMounted.mountCalls, [{ alias: 'alpha', opts: undefined }]);
+  });
+
+  it('unbekannter Host heißt wie in der App »Unbekannter Host.«', async () => {
+    const env = makeEnv({ state: { persistent: [{ kind: 'ssh', alias: 'weg' }], passwords: [], smb: [] } });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.results[0].message, 'Unbekannter Host.');
+    assert.deepEqual(env.notifications, ['weg: Unbekannter Host.']);
+  });
+
   it('übergibt das Schlüsselbund-Passwort zusammen mit path', async () => {
     const env = makeEnv({
       state: { persistent: [{ kind: 'ssh', alias: 'passwort', path: '/opt/a' }], passwords: ['passwort'], smb: [] }

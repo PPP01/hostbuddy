@@ -96,6 +96,11 @@ for (const c of cases) {
   });
 }
 
+test('secretKey: Schlüsselbund-Schlüssel des Ziels in kanonischer Schreibweise', () => {
+  assert.equal(MOUNT_KINDS.ssh.secretKey(MOUNT_KINDS.ssh.findTarget({ kind: 'ssh', alias: 'FHEM' }, ctx)), 'Fhem');
+  assert.equal(MOUNT_KINDS.smb.secretKey(MOUNT_KINDS.smb.findTarget({ kind: 'smb', host: 'nas', share: 'x' }, ctx)), 'NAS');
+});
+
 test('ssh: Ganz-Host ist nicht eingehängt, wenn nur ein Teilmount existiert', () => {
   const k = MOUNT_KINDS.ssh;
   const entry = { kind: 'ssh', alias: 'pi' };

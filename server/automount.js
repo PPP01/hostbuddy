@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
 import { redactSecret } from './errors.js';
 import { createBackends } from './backends.js';
-import { findMount } from './mounts.js';
+import { MOUNT_KINDS } from './kinds.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
-import { findHost, parseSshConfig } from './sshconfig.js';
+import { parseSshConfig } from './sshconfig.js';
 import { entryKey, loadState } from './state.js';
 import { procMountsReader } from './procmounts.js';
 
@@ -93,45 +92,30 @@ export async function runAutomount(deps) {
   const results = [];
   let transientFailure = false;
 
+  const backends = { mounts, smb };
+  // Die SSH-Konfiguration wird je SSH-Eintrag gelesen (nicht für SMB) und im try, damit ein Lesefehler nur diesen
+  // Eintrag scheitern lässt.
+  const context = { state, get hosts() { return loadHosts().hosts; } };
+
   for (const entry of entries) {
     const key = entryKey(entry);
     // Nach der Frist sind gemeldete Einträge endgültig erledigt.
     if (deadline && notified.has(key)) continue;
-    const isSmb = entry.kind === 'smb';
-    const label = isSmb ? `${entry.host} / ${entry.share}` : entry.path ? `${entry.alias}:${entry.path}` : entry.alias;
+    const adapter = MOUNT_KINDS[entry.kind];
+    const label = adapter.label(entry);
     let password;
     let usedKeyringPassword = false;
     try {
-      let outcome;
-      if (isSmb) {
-        const server = (state.smb ?? []).find((s) => s.host.toLowerCase() === entry.host.toLowerCase());
-        if (!server) throw Object.assign(new Error('Unbekannter SMB-Server.'), { code: 'UNKNOWN_SERVER' });
-        const alreadyMounted = smb
-          .list()
-          .some((m) => m.host.toLowerCase() === entry.host.toLowerCase() && m.share.toLowerCase() === entry.share.toLowerCase());
-        if (alreadyMounted) {
-          outcome = 'skipped';
-        } else {
-          const creds = await resolveSmbCreds(server, {}, state, secrets);
-          password = creds.password;
-          usedKeyringPassword = creds.source === 'keyring';
-          await smb.mount({ host: entry.host, share: entry.share, user: creds.user, domain: creds.domain, password: creds.password });
-          outcome = 'mounted';
-        }
-      } else {
-        const host = findHost(loadHosts().hosts, entry.alias);
-        if (!host) throw Object.assign(new Error('Unbekannter Host-Alias.'), { code: 'UNKNOWN_HOST' });
-        const alreadyMounted = findMount(mounts.list(), entry.alias, entry.path) !== undefined;
-        if (alreadyMounted) {
-          outcome = 'skipped';
-        } else {
-          const resolved = await resolveStoredPassword('ssh', entry.alias, {}, state, secrets);
-          password = resolved.password;
-          usedKeyringPassword = resolved.source === 'keyring';
-          const mountOpts = { ...(password ? { password } : {}), ...(entry.path ? { path: entry.path } : {}) };
-          await mounts.mount(entry.alias, Object.keys(mountOpts).length > 0 ? mountOpts : undefined);
-          outcome = 'mounted';
-        }
+      const target = adapter.findTarget(entry, context);
+      if (!target) throw adapter.unknownError();
+      const canonical = adapter.targetEntry(target, entry);
+      let outcome = 'skipped';
+      if (!adapter.isMounted(target, canonical, backends)) {
+        const creds = await adapter.resolveCreds(target, {}, state, secrets);
+        password = creds.password;
+        usedKeyringPassword = creds.source === 'keyring';
+        await adapter.mount(target, canonical, creds, backends);
+        outcome = 'mounted';
       }
       results.push({ key, label, status: outcome });
       log(`${label}: ${outcome === 'mounted' ? 'eingehängt' : 'übersprungen'}`);
