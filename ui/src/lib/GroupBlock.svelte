@@ -30,11 +30,12 @@
     collapsed = next;
     pending++;
     chain = chain.then(async () => {
+      let failure = '';
       try {
         await api.setGroupCollapsed(name, next);
       } catch (err) {
         if (mine === latest) collapsed = previous;
-        onError(err.message || 'Zustand konnte nicht gespeichert werden.');
+        failure = err.message || 'Zustand konnte nicht gespeichert werden.';
       } finally {
         pending--;
       }
@@ -46,6 +47,8 @@
           // Ein fehlgeschlagenes Neuladen ist kein Fehler des Zuklappens.
         }
       }
+      // Erst neu laden, dann melden: onRefresh() leert sonst die Meldung wieder.
+      if (failure) onError(failure);
     });
   }
 

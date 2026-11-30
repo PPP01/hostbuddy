@@ -63,7 +63,7 @@
   const actions = createHostActions(api, () => refresh(), {
     askCodeMode,
     onLogin: (req) => (login = buildLoginRequest(req)),
-    findHost: (alias) => findEntry(view.groups, toEntries(smb, view.pinned, view.persistent), alias),
+    findHost: (alias) => findEntry(view.groups, smbHostEntries, alias),
     isConfigComplete: () => view.complete,
     onCodeOpenStarted: () => {
       codeStarts++;
@@ -75,8 +75,8 @@
     }
   });
 
-  const toEntries = (servers, pinned, persistent) => smbEntries(withPinnedShares(servers.map((s) => ({ ...s, shares: s.shares ?? [] })), pinned, persistent));
   const smbServers = $derived(withPinnedShares(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.pinned, view.persistent));
+  const smbHostEntries = $derived(smbEntries(smbServers));
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -101,7 +101,7 @@
       };
       keys = keysData;
       smb = smbData.servers ?? [];
-      if (selectedAlias && !findEntry(view.groups, toEntries(smb, view.pinned, view.persistent), selectedAlias)) selectedAlias = '';
+      if (selectedAlias && !findEntry(view.groups, smbHostEntries, selectedAlias)) selectedAlias = '';
       // Jedes Neuladen kommt hier vorbei: veraltete Aushänge-Fehler endgültig verwerfen.
       actions.discardStale();
       globalError = '';
@@ -220,7 +220,7 @@
         if (req.share) {
           note = (await api.smbMount(req.host, req.share, creds))?.note ?? '';
         } else {
-          await api.smbShares(req.host, creds);
+          note = (await api.smbShares(req.host, creds))?.note ?? '';
         }
       } else {
         // SSH-Authentifizierung

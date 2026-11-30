@@ -22,6 +22,7 @@
       const name = host.trim();
       await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim() });
       reset();
+      submitting = false;
       onClose();
       await onCreated(name);
     } catch (err) {

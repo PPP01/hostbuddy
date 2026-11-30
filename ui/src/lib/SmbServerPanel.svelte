@@ -38,22 +38,34 @@
   const server = $derived({ host: host.host, user: host.user, domain: host.domain });
 
   // Beim Auswählen nie ein Anmeldedialog: ein stilles Laden, bei fehlender Anmeldung nur ein Hinweis.
-  onMount(async () => {
+  onMount(() => {
     if (!browserOpen || sharesKnown || !onAutoLoad) return;
+    let alive = true;
+    loading = true;
+    (async () => {
+      try {
+        const result = await onAutoLoad(server);
+        if (!alive) return;
+        loginHint = result?.login === true;
+        loadError = result?.message ?? '';
+      } finally {
+        if (alive) loading = false;
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  });
+
+  async function reload() {
+    loginHint = false;
+    loadError = '';
     loading = true;
     try {
-      const result = await onAutoLoad(server);
-      loginHint = result?.login === true;
-      loadError = result?.message ?? '';
+      return await onLoad?.(server);
     } finally {
       loading = false;
     }
-  });
-
-  function reload() {
-    loginHint = false;
-    loadError = '';
-    return onLoad?.(server);
   }
 
   function toggleBrowser() {
