@@ -11,7 +11,8 @@ import {
   createSmb,
   buildSmbView,
   buildSmbHosts,
-  defaultProbe
+  defaultProbe,
+  foreignMountAt
 } from '../server/smb.js';
 
 // ---------------------------------------------------------------------------
@@ -47,6 +48,32 @@ async function rejectsWith(promise, code) {
 function symlinkExists(p) {
   try { fs.lstatSync(p); return true; } catch { return false; }
 }
+
+// ---------------------------------------------------------------------------
+// foreignMountAt
+// ---------------------------------------------------------------------------
+
+describe('foreignMountAt', () => {
+  const proc = [
+    'nas:/ /m/x fuse.sshfs rw 0 0',
+    'srv:/export /m/n nfs rw 0 0',
+    '//nas/a\\040b /r/nas/a\\040b cifs rw 0 0'
+  ].join('\n');
+
+  it('meldet einen Eintrag mit anderem Dateisystemtyp am genauen Pfad', () => {
+    assert.deepEqual(foreignMountAt(proc, '/m/n', 'fuse.sshfs'), { fstype: 'nfs', source: 'srv:/export' });
+    assert.deepEqual(foreignMountAt(proc, '/m/x', 'cifs'), { fstype: 'fuse.sshfs', source: 'nas:/' });
+  });
+
+  it('übergeht eigenen Dateisystemtyp, andere Pfade und dekodiert Oktal-Escapes', () => {
+    assert.equal(foreignMountAt(proc, '/m/x', 'fuse.sshfs'), null);
+    assert.equal(foreignMountAt(proc, '/m', 'cifs'), null);
+    assert.equal(foreignMountAt(proc, '/m/n/tief', 'cifs'), null);
+    assert.equal(foreignMountAt(proc, '/r/nas/a b', 'cifs'), null);
+    assert.deepEqual(foreignMountAt(proc, '/r/nas/a b', 'fuse.sshfs'), { fstype: 'cifs', source: '//nas/a b' });
+    assert.equal(foreignMountAt('', '/m/x', 'cifs'), null);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // parseCifsMounts
@@ -398,6 +425,23 @@ describe('createSmb.mount', () => {
         code: 'MOUNT_FAILED',
         message: 'Mountpunkt /r/nas/x wird bereits von fuse.sshfs (nas:/) belegt.'
       });
+      assert.equal(state.calls.length, 0);
+    } finally { cleanup(); }
+  });
+
+  it('meldet Fremdbelegung vor probe und Helfer', async () => {
+    let probes = 0;
+    const { smb, state, cleanup } = setup({
+      procMountsText: 'srv:/export /r/nas/x nfs rw 0 0\n',
+      probe: async () => { probes += 1; return true; }
+    });
+    try {
+      await assert.rejects(smb.mount({ host: 'nas', share: 'x' }), (e) => {
+        assert.equal(e.code, 'MOUNT_FAILED');
+        assert.equal(e.message, 'Mountpunkt /r/nas/x wird bereits von nfs (srv:/export) belegt.');
+        return true;
+      });
+      assert.equal(probes, 0);
       assert.equal(state.calls.length, 0);
     } finally { cleanup(); }
   });

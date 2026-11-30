@@ -6,7 +6,7 @@ import { createKeyedQueue } from './queue.js';
 import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 import { runFailure } from './runFailure.js';
-import { mountWith, unmountWith } from './mountFlow.js';
+import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
 
 // SMB-Freigaben über CIFS-Kernel-Mounts: Validierung, Parsing, Symlinks.
 // Host-, Freigaben- und Zugangsdatennamen gelangen in Befehle und Pfade –
@@ -196,6 +196,12 @@ export function validateCreds({ user, domain, password } = {}) {
   return null;
 }
 
+/** Liefert den Eintrag am genauen Pfad `mountpoint`, dessen Dateisystemtyp nicht `fstype` ist, sonst null. */
+export function foreignMountAt(procText, mountpoint, fstype) {
+  const entry = procMountEntries(procText).find((e) => e.mountpoint === mountpoint && e.fstype !== fstype);
+  return entry ? { fstype: entry.fstype, source: entry.source } : null;
+}
+
 /** Einheitlicher Schlüssel für Server/Freigabe-Kombination. */
 const entryKey = (host, share) => `${host.toLowerCase()}/${share.toLowerCase()}`;
 
@@ -335,10 +341,10 @@ export function createSmb(deps = {}) {
       key: entryKey(host, share),
       findMounted: () => findMounted(host, share),
       mountpoint: async () => `${mountRoot}/${host}/${share}`,
-      fstype: 'cifs',
-      readProcMounts,
-      // Erreichbarkeit prüfen
-      before: async () => {
+      // Fremdbelegung des festen Mountpunkts, danach Erreichbarkeit prüfen
+      before: async (mountpoint) => {
+        const foreign = foreignMountAt(readProcMounts(), mountpoint, 'cifs');
+        if (foreign) throw occupiedError(mountpoint, foreign);
         if (!(await probe(host))) throw unreachableError(host);
       },
       exec: () => runFn('sudo', ['-n', helperPath, 'mount', host, share], { input, timeoutMs: 25000, env: { LC_ALL: 'C' } }),
@@ -355,11 +361,10 @@ export function createSmb(deps = {}) {
     return unmountWith({
       queue,
       key: entryKey(host, share),
-      lazy,
       findMounted: () => findMounted(host, share),
       notMountedMessage: `Freigabe ${share} auf ${host} ist nicht eingehängt.`,
-      exec: (_target, lazyFlag, runOpts) =>
-        runFn('sudo', ['-n', helperPath, 'umount', host, share, ...(lazyFlag ? ['--lazy'] : [])], runOpts),
+      exec: (_target, runOpts) =>
+        runFn('sudo', ['-n', helperPath, 'umount', host, share, ...(lazy ? ['--lazy'] : [])], runOpts),
       rules: [helperDenied],
       failure: { ...HELPER_TOOL, fallback: 'Aushängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung beim Aushängen.' },
       // Symlink-Abgleich (entfernt den verwaisten Link)

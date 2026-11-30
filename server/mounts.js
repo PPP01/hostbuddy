@@ -179,9 +179,8 @@ export function createMounts(deps) {
       queue,
       key: alias,
       findMounted: () => findMount(list(), alias, partialPath),
+      // Belegte Mountpunkte meldet bzw. umgeht mountpointFor.
       mountpoint: () => mountpointFor(alias, partialPath),
-      fstype: 'fuse.sshfs',
-      readProcMounts,
       before: mkdir,
       exec: (mountpoint) => runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts),
       rules: sshfsRules({ alias, hasPassword }),
@@ -205,12 +204,11 @@ export function createMounts(deps) {
     return unmountWith({
       queue,
       key: alias,
-      lazy: opts.lazy,
       findMounted: () => findMount(list(), alias, partialPath),
       notMountedMessage: partialPath === undefined
         ? `Host "${alias}" ist nicht eingehängt.`
         : `Ordner "${partialPath}" von "${alias}" ist nicht eingehängt.`,
-      exec: (current, lazy, runOpts) => runFn('fusermount3', [lazy ? '-uz' : '-u', current.mountpoint], runOpts),
+      exec: (current, runOpts) => runFn('fusermount3', [opts.lazy ? '-uz' : '-u', current.mountpoint], runOpts),
       failure: {
         tool: 'fusermount3',
         missingHint: 'Paket fuse3 installieren',

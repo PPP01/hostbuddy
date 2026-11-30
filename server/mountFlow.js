@@ -1,5 +1,4 @@
 import { makeCodedError } from './errors.js';
-import { procMountEntries } from './procmounts.js';
 import { runFailure } from './runFailure.js';
 
 // Gemeinsamer Ablauf für Einhängen und Aushängen aller Mount-Arten (SSH, SMB). Was je Art variiert – Mountpunkt,
@@ -10,12 +9,6 @@ const UNMOUNT_TIMEOUT_MS = 15000;
 
 /** Gemeinsame BUSY-Erkennung fürs Aushängen (umount, fusermount3 und Kernel-Meldung). */
 const BUSY_RE = /target is busy|device or resource busy|\bbusy\b/i;
-
-/** Liefert den Eintrag am genauen Pfad `mountpoint`, dessen Dateisystemtyp nicht `fstype` ist, sonst null. */
-export function foreignMountAt(procText, mountpoint, fstype) {
-  const entry = procMountEntries(procText).find((e) => e.mountpoint === mountpoint && e.fstype !== fstype);
-  return entry ? { fstype: entry.fstype, source: entry.source } : null;
-}
 
 /** MOUNT_FAILED für einen Mountpunkt, den ein fremder Eintrag aus /proc/mounts belegt. */
 export function occupiedError(mountpoint, { fstype, source }) {
@@ -32,12 +25,13 @@ function firstError(rules, res, failure) {
 }
 
 /**
- * Hängt ein: Warteschlange → bereits eingehängt? → Mountpunkt → Fremdbelegung → before → exec → bei Zeitüberschreitung
- * erneut nachsehen → Regeln der Art → runFailure → bei Erfolg Eintrag aus /proc/mounts.
- * spec: { queue, key, findMounted(), mountpoint(), fstype, readProcMounts(), before?(mountpoint), exec(mountpoint),
+ * Hängt ein: Warteschlange → bereits eingehängt? → Mountpunkt → before → exec → bei Zeitüberschreitung erneut
+ * nachsehen → Regeln der Art → runFailure → bei Erfolg Eintrag aus /proc/mounts.
+ * spec: { queue, key, findMounted(), mountpoint(), before?(mountpoint), exec(mountpoint),
  *   rules?: Array<(res, failure) => Error|null>, failure: runFailure-Optionen, cleanup?(mountpoint) }.
+ * Ein belegter Mountpunkt ist Sache der Art (mountpoint bzw. before), ebenso alle Eingaben von exec.
  * Die Regeln sehen nur fehlgeschlagene Ergebnisse, zusammen mit der allgemeinen Auswertung durch runFailure.
- * cleanup läuft bei jedem Fehler ab exec genau einmal; Fehler davor (Fremdbelegung, before) räumen nichts auf.
+ * cleanup läuft bei jedem Fehler ab exec genau einmal; Fehler davor (mountpoint, before) räumen nichts auf.
  */
 export function mountWith(spec) {
   return spec.queue.enqueue(spec.key, async () => {
@@ -45,8 +39,6 @@ export function mountWith(spec) {
     if (existing) return existing;
 
     const mountpoint = await spec.mountpoint();
-    const foreign = foreignMountAt(spec.readProcMounts(), mountpoint, spec.fstype);
-    if (foreign) throw occupiedError(mountpoint, foreign);
     await spec.before?.(mountpoint);
 
     try {
@@ -69,15 +61,16 @@ export function mountWith(spec) {
 /**
  * Hängt aus: Warteschlange → eingehängt? (sonst NOT_MOUNTED) → exec mit gemeinsamem Timeout → TIMEOUT → BUSY →
  * Regeln der Art → runFailure → after.
- * spec: { queue, key, lazy, findMounted(), notMountedMessage, exec(target, lazy, runOpts),
+ * spec: { queue, key, findMounted(), notMountedMessage, exec(target, runOpts),
  *   rules?: Array<(res, failure) => Error|null>, failure: runFailure-Optionen, after?(target) }.
+ * Ob träge ausgehängt wird (lazy), weiß nur exec der Art.
  */
 export function unmountWith(spec) {
   return spec.queue.enqueue(spec.key, async () => {
     const target = spec.findMounted();
     if (!target) throw makeCodedError('NOT_MOUNTED', spec.notMountedMessage);
 
-    const res = await spec.exec(target, Boolean(spec.lazy), { timeoutMs: UNMOUNT_TIMEOUT_MS, env: { LC_ALL: 'C' } });
+    const res = await spec.exec(target, { timeoutMs: UNMOUNT_TIMEOUT_MS, env: { LC_ALL: 'C' } });
     const failure = runFailure(res, spec.failure);
     if (failure?.code === 'TIMEOUT') throw failure;
     // BUSY nur bei fehlgeschlagenem Aushängen; die Meldung ist der Werkzeugtext.

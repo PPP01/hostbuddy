@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeCodedError } from '../server/errors.js';
 import { createKeyedQueue } from '../server/queue.js';
-import { foreignMountAt, mountWith, unmountWith } from '../server/mountFlow.js';
+import { mountWith, unmountWith } from '../server/mountFlow.js';
 
 const res = (over = {}) => ({ code: 0, signal: null, stdout: '', stderr: '', timedOut: false, ...over });
 
@@ -19,7 +19,7 @@ const MOUNTED = { name: 'x', mountpoint: '/m/x' };
  * Gefälschtes Backend für mountWith: protokolliert jeden Schritt. `mountedAfterExec` legt fest, ob findMounted nach
  * exec einen Eintrag liefert (wie ein /proc/mounts, das der Prozess fortschreibt).
  */
-function mountBackend({ result = res(), mountedBefore = false, mountedAfterExec = true, proc = '', rules = [], before } = {}) {
+function mountBackend({ result = res(), mountedBefore = false, mountedAfterExec = true, rules = [], before } = {}) {
   const log = [];
   let execDone = false;
   const spec = {
@@ -33,8 +33,6 @@ function mountBackend({ result = res(), mountedBefore = false, mountedAfterExec 
       log.push('mountpoint');
       return '/m/x';
     },
-    fstype: 'fuse.sshfs',
-    readProcMounts: () => proc,
     before: async (mp) => {
       log.push(`before ${mp}`);
       if (before) await before();
@@ -55,28 +53,6 @@ function mountBackend({ result = res(), mountedBefore = false, mountedAfterExec 
 
 const cleanups = (log) => log.filter((s) => s.startsWith('cleanup'));
 
-describe('foreignMountAt', () => {
-  const proc = [
-    'nas:/ /m/x fuse.sshfs rw 0 0',
-    'srv:/export /m/n nfs rw 0 0',
-    '//nas/a\\040b /r/nas/a\\040b cifs rw 0 0'
-  ].join('\n');
-
-  it('meldet einen Eintrag mit anderem Dateisystemtyp am genauen Pfad', () => {
-    assert.deepEqual(foreignMountAt(proc, '/m/n', 'fuse.sshfs'), { fstype: 'nfs', source: 'srv:/export' });
-    assert.deepEqual(foreignMountAt(proc, '/m/x', 'cifs'), { fstype: 'fuse.sshfs', source: 'nas:/' });
-  });
-
-  it('übergeht eigenen Dateisystemtyp, andere Pfade und dekodiert Oktal-Escapes', () => {
-    assert.equal(foreignMountAt(proc, '/m/x', 'fuse.sshfs'), null);
-    assert.equal(foreignMountAt(proc, '/m', 'cifs'), null);
-    assert.equal(foreignMountAt(proc, '/m/n/tief', 'cifs'), null);
-    assert.equal(foreignMountAt(proc, '/r/nas/a b', 'cifs'), null);
-    assert.deepEqual(foreignMountAt(proc, '/r/nas/a b', 'fuse.sshfs'), { fstype: 'cifs', source: '//nas/a b' });
-    assert.equal(foreignMountAt('', '/m/x', 'cifs'), null);
-  });
-});
-
 describe('mountWith', () => {
   it('durchläuft die Schritte in fester Reihenfolge und liefert den neuen Eintrag', async () => {
     const { spec, log } = mountBackend();
@@ -89,16 +65,6 @@ describe('mountWith', () => {
     const { spec, log } = mountBackend({ mountedBefore: true });
     assert.equal(await mountWith(spec), MOUNTED);
     assert.deepEqual(log, ['findMounted']);
-  });
-
-  it('meldet Fremdbelegung vor before und exec, ohne aufzuräumen', async () => {
-    const { spec, log } = mountBackend({ proc: 'srv:/export /m/x nfs rw 0 0\n' });
-    await assert.rejects(mountWith(spec), (e) => {
-      assert.equal(e.code, 'MOUNT_FAILED');
-      assert.equal(e.message, 'Mountpunkt /m/x wird bereits von nfs (srv:/export) belegt.');
-      return true;
-    });
-    assert.deepEqual(log, ['findMounted', 'mountpoint']);
   });
 
   it('bricht ab, wenn before scheitert, ohne exec und ohne cleanup', async () => {
@@ -210,14 +176,13 @@ function unmountBackend({ result = res(), mounted = true, rules } = {}) {
   const spec = {
     queue: createKeyedQueue(),
     key: 'x',
-    lazy: false,
     findMounted: () => {
       log.push('findMounted');
       return mounted ? target : undefined;
     },
     notMountedMessage: 'x ist nicht eingehängt.',
-    exec: async (t, lazy, runOpts) => {
-      log.push({ exec: t.mountpoint, lazy, runOpts });
+    exec: async (t, runOpts) => {
+      log.push({ exec: t.mountpoint, runOpts });
       return result;
     },
     rules,
@@ -230,13 +195,12 @@ function unmountBackend({ result = res(), mounted = true, rules } = {}) {
 }
 
 describe('unmountWith', () => {
-  it('ruft exec mit Ziel, lazy und gemeinsamen 15000 ms auf und danach after', async () => {
+  it('ruft exec mit Ziel und gemeinsamen 15000 ms auf und danach after', async () => {
     const { spec, log } = unmountBackend();
-    spec.lazy = true;
     await unmountWith(spec);
     assert.deepEqual(log, [
       'findMounted',
-      { exec: '/m/x', lazy: true, runOpts: { timeoutMs: 15000, env: { LC_ALL: 'C' } } },
+      { exec: '/m/x', runOpts: { timeoutMs: 15000, env: { LC_ALL: 'C' } } },
       'after /m/x'
     ]);
   });
