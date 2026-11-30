@@ -55,11 +55,11 @@ export function partialMountName(alias, remotePath) {
   return `${alias}.${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
 }
 
-/** Sucht den Ganz-Host-Mount (path === undefined; »/« wird toleriert) oder den Teilmount mit genau diesem Pfad. */
+/** Sucht den Ganz-Host-Mount (path === undefined) oder den Teilmount mit genau diesem Pfad. */
 export function findMount(list, alias, path) {
   const lower = alias.toLowerCase();
   return list.find(
-    (m) => m.alias.toLowerCase() === lower && (path === undefined || path === '/' ? !m.partial : m.partial === true && m.remotePath === path)
+    (m) => m.alias.toLowerCase() === lower && (path === undefined ? !m.partial : m.partial === true && m.remotePath === path)
   );
 }
 

@@ -96,7 +96,7 @@ describe('Teilmounts: Zuordnung und Hilfsfunktionen', () => {
   it('findMount unterscheidet Ganz-Host und Teilmount', () => {
     const list = [part, whole];
     assert.equal(findMount(list, 'FHEM'), whole);
-    assert.equal(findMount(list, 'fhem', '/'), whole);
+    assert.equal(findMount(list, 'fhem', undefined), whole);
     assert.equal(findMount(list, 'fhem', '/opt/fhem'), part);
     assert.equal(findMount(list, 'fhem', '/etc'), undefined);
     assert.equal(findMount([part], 'fhem'), undefined);
