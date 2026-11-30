@@ -65,6 +65,11 @@
     if (open) dialogEl?.focus();
   });
 
+  // Beim Öffnen keinen alten Fehlertext zeigen.
+  $effect(() => {
+    if (open) error = '';
+  });
+
   async function change(key, value) {
     if (busy || shown[key] === value) return;
     busy = true;

@@ -18,18 +18,25 @@
     item.onSelect();
   }
 
-  // Klick oder Rechtsklick daneben (pointerdown, auch wenn ein anderes Menü übernimmt): schließen, Fokus bleibt, wo er ist.
-  function onWindowClick(e) {
-    if (open && root && !root.contains(e.target)) open = false;
-  }
-
-  // Escape, wenn der Fokus noch auf dem Auslöser liegt (im Menü fängt MenuList es ab).
-  function onWindowKeydown(e) {
-    if (open && e.key === 'Escape') closeAndFocus();
-  }
+  // Fenster-Listener nur, solange das Menü offen ist. Klick oder Rechtsklick daneben (pointerdown,
+  // auch wenn ein anderes Menü übernimmt): schließen, Fokus bleibt, wo er ist. Escape, wenn der
+  // Fokus noch auf dem Auslöser liegt (im Menü fängt MenuList es ab).
+  $effect(() => {
+    if (!open) return;
+    const onOutside = (e) => {
+      if (root && !root.contains(e.target)) open = false;
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeAndFocus();
+    };
+    window.addEventListener('pointerdown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  });
 </script>
-
-<svelte:window onclick={onWindowClick} onpointerdown={onWindowClick} onkeydown={onWindowKeydown} />
 
 <div class="popup" bind:this={root}>
   <button

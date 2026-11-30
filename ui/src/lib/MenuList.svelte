@@ -65,7 +65,8 @@
       <li role="none">
         <button
           type="button"
-          role="menuitem"
+          role={item.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+          aria-checked={item.checked !== undefined ? !!item.checked : undefined}
           disabled={item.disabled}
           onclick={() => !item.disabled && onPick?.(item)}
         >

@@ -17,7 +17,9 @@
   aria-label={decorative ? undefined : 'SMB-Freigabe'}
   aria-hidden={decorative ? 'true' : undefined}
 >
-  <title>SMB-Freigabe</title>
+  {#if !decorative}
+    <title>SMB-Freigabe</title>
+  {/if}
   <!-- Ordner: Lasche oben links (Oberkante y 2.5, 45°-Schräge bis zum Körper bei y 6.5), Körper bis y 16.5 -->
   <path d="M2.5 15V4A1.5 1.5 0 0 1 4 2.5H7L11 6.5H20A1.5 1.5 0 0 1 21.5 8V15A1.5 1.5 0 0 1 20 16.5H4A1.5 1.5 0 0 1 2.5 15Z" />
   <!-- Steg von der Ordnerunterkante zum Verbinder; der Verbinder sitzt mittig auf der Linie (y 22.5), die Linie läuft links und rechts hinein -->
