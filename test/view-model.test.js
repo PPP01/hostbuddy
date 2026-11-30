@@ -47,6 +47,7 @@ import {
   TABS,
   initialTab,
   targetMenuItems,
+  configLocked,
   favoriteAction,
   persistAction,
   rowTarget
@@ -722,6 +723,33 @@ describe('targetMenuItems', () => {
     assert.equal(persistAction(mountTarget(server)), null);
     const share = smbShareHost({ host: 'nas', favorites: [] }, 'Filme');
     assert.deepEqual(favoriteAction(mountTarget(share)), ['pin', { pinned: true }]);
+  });
+
+  it('unvollständige SSH-Konfiguration (disabled): Stern und Anker von SSH-Zielen gesperrt, sonst nichts', () => {
+    const lockedLabels = (items) => items.filter((i) => i.disabled).map((i) => i.label);
+    const fhem = { alias: 'fhem', mounted: true, favorites: ['/srv'], mounts: [], persistentPaths: [] };
+    const share = smbShareHost({ host: 'nas', favorites: ['Filme'] }, 'Filme', { name: 'Filme', mounted: true });
+    const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: true };
+    const locked = ['★ Als Favorit setzen', '⚓ Dauerhaft einhängen'];
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem), () => {}, { disabled: true })), locked);
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem, '/srv'), () => {}, { disabled: true })), [
+      '★ Als Favorit entfernen', '⚓ Dauerhaft einhängen'
+    ]);
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem, '/'), () => {}, { disabled: true })), locked);
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(share), () => {}, { disabled: true })), []);
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(server), () => {}, { disabled: true })), []);
+    // Vollständige Konfiguration: kein Eintrag trägt disabled (Menüs wie bisher).
+    assert.ok(targetMenuItems(mountTarget(fhem), () => {}).every((i) => !('disabled' in i)));
+  });
+
+  it('configLocked: nur bei unvollständiger Konfiguration und nur für SSH-Ziele', () => {
+    const fhem = { alias: 'fhem', mounted: false, favorites: [], mounts: [] };
+    const share = smbShareHost({ host: 'nas' }, 'Filme');
+    assert.equal(configLocked(mountTarget(fhem), true), true);
+    assert.equal(configLocked(mountTarget(fhem, '/opt'), true), true);
+    assert.equal(configLocked(mountTarget(fhem), false), false);
+    assert.equal(configLocked(mountTarget(share), true), false);
+    assert.equal(configLocked(mountTarget({ kind: 'smb-server', alias: 'smb:nas', host: 'nas' }), true), false);
   });
 
   it('SMB-Server: nur Passwort, weder Stern noch Anker', () => {

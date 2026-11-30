@@ -17,7 +17,12 @@ function withoutRootPath(action, opts) {
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
 // `findHost(alias)` liefert den aktuellen Eintrag (Host, Freigabe oder Server); daran misst sich, ob ein
 // fehlgeschlagenes Aushängen noch gilt, und »Passwort…« holt sich dort Benutzer und Domain.
-export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost } = {}) {
+// `isConfigComplete()` sagt, ob die SSH-Konfiguration vollständig gelesen wurde (ohne Angabe: ja).
+export function createHostActions(
+  api,
+  onRefresh,
+  { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost, isConfigComplete } = {}
+) {
   const states = $state({});
 
   function stateFor(alias) {
@@ -183,9 +188,11 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     return run(target.alias, action, withPath(target.path, opts));
   }
 
-  // Kontextmenü eines Ziels; jede Aktion läuft über runAt. `extra`: weitere Menüpunkte.
+  // Kontextmenü eines Ziels; jede Aktion läuft über runAt. `extra`: weitere Menüpunkte. Ist die
+  // SSH-Konfiguration unvollständig, sperrt targetMenuItems Stern und Anker von SSH-Zielen (configLocked).
   function menuFor(target, extra = []) {
-    return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra });
+    const disabled = !(isConfigComplete?.() ?? true);
+    return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled });
   }
 
   return { stateFor, visibleError, discardStale, run, runAt, menuFor };

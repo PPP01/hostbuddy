@@ -1,5 +1,5 @@
 <script>
-  import { persistAction } from './viewModel.js';
+  import { configLocked, persistAction } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
@@ -8,7 +8,8 @@
   import MountLocation from './parts/MountLocation.svelte';
 
   // Eine Zeile für Favoriten-Ordner (auch »/«) und SMB-Freigaben; Aktionen laufen am target.
-  // favorite: { on, removeOnly, onToggle }.
+  // favorite: { on, removeOnly, onToggle }. disabled (SSH-Konfiguration unvollständig) sperrt nur Stern und Anker
+  // eines SSH-Ziels (configLocked); die Knöpfe bleiben bedienbar.
   let {
     target,
     actions,
@@ -19,21 +20,22 @@
     mono = false
   } = $props();
 
+  const locked = $derived(configLocked(target, disabled));
 </script>
 
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <li class="row" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-  <FavoriteToggle on={favorite.on} {label} {disabled} removeOnly={favorite.removeOnly} onToggle={favorite.onToggle} />
+  <FavoriteToggle on={favorite.on} {label} disabled={locked} removeOnly={favorite.removeOnly} onToggle={favorite.onToggle} />
   <PersistToggle
     on={target.persistent}
     {label}
-    {disabled}
+    disabled={locked}
     onToggle={() => actions.runAt(target, ...persistAction(target))}
   />
   <StatusDot mounted={target.mounted} />
   {#if mono}<code class="name">{label}</code>{:else}<span class="name">{label}</span>{/if}
-  <HostActions {target} {actions} {buttonStyle} {disabled} detail={label} />
+  <HostActions {target} {actions} {buttonStyle} detail={label} />
   <MountLocation {target} />
 </li>
 

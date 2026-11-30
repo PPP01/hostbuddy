@@ -64,14 +64,27 @@ export function persistAction(target) {
   return target.canPersist ? ['persist', { persistent: !target.persistent, mounted: target.mounted }] : null;
 }
 
+// Sind Stern und Anker eines Ziels gesperrt? `disabled` heißt: die SSH-Konfiguration wurde nicht vollständig
+// gelesen (`!view.complete`). Dann lehnt der Server nur Zustandsänderungen an SSH-Zielen ab; Aktionsknöpfe
+// (Ein-/Aushängen, Öffnen, Wiederholen) und alles an SMB-Zielen bleiben bedienbar.
+export function configLocked(target, disabled) {
+  return Boolean(disabled) && target.needsCompleteConfig === true;
+}
+
 // Kontextmenü eines Ziels: seine Aktionen, der Stern und der Anker, danach `extra` (z. B. »Aus Verlauf
-// entfernen«). `run(key, opts?)` führt die Aktion für das Ziel aus.
-export function targetMenuItems(target, run, { extra = [] } = {}) {
+// entfernen«). `run(key, opts?)` führt die Aktion für das Ziel aus; `disabled` wie bei configLocked.
+export function targetMenuItems(target, run, { extra = [], disabled = false } = {}) {
+  const lock = configLocked(target, disabled) ? { disabled: true } : {};
   const fav = favoriteAction(target);
-  const star = fav && { label: target.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => run(...fav) };
+  const star = fav && {
+    label: target.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen',
+    ...lock,
+    onSelect: () => run(...fav)
+  };
   const persist = persistAction(target);
   const anchor = persist && {
     label: target.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen',
+    ...lock,
     onSelect: () => run(...persist)
   };
   return [...actionMenuItems(target.actions, run), star, anchor, ...extra].filter(Boolean);

@@ -2,7 +2,7 @@
   import ActionBar from './parts/ActionBar.svelte';
 
   // Knöpfe, Hinweis und Fehler eines Ziels (Eintrag oder Ordner, auch »/«).
-  let { target, actions, buttonStyle = 'both', detail = '', disabled = false } = $props();
+  let { target, actions, buttonStyle = 'both', detail = '' } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
   const error = $derived(actions.visibleError(target));
@@ -14,7 +14,7 @@
 </script>
 
 <div class="host-actions">
-  <ActionBar keys={target.actions} busy={st.busy} {disabled} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
+  <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
 
   <!-- Der Hinweis gehört dem Host, nicht den Ordnerzeilen darunter. -->
   {#if st.note && target.path === undefined}
@@ -26,11 +26,11 @@
       <span title={error.text}>{errorText}</span>
       {#if st.failedAction}
         <div class="retry">
-          <button type="button" class="btn" disabled={disabled || st.busy} onclick={() => actions.run(target.alias, 'unmount', retryOpts)}>
+          <button type="button" class="btn" disabled={st.busy} onclick={() => actions.run(target.alias, 'unmount', retryOpts)}>
             ↻ Erneut versuchen
           </button>
           {#if error.code === 'BUSY' || error.code === 'TIMEOUT'}
-            <button type="button" class="btn danger" disabled={disabled || st.busy} onclick={() => actions.run(target.alias, 'lazyUnmount', retryOpts)}>
+            <button type="button" class="btn danger" disabled={st.busy} onclick={() => actions.run(target.alias, 'lazyUnmount', retryOpts)}>
               Trotzdem lösen
             </button>
             <span class="hint">Der Ordner wird sofort getrennt, offene Dateien können Daten verlieren.</span>

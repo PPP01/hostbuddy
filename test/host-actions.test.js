@@ -318,6 +318,23 @@ describe('createHostActions mit path (Teilmounts)', () => {
     ]);
   });
 
+  it('menuFor sperrt bei unvollständiger SSH-Konfiguration nur Stern und Anker von SSH-Zielen', () => {
+    let complete = false;
+    const ha = createHostActions(makePathApi(), () => Promise.resolve(), { isConfigComplete: () => complete });
+    const fhem = { alias: 'fhem', mounted: false, favorites: [], mounts: [], persistentPaths: [] };
+    const share = { kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false };
+    const lockedLabels = (items) => items.filter((i) => i.disabled).map((i) => i.label);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['★ Als Favorit setzen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['★ Als Favorit setzen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(share))), []);
+    // Gelesen wird beim Öffnen des Menüs, nicht beim Anlegen der Aktionen.
+    complete = true;
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), []);
+    // Ohne isConfigComplete gilt die Konfiguration als vollständig.
+    const plain = createHostActions(makePathApi(), () => Promise.resolve());
+    assert.deepEqual(lockedLabels(plain.menuFor(mountTarget(fhem))), []);
+  });
+
   it('fehlende Anmeldung beim Einhängen eines Ordners öffnet den Dialog mit path', async () => {
     const api = makePathApi();
     api.mount = () => Promise.reject(Object.assign(new Error('Anmeldung erforderlich.'), { code: 'AUTH_REQUIRED' }));

@@ -25,12 +25,15 @@ export function kindOf(host) {
 const kindEntry = (entry) => Object.freeze(entry);
 
 // Je Art: Aktionen zum Zustand, Favorit (Anheften) und Anker erlaubt, Icon, Anzeigename ohne Umgebung.
+// needsCompleteConfig: Stern und Anker ändern den Zustand über Routen, die bei unvollständig gelesener
+// SSH-Konfiguration ablehnen (/api/pinned, /api/persistent, /api/favorites für SSH).
 export const KIND_TABLE = Object.freeze({
   [KIND.SSH]: kindEntry({
     actions: (t) =>
       t.mounted ? ['code', 'files', 'remote', 'terminal', 'unmount', 'password'] : ['remote', 'terminal', 'mount', 'password'],
     canPin: true,
     canPersist: true,
+    needsCompleteConfig: true,
     icon: null,
     label: (host) => host.alias
   }),
@@ -38,6 +41,7 @@ export const KIND_TABLE = Object.freeze({
     actions: (t) => [...(t.mounted || t.covered ? ['code', 'files'] : []), 'remote', 'terminal', t.mounted ? 'unmount' : 'mount'],
     canPin: false,
     canPersist: true,
+    needsCompleteConfig: true,
     icon: null,
     label: (host, path) => `${host.alias} / ${path}`
   }),
@@ -45,6 +49,7 @@ export const KIND_TABLE = Object.freeze({
     actions: (t) => (t.mounted ? ['code', 'files', 'unmount'] : ['mount']),
     canPin: true,
     canPersist: true,
+    needsCompleteConfig: false,
     icon: 'smb',
     label: (host) => `${host.host} / ${host.share}`
   }),
@@ -52,6 +57,7 @@ export const KIND_TABLE = Object.freeze({
     actions: () => ['password'],
     canPin: false,
     canPersist: false,
+    needsCompleteConfig: false,
     icon: 'smb',
     label: (host) => host.host
   })
@@ -111,7 +117,8 @@ export function mountTarget(host, path) {
     endpoint: endpointLabel(host),
     ...(folderPath === undefined ? ownState(host) : folderState(host, folderPath)),
     canPin: entry.canPin,
-    canPersist: entry.canPersist
+    canPersist: entry.canPersist,
+    needsCompleteConfig: entry.needsCompleteConfig
   };
   const actions = entry.actions(target);
   // toggle: Ein- oder Aushängen, wo die Art es kennt (der SMB-Server nicht).

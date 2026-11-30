@@ -161,6 +161,14 @@ describe('Zustand, Ort und Fähigkeiten', () => {
     assert.deepEqual(caps(mountTarget(nasServer)), ['smb-server', 'smb', false, false]);
   });
 
+  it('needsCompleteConfig: Stern und Anker von SSH-Zielen brauchen die vollständige SSH-Konfiguration', () => {
+    assert.equal(mountTarget(fhem).needsCompleteConfig, true);
+    assert.equal(mountTarget(fhem, '/opt/fhem').needsCompleteConfig, true);
+    assert.equal(mountTarget(fhem, '/').needsCompleteConfig, true);
+    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).needsCompleteConfig, false);
+    assert.equal(mountTarget(nasServer).needsCompleteConfig, false);
+  });
+
   it('Teilmount-Zeile aus »Eingehängt« ist derselbe Ordner wie im Baum', () => {
     const [, row] = mountedItems([{ name: '', hosts: [{ ...fhem, mounted: true, mountpoint: '/m/fhem' }] }], [], 'compact');
     const t = rowTarget(row);

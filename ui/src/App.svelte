@@ -64,6 +64,7 @@
     askCodeMode,
     onLogin: (req) => (login = buildLoginRequest(req)),
     findHost: (alias) => findEntry(view.groups, toEntries(smb, view.pinned, view.persistent), alias),
+    isConfigComplete: () => view.complete,
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;

@@ -1,5 +1,5 @@
 <script>
-  import { favoriteAction, persistAction } from './viewModel.js';
+  import { configLocked, favoriteAction, persistAction } from './viewModel.js';
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
@@ -25,6 +25,7 @@
   } = $props();
 
   const target = $derived(mountTarget(host));
+  const locked = $derived(configLocked(target, disabled));
 </script>
 
 {#if target.kind === KIND.SMB_SERVER}
@@ -49,8 +50,8 @@
     <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
       <StatusDot mounted={target.mounted} size="lg" />
       {target.label}
-      <FavoriteToggle on={target.favorite} label={target.label} onToggle={() => actions.runAt(target, ...favoriteAction(target))} />
-      <PersistToggle on={target.persistent} label={target.label} onToggle={() => actions.runAt(target, ...persistAction(target))} />
+      <FavoriteToggle on={target.favorite} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...favoriteAction(target))} />
+      <PersistToggle on={target.persistent} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...persistAction(target))} />
     </h2>
     <p class="endpoint">{target.endpoint}</p>
     <MountLocation {target} />

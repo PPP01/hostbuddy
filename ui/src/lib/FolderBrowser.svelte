@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { favoriteAction } from './viewModel.js';
+  import { configLocked, favoriteAction } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionBar from './parts/ActionBar.svelte';
@@ -99,20 +99,18 @@
               <span class="name">{dir.name}</span>
               <ActionBar
                 keys={[folder.toggle]}
-                {disabled}
                 busy={actions.stateFor(folder.alias).busy}
                 detail={dir.path}
                 {buttonStyle}
                 onRun={(key) => actions.runAt(folder, key)}
               />
-              <FavoriteToggle on={folder.favorite} label={dir.path} {disabled} onToggle={() => actions.runAt(folder, ...favoriteAction(folder))} />
+              <FavoriteToggle on={folder.favorite} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...favoriteAction(folder))} />
               <button
                 type="button"
                 class="more"
                 title="Weitere Aktionen"
                 aria-label={`Weitere Aktionen: ${dir.path}`}
                 aria-haspopup="menu"
-                {disabled}
                 onclick={(e) => menu(e, folder)}
               >
                 ⋯
