@@ -474,8 +474,9 @@ export function createSmb(deps = {}) {
         throw unreachableError(host);
       }
 
-      // Sonstiger nicht-null Exit-Code
-      throw failure;
+      // Sonstiger nicht-null Exit-Code: smbclient schreibt Fehler auf stdout, stderr trägt oft nur
+      // Konfigurationswarnungen – deshalb beides zusammen (wie vor runFailure).
+      throw makeCodedError('MOUNT_FAILED', redactSecret(text.trim() || 'Auflisten fehlgeschlagen.', password));
     });
   }
 

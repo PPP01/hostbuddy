@@ -604,6 +604,23 @@ describe('parseSmbclientList', () => {
 // ---------------------------------------------------------------------------
 
 describe('createSmb.listShares', () => {
+  it('behält den Fehlertext aus stdout, auch wenn stderr nur eine Warnung enthält', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({
+        code: 1,
+        stdout: 'session setup failed: NT_STATUS_BAD_NETWORK_NAME\n',
+        stderr: "Can't load /etc/samba/smb.conf - run testparm to debug it\n"
+      })
+    });
+    try {
+      const err = await smb.listShares({ host: 'nas' }).catch((e) => e);
+      assert.equal(err.code, 'MOUNT_FAILED');
+      assert.match(err.message, /NT_STATUS_BAD_NETWORK_NAME/);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('nutzt stdin, entfernt PASSWD_FD aus der Umgebung und hat kein Passwort in Argumenten', async () => {
     // Mit Passwort: smbclient fragt selbst ab und liest von stdin; PASSWD_FD/PASSWD/PASSWD_FILE werden
     // aus der geerbten Umgebung entfernt, damit nichts Vorrang hat (Samba 4.19.5: PASSWD_FD über
