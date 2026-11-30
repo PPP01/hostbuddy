@@ -207,9 +207,13 @@ export function createApp(deps) {
     }
   }
 
+  function invalidPassword(res) {
+    sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+  }
+
   function passwordTypeOk(res, body) {
     if (body.password === undefined || typeof body.password === 'string') return true;
-    sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+    invalidPassword(res);
     return false;
   }
 
@@ -218,8 +222,8 @@ export function createApp(deps) {
    * (UNKNOWN_HOST bzw. UNKNOWN_SERVER) senden und null liefern. `data` sind bereits gelesene SSH-Hosts; sonst
    * werden SSH-Konfiguration und Zustand erst gelesen, wenn die Art sie braucht.
    */
-  function requireTarget(res, kind, entry, data) {
-    const adapter = MOUNT_KINDS[kind];
+  function requireTarget(res, entry, data) {
+    const adapter = MOUNT_KINDS[entry.kind];
     const target = adapter.findTarget(entry, {
       get hosts() { return (data ?? loadHosts()).hosts; },
       get state() { return stateStore.load(); }
@@ -236,14 +240,15 @@ export function createApp(deps) {
    * SSH-Einträge brauchen die vollständig gelesene SSH-Konfiguration (sonst 409), SMB-Einträge nicht.
    */
   async function mutateEntry(res, entry, fn, extra) {
+    const adapter = MOUNT_KINDS[entry.kind];
     let data;
-    if (entry.kind === KIND.SSH) {
+    if (adapter.needsCompleteConfig) {
       data = requireComplete(res);
       if (!data) return;
     }
-    const target = requireTarget(res, entry.kind, entry, data);
+    const target = requireTarget(res, entry, data);
     if (!target) return;
-    const resolved = MOUNT_KINDS[entry.kind].targetEntry(target, entry);
+    const resolved = adapter.targetEntry(target, entry);
     await mutateStateLocal(res, (s) => fn(s, resolved), extra);
   }
 
@@ -259,13 +264,28 @@ export function createApp(deps) {
   }
 
   /**
+   * Gemeinsamer Kern der Passwort-Speicherung: Schlüsselbund, danach Merkzeichen und `update` in einem
+   * Speichervorgang. Ein Schlüsselbund-Fehler wird geworfen; ein Zustandsfehler wird zurückgegeben (sonst null),
+   * denn das Passwort liegt dann schon im Schlüsselbund und die Aufrufer behandeln den Fall verschieden.
+   */
+  async function savePassword(kind, key, password, update = (s) => s) {
+    await secrets.set({ kind, host: key, password });
+    try {
+      stateStore.save(update(setPasswordFlag(stateStore.load(), passwordKey(kind, key), true)));
+      return null;
+    } catch (err) {
+      return err;
+    }
+  }
+
+  /**
    * Speichert ein Passwort im Schlüsselbund und setzt das Merkzeichen.
    * Gibt eine Hinweis-Meldung zurück, wenn das Speichern scheitert.
    */
   async function rememberPassword(kind, key, password) {
     try {
-      await secrets.set({ kind, host: key, password });
-      stateStore.save(setPasswordFlag(stateStore.load(), passwordKey(kind, key), true));
+      const stateError = await savePassword(kind, key, password);
+      if (stateError) throw stateError;
     } catch (err) {
       return `Passwort konnte nicht gespeichert werden: ${err.message}`;
     }
@@ -284,14 +304,11 @@ export function createApp(deps) {
     await secrets.remove({ kind, host: key });
   }
 
-  // SMB merkt nach einer Anmeldung Benutzer und Domain am Server, sofern der Body sie mitbringt.
-  function rememberSmbUser(server, body, creds) {
-    if (body.user === undefined && body.domain === undefined) return undefined;
+  // Zustandsänderung der Art nach einer Anmeldung speichern (SMB: Benutzer und Domain am Server); ein inzwischen
+  // entfernter Server ist kein Fehler.
+  function rememberLoginUpdate(update) {
     try {
-      stateStore.save(updateSmbServer(stateStore.load(), server.host, {
-        user: creds.user,
-        domain: creds.domain
-      }));
+      stateStore.save(update(stateStore.load()));
     } catch (err) {
       if (err?.code !== 'UNKNOWN_SERVER') return 'Zugangsdaten konnten nicht gespeichert werden.';
     }
@@ -299,13 +316,16 @@ export function createApp(deps) {
   }
 
   /**
-   * Nach einer erfolgreichen Anmeldung (Einhängen oder SMB-Auflisten): bei SMB Benutzer/Domain merken, bei beiden
-   * Arten das Body-Passwort speichern, wenn `save: true`. Liefert den ersten Hinweis, falls etwas scheiterte.
+   * Nach einer erfolgreichen Anmeldung (Einhängen oder SMB-Auflisten): die Zustandsänderung der Art speichern (bei
+   * SMB Benutzer/Domain), bei beiden Arten das Body-Passwort speichern, wenn `save: true`. Liefert den ersten
+   * Hinweis, falls etwas scheiterte.
    */
   async function rememberLogin(kind, target, body, creds) {
-    let note = kind === KIND.SMB ? rememberSmbUser(target, body, creds) : undefined;
+    const adapter = MOUNT_KINDS[kind];
+    const update = adapter.loginUpdate(target, body, creds);
+    let note = update ? rememberLoginUpdate(update) : undefined;
     if (creds.source === 'body' && body.save === true) {
-      const pwNote = await rememberPassword(kind, MOUNT_KINDS[kind].secretKey(target), creds.password);
+      const pwNote = await rememberPassword(kind, adapter.secretKey(target), creds.password);
       note = note ?? pwNote;
     }
     return note;
@@ -316,7 +336,8 @@ export function createApp(deps) {
    * Zugangsdaten → schon eingehängt? → einhängen → Zugangsdaten merken → Verlauf. Fehler beim Einhängen werden nach
    * der Quelle des Passworts beantwortet (sendAuthError).
    */
-  async function handleMount(res, kind, target, entry, body) {
+  async function handleMount(res, target, entry, body) {
+    const kind = entry.kind;
     const adapter = MOUNT_KINDS[kind];
     const canonical = adapter.targetEntry(target, entry);
     let creds;
@@ -349,28 +370,22 @@ export function createApp(deps) {
    * selben Speichervorgang weiter ändern. Ein Schlüsselbund-Fehler wird beantwortet, ein Zustandsfehler nicht – das
    * Passwort liegt dann schon im Schlüsselbund.
    */
-  async function storePassword(res, kind, target, password, update = (s) => s) {
-    const key = MOUNT_KINDS[kind].secretKey(target);
+  async function storePassword(res, entry, target, password, update) {
     try {
-      await secrets.set({ kind, host: key, password });
+      await savePassword(entry.kind, MOUNT_KINDS[entry.kind].secretKey(target), password, update);
     } catch (err) {
       sendCodedError(res, err);
       return;
-    }
-    try {
-      stateStore.save(update(setPasswordFlag(stateStore.load(), passwordKey(kind, key), true)));
-    } catch {
-      // Passwort ist im Schlüsselbund, der Zustand konnte nicht aktualisiert werden.
     }
     sendJson(res, 200, { ok: true });
   }
 
   // Passwort-Routen: gespeichertes Passwort zum Ziel des Eintrags entfernen.
-  async function deletePassword(res, kind, entry) {
-    const target = requireTarget(res, kind, entry);
+  async function deletePassword(res, entry) {
+    const target = requireTarget(res, entry);
     if (!target) return;
     try {
-      await forgetPassword(kind, MOUNT_KINDS[kind].secretKey(target));
+      await forgetPassword(entry.kind, MOUNT_KINDS[entry.kind].secretKey(target));
       sendJson(res, 200, { ok: true });
     } catch (err) {
       sendCodedError(res, err);
@@ -389,8 +404,8 @@ export function createApp(deps) {
   }
 
   // Öffnet einen lokalen Ordner in VS Code (`code`) oder im Dateimanager (`files`).
-  function openLocally(kind, folder, mode) {
-    return kind === 'code' ? workspace.open(folder, mode) : launcher.openInFileManager(folder);
+  function openLocally(openKind, folder, mode) {
+    return openKind === 'code' ? workspace.open(folder, mode) : launcher.openInFileManager(folder);
   }
 
   // Optionaler Pfad eines Mounts: fehlt oder »/« → undefined (Ganz-Host), sonst der normalisierte Pfad.
@@ -457,16 +472,16 @@ export function createApp(deps) {
     }],
 
     ['POST /api/mount', async (_req, res, body) => {
-      const host = requireTarget(res, KIND.SSH, { kind: KIND.SSH, alias: body.alias });
+      const host = requireTarget(res, { kind: KIND.SSH, alias: body.alias });
       if (!host) return;
       const folder = parseMountPath(res, body);
       if (folder === false) return;
-      if (!passwordTypeOk(res, body)) return;
+      // isValidPassword lehnt auch Nicht-Strings ab.
       if (body.password !== undefined && !isValidPassword(body.password)) {
-        sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+        invalidPassword(res);
         return;
       }
-      await handleMount(res, KIND.SSH, host, { kind: KIND.SSH, alias: body.alias, path: folder }, body);
+      await handleMount(res, host, { kind: KIND.SSH, alias: body.alias, path: folder }, body);
     }],
 
     ['POST /api/unmount', async (_req, res, body) => {
@@ -557,14 +572,14 @@ export function createApp(deps) {
 
     ['POST /api/favorites', async (_req, res, body) => {
       mutateState(res, (s, data) => {
-        const host = requireTarget(res, KIND.SSH, { kind: KIND.SSH, alias: body.alias }, data);
+        const host = requireTarget(res, { kind: KIND.SSH, alias: body.alias }, data);
         if (!host) return null;
         return setFavorite(s, host.alias, body.path, body.favorite);
       });
     }],
 
     ['POST /api/browse', async (_req, res, body) => {
-      const host = requireTarget(res, KIND.SSH, { kind: KIND.SSH, alias: body.alias });
+      const host = requireTarget(res, { kind: KIND.SSH, alias: body.alias });
       if (!host) return;
       if (!ALIAS_RE.test(host.alias)) {
         sendJson(res, 400, { error: 'Ungültiger Alias.', code: 'INVALID_ALIAS' });
@@ -635,10 +650,11 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/password', async (_req, res, body) => {
-      const server = requireTarget(res, KIND.SMB, { kind: KIND.SMB, host: body.host });
+      const entry = { kind: KIND.SMB, host: body.host };
+      const server = requireTarget(res, entry);
       if (!server) return;
       if (!isValidPassword(body.password)) {
-        sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+        invalidPassword(res);
         return;
       }
       if (body.user !== undefined && !isValidCredField(body.user)) {
@@ -657,31 +673,32 @@ export function createApp(deps) {
       }
       // Benutzer/Domain im selben Speichervorgang wie das Merkzeichen aktualisieren.
       const hasUserUpdate = body.user !== undefined || body.domain !== undefined;
-      await storePassword(res, KIND.SMB, server, body.password, (st) => (hasUserUpdate
+      await storePassword(res, entry, server, body.password, (st) => (hasUserUpdate
         ? updateSmbServer(st, server.host, { user: body.user ?? server.user, domain: body.domain ?? server.domain })
         : st));
     }],
 
     ['POST /api/smb/password/delete', async (_req, res, body) => {
-      await deletePassword(res, KIND.SMB, { kind: KIND.SMB, host: body.host });
+      await deletePassword(res, { kind: KIND.SMB, host: body.host });
     }],
 
     ['POST /api/hosts/password', async (_req, res, body) => {
-      const host = requireTarget(res, KIND.SSH, { kind: KIND.SSH, alias: body.alias });
+      const entry = { kind: KIND.SSH, alias: body.alias };
+      const host = requireTarget(res, entry);
       if (!host) return;
       if (!isValidPassword(body.password)) {
-        sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
+        invalidPassword(res);
         return;
       }
-      await storePassword(res, KIND.SSH, host, body.password);
+      await storePassword(res, entry, host, body.password);
     }],
 
     ['POST /api/hosts/password/delete', async (_req, res, body) => {
-      await deletePassword(res, KIND.SSH, { kind: KIND.SSH, alias: body.alias });
+      await deletePassword(res, { kind: KIND.SSH, alias: body.alias });
     }],
 
     ['POST /api/smb/shares', async (_req, res, body) => {
-      const server = requireTarget(res, KIND.SMB, { kind: KIND.SMB, host: body.host });
+      const server = requireTarget(res, { kind: KIND.SMB, host: body.host });
       if (!server) return;
       if (!passwordTypeOk(res, body)) return;
 
@@ -713,11 +730,11 @@ export function createApp(deps) {
 
     ['POST /api/smb/mount', async (_req, res, body) => {
       const entry = { kind: KIND.SMB, host: body.host, share: body.share };
-      const server = requireTarget(res, KIND.SMB, entry);
+      const server = requireTarget(res, entry);
       if (!server) return;
       if (!passwordTypeOk(res, body)) return;
       // Den Freigabenamen prüft das Backend beim Einhängen (400 INVALID).
-      await handleMount(res, KIND.SMB, server, entry, body);
+      await handleMount(res, server, entry, body);
     }],
 
     ['POST /api/smb/unmount', async (_req, res, body) => {
@@ -741,7 +758,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: 'Ungültiger Öffnungsmodus.', code: 'INVALID' });
         return;
       }
-      const server = requireTarget(res, KIND.SMB, { kind: KIND.SMB, host: body.host, share: body.share });
+      const server = requireTarget(res, { kind: KIND.SMB, host: body.host, share: body.share });
       if (!server) return;
       const mounted = findShare(smb.list(), server.host, body.share);
       if (!mounted) {
@@ -758,7 +775,7 @@ export function createApp(deps) {
     }],
 
     ['POST /api/open', async (_req, res, body) => {
-      const host = requireTarget(res, KIND.SSH, { kind: KIND.SSH, alias: body.alias });
+      const host = requireTarget(res, { kind: KIND.SSH, alias: body.alias });
       if (!host) return;
 
       const remotePath = body.path === undefined ? '' : normalizeRemotePath(body.path);

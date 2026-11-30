@@ -1,7 +1,7 @@
 import { findHost } from './sshconfig.js';
 import { findMount } from './mounts.js';
 import { findShare } from './smb.js';
-import { findSmbServer } from './state.js';
+import { findSmbServer, updateSmbServer } from './state.js';
 import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
 import { makeCodedError } from './errors.js';
 
@@ -13,6 +13,8 @@ export const KIND = Object.freeze({ SSH: 'ssh', SMB: 'smb' });
 // daher bekommt `unmount` kein Ziel und arbeitet nur mit den Eingaben und /proc/mounts.
 
 const ssh = {
+  /** Zustandsänderungen an SSH-Einträgen brauchen die vollständig gelesene SSH-Konfiguration. */
+  needsCompleteConfig: true,
   /** Host aus der SSH-Konfiguration oder null. */
   findTarget: (entry, { hosts }) => findHost(hosts, entry.alias) ?? null,
   /** Eintrag in kanonischer Schreibweise des Alias; der Pfad bleibt erhalten. */
@@ -25,6 +27,8 @@ const ssh = {
   /** Schlüssel des Passworts im Schlüsselbund (und seines Merkzeichens). */
   secretKey: (host) => host.alias,
   resolveCreds: (host, body, state, secrets) => resolveStoredPassword('ssh', host.alias, body, state, secrets),
+  /** Nach einer Anmeldung gibt es bei SSH außer dem Passwort nichts zu merken. */
+  loginUpdate: () => null,
   mount(host, entry, creds, { mounts }) {
     const opts = {
       ...(creds.password !== undefined ? { password: creds.password } : {}),
@@ -40,12 +44,17 @@ const ssh = {
 };
 
 const smb = {
+  needsCompleteConfig: false,
   /** Gemerkter SMB-Server oder null. */
   findTarget: (entry, { state }) => findSmbServer(state.smb ?? [], entry.host) ?? null,
   targetEntry: (server, entry) => ({ kind: KIND.SMB, host: server.host, share: entry.share }),
   isMounted: (server, entry, { smb: backend }) => findShare(backend.list(), server.host, entry.share) !== undefined,
   secretKey: (server) => server.host,
   resolveCreds: (server, body, state, secrets) => resolveSmbCreds(server, body, state, secrets),
+  /** Nach einer Anmeldung Benutzer und Domain am Server merken, sofern der Body sie mitbringt; sonst null. */
+  loginUpdate: (server, body, creds) => (body.user === undefined && body.domain === undefined
+    ? null
+    : (state) => updateSmbServer(state, server.host, { user: creds.user, domain: creds.domain })),
   mount: (server, entry, creds, { smb: backend }) =>
     backend.mount({ host: server.host, share: entry.share, user: creds.user, domain: creds.domain, password: creds.password }),
   unmount: (entry, { lazy }, { smb: backend }) => backend.unmount({ host: entry.host, share: entry.share, lazy }),
