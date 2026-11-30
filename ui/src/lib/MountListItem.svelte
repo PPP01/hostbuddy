@@ -1,5 +1,5 @@
 <script>
-  import { ACTIONS, rowMenuItems } from './viewModel.js';
+  import { ACTIONS, targetMenuItems } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
   import StatusDot from './parts/StatusDot.svelte';
@@ -13,8 +13,6 @@
 
   const st = $derived(actions.stateFor(target.alias));
   const error = $derived(actions.visibleError(target));
-  // Ein-/Aushängen, wo die Art es kennt (der SMB-Server nicht).
-  const toggleKey = $derived(target.actions.find((key) => key === 'mount' || key === 'unmount'));
 
   function run(key, opts = {}) {
     return actions.runFor(host, key, target.path === undefined ? opts : { ...opts, path: target.path });
@@ -22,11 +20,11 @@
 
   function toggle() {
     onSelect(target.alias);
-    run(toggleKey);
+    run(target.toggle);
   }
 
   function menu(event) {
-    openContextMenu(event, rowMenuItems(target, run, menuExtra));
+    openContextMenu(event, targetMenuItems(target, run, { extra: menuExtra }));
   }
 </script>
 
@@ -41,16 +39,16 @@
     {#if target.persistent}<PersistMark />{/if}
     <ErrorMark text={error?.text} />
   </button>
-  {#if toggleKey}
+  {#if target.toggle}
     <button
       type="button"
       class="toggle"
-      title={`${target.label}: ${ACTIONS[toggleKey].title}`}
-      aria-label={`${target.label}: ${ACTIONS[toggleKey].title}`}
+      title={`${target.label}: ${ACTIONS[target.toggle].title}`}
+      aria-label={`${target.label}: ${ACTIONS[target.toggle].title}`}
       disabled={st.busy}
       onclick={toggle}
     >
-      <span aria-hidden="true">{ACTIONS[toggleKey].icon}</span>
+      <span aria-hidden="true">{ACTIONS[target.toggle].icon}</span>
     </button>
   {/if}
 </div>

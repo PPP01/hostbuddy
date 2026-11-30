@@ -1,23 +1,21 @@
 <script>
   import { mountTarget } from './mountTarget.js';
-  import { pathActions } from './viewModel.js';
   import ActionBar from './parts/ActionBar.svelte';
 
   // path: roher Ordnerpfad eines SSH-Hosts (Favoriten-Zeile), sonst der Eintrag selbst.
   let { host, actions, path, buttonStyle = 'both', detail = '', disabled = false } = $props();
 
   const target = $derived(mountTarget(host, path));
-  const keys = $derived(path === undefined ? target.actions : pathActions(host, path));
   const opts = $derived(path === undefined ? {} : { path });
   const st = $derived(actions.stateFor(host.alias));
-  const error = $derived(actions.visibleError(target, path));
+  const error = $derived(actions.visibleError(target));
   const errorText = $derived(
     error?.code === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : error?.text
   );
 </script>
 
 <div class="host-actions">
-  <ActionBar {keys} busy={st.busy} {disabled} {detail} {buttonStyle} onRun={(key) => actions.runFor(host, key, opts)} />
+  <ActionBar keys={target.actions} busy={st.busy} {disabled} {detail} {buttonStyle} onRun={(key) => actions.runFor(host, key, opts)} />
 
   <!-- Der Hinweis gehört dem Host, nicht den Ordnerzeilen darunter. -->
   {#if st.note && path === undefined}

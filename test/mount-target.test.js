@@ -175,8 +175,8 @@ describe('Zustand, Ort und Fähigkeiten', () => {
   });
 });
 
-describe('»/« ist der ganze Host (Review-Focus 3)', () => {
-  it('mountTarget(h, "/") gleicht mountTarget(h)', () => {
+describe('»/« ist ein Ordner mit dem Zustand des ganzen Hosts (Ruling 19, Review-Focus 3)', () => {
+  it('mountTarget(h, "/"): Ordner-Ziel, Zustand und Ort vom Host, Stern aus favorites', () => {
     const host = {
       kind: 'ssh',
       alias: 'fhem',
@@ -188,10 +188,29 @@ describe('»/« ist der ganze Host (Review-Focus 3)', () => {
       mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
       persistentPaths: ['/opt/fhem']
     };
-    assert.deepEqual(mountTarget(host, '/'), mountTarget(host));
-    assert.equal(mountTarget(host, '/').kind, KIND.SSH);
-    assert.equal(mountTarget(host, '/').path, undefined);
-    const idle = { alias: 'fhem', mounted: false, favorites: ['/'] };
-    assert.deepEqual(mountTarget(idle, '/'), mountTarget(idle));
+    const root = mountTarget(host, '/');
+    assert.equal(root.kind, KIND.SSH_FOLDER);
+    assert.equal(root.path, '/');
+    assert.equal(root.key, 'fhem:/');
+    assert.equal(root.alias, 'fhem');
+    assert.deepEqual([root.mounted, root.covered, root.persistent, root.favorite], [true, true, true, true]);
+    assert.equal(root.mountLocation, '/m/fhem');
+    assert.deepEqual(root.actions, ['code', 'files', 'remote', 'terminal', 'unmount']);
+    assert.deepEqual([root.canPin, root.canPersist], [false, true]);
+    const idle = mountTarget({ alias: 'fhem', mounted: false, favorites: [] }, '/');
+    assert.deepEqual([idle.mounted, idle.covered, idle.persistent, idle.favorite], [false, false, false, false]);
+    assert.equal(idle.mountLocation, undefined);
+    assert.deepEqual(idle.actions, ['remote', 'terminal', 'mount']);
+  });
+
+  it('toggle: Ein- oder Aushängen, wo die Art es kennt', () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    assert.equal(mountTarget(fhem).toggle, 'mount');
+    assert.equal(mountTarget({ ...fhem, mounted: true }).toggle, 'unmount');
+    assert.equal(mountTarget(fhem, '/opt/fhem').toggle, 'unmount');
+    assert.equal(mountTarget(fhem, '/opt/fhem/conf').toggle, 'mount');
+    assert.equal(mountTarget(fhem, '/').toggle, 'mount');
+    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).toggle, 'unmount');
+    assert.equal(mountTarget(nasServer).toggle, undefined);
   });
 });

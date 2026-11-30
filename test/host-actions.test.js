@@ -308,8 +308,8 @@ describe('visibleError', () => {
     await ha.run('fhem', 'mount');
     assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'Verbindung abgelehnt', code: 'MOUNT_FAILED' });
     assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem')), null);
-    // »/« ist der ganze Host
-    assert.deepEqual(ha.visibleError(mountTarget(fhem, '/')), { text: 'Verbindung abgelehnt', code: 'MOUNT_FAILED' });
+    // Ruling 19: »/« ist ein Ordner und zeigt den Host-Fehler nicht, der steht im Kopf des Panels.
+    assert.equal(ha.visibleError(mountTarget(fhem, '/')), null);
   });
 
   it('Ordner-Fehler erscheint am eigenen Ordner und am Host, nicht an anderen Ordnern', async () => {
@@ -328,19 +328,19 @@ describe('visibleError', () => {
     assert.equal(ha.stateFor('fhem').failedPath, '/opt/fhem');
   });
 
-  it('Favoritenzeile (roher Pfad): »/« zeigt keinen Host-Fehler, ein Ordner seinen eigenen', async () => {
+  it('Favoritenzeile: »/« zeigt keinen Host-Fehler, ein Ordner seinen eigenen', async () => {
     const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
     const { api, findHost } = setup([fhem]);
     api.mount = failing(() => {}, 'Verbindung abgelehnt', 'MOUNT_FAILED');
     api.unmount = failing(() => {}, 'busy', 'BUSY');
     const ha = createHostActions(api, async () => {}, { findHost });
     await ha.run('fhem', 'mount');
-    assert.equal(ha.visibleError(mountTarget(fhem, '/'), '/'), null);
-    assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem'), '/opt/fhem'), null);
+    assert.equal(ha.visibleError(mountTarget(fhem, '/')), null);
+    assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem')), null);
     await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
-    assert.deepEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem'), '/opt/fhem'), { text: 'busy', code: 'BUSY' });
-    assert.equal(ha.visibleError(mountTarget(fhem, '/'), '/'), null);
-    assert.equal(ha.visibleError(mountTarget(fhem, '/srv'), '/srv'), null);
+    assert.deepEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem')), { text: 'busy', code: 'BUSY' });
+    assert.equal(ha.visibleError(mountTarget(fhem, '/')), null);
+    assert.equal(ha.visibleError(mountTarget(fhem, '/srv')), null);
   });
 
   it('veralteter Aushänge-Fehler: sofort ausgeblendet, nach dem Neuladen einer Aktion verworfen', async () => {

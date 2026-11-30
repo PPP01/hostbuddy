@@ -29,10 +29,7 @@
   }
 
   function menu(event) {
-    openContextMenu(
-      event,
-      targetMenuItems(target, run, folder ? { isFavorite: favorite.on, toggleFavorite: favorite.onToggle } : {})
-    );
+    openContextMenu(event, targetMenuItems(target, run));
   }
 </script>
 

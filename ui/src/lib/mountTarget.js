@@ -58,7 +58,9 @@ export const KIND_TABLE = Object.freeze({
 });
 
 // Ordner `path` eines SSH-Hosts: eigener Teilmount, abgedeckt (Ganz-Host oder Teilmount eines Vorfahren), Anker, Favorit.
+// »/« hat den Zustand des ganzen Hosts; nur sein Stern ist der Ordner-Favorit (Ruling 19).
 function folderState(host, path) {
+  if (path === '/') return { ...ownState(host), favorite: isFavoritePath(host, path) };
   const mounts = host.mounts ?? [];
   const own = mounts.find((m) => m.path === path);
   return {
@@ -82,11 +84,10 @@ function ownState(host) {
   };
 }
 
-// Ordner `path` gibt es nur bei SSH-Hosts. »/« ist der ganze Host: derselbe Target wie ohne Pfad. Den rohen
-// Ordnerpfad (z. B. eines »/«-Favoriten) behält der Aufrufer für actions.run – beim Öffnen und bei Favoriten ist
-// »/« ein echter Ordner.
+// Ordner `path` gibt es nur bei SSH-Hosts, auch »/«. Ein-/Aushängen und Dauerhaft von »/« meinen den ganzen
+// Host; das bildet allein actions.run ab (withoutRootPath).
 function folderPathOf(host, path) {
-  return kindOf(host) === KIND.SSH && path !== undefined && path !== '/' ? path : undefined;
+  return kindOf(host) === KIND.SSH ? path : undefined;
 }
 
 // Nur die Beschriftung eines Ziels, ohne Zustand (Bedienhilfen, Sortieren).
@@ -112,5 +113,7 @@ export function mountTarget(host, path) {
     canPin: entry.canPin,
     canPersist: entry.canPersist
   };
-  return { ...target, actions: entry.actions(target) };
+  const actions = entry.actions(target);
+  // toggle: Ein- oder Aushängen, wo die Art es kennt (der SMB-Server nicht).
+  return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
 }

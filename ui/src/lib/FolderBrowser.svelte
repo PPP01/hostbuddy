@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { isFavoritePath, targetMenuItems } from './viewModel.js';
+  import { targetMenuItems } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionBar from './parts/ActionBar.svelte';
@@ -62,17 +62,12 @@
     }
   }
 
-  function toggleFavorite(path) {
-    actions.run(host.alias, 'favorite', { path, favorite: !isFavoritePath(host, path) });
+  function toggleFavorite(folder) {
+    actions.run(host.alias, 'favorite', { path: folder.path, favorite: !folder.favorite });
   }
 
-  function menu(event, path) {
-    openContextMenu(
-      event,
-      targetMenuItems(mountTarget(host, path), (key, opts) => actions.run(host.alias, key, { ...opts, path }), {
-        toggleFavorite: () => toggleFavorite(path)
-      })
-    );
+  function menu(event, folder) {
+    openContextMenu(event, targetMenuItems(folder, (key, opts) => actions.run(host.alias, key, { ...opts, path: folder.path })));
   }
 </script>
 
@@ -92,13 +87,11 @@
       {/if}
       <ul>
         {#each node.dirs as dir (dir.path)}
-          {@const fav = isFavoritePath(host, dir.path)}
           {@const folder = mountTarget(host, dir.path)}
-          {@const toggleAction = folder.actions.includes('unmount') ? 'unmount' : 'mount'}
           <li>
             <!-- Tastatur-Alternative: der »⋯«-Knopf -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="row" oncontextmenu={(e) => menu(e, dir.path)}>
+            <div class="row" oncontextmenu={(e) => menu(e, folder)}>
               <button
                 type="button"
                 class="arrow"
@@ -111,14 +104,14 @@
               {#if folder.mounted}<StatusDot mounted size="sm" />{/if}
               <span class="name">{dir.name}</span>
               <ActionBar
-                keys={[toggleAction]}
+                keys={[folder.toggle]}
                 {disabled}
                 busy={actions.stateFor(host.alias).busy}
                 detail={dir.path}
                 {buttonStyle}
                 onRun={(key) => actions.run(host.alias, key, { path: dir.path })}
               />
-              <FavoriteToggle on={fav} label={dir.path} {disabled} onToggle={() => toggleFavorite(dir.path)} />
+              <FavoriteToggle on={folder.favorite} label={dir.path} {disabled} onToggle={() => toggleFavorite(folder)} />
               <button
                 type="button"
                 class="more"
@@ -126,7 +119,7 @@
                 aria-label={`Weitere Aktionen: ${dir.path}`}
                 aria-haspopup="menu"
                 {disabled}
-                onclick={(e) => menu(e, dir.path)}
+                onclick={(e) => menu(e, folder)}
               >
                 ⋯
               </button>

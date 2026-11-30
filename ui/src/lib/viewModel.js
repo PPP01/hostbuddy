@@ -1,6 +1,6 @@
 // Reine Ansichtslogik ohne Svelte und Runes (lädt auch unter node --test).
 
-import { KIND, KIND_TABLE, aliasKey, endpointLabel, isFavoritePath, kindOf, mountTarget, targetLabel } from './mountTarget.js';
+import { KIND, aliasKey, endpointLabel, isFavoritePath, kindOf, mountTarget, targetLabel } from './mountTarget.js';
 
 export { aliasKey, endpointLabel, isFavoritePath };
 
@@ -36,7 +36,7 @@ export function hostActions(host) {
 }
 
 // Zustand eines Ordners bei einem SSH-Host: eingehängt (eigener Teilmount), abgedeckt (Ganz-Host oder
-// Teilmount eines Vorfahren) und dauerhaft (Anker). »/« ist der ganze Host (siehe mountTarget).
+// Teilmount eines Vorfahren) und dauerhaft (Anker). »/« hat den Zustand des ganzen Hosts (siehe mountTarget).
 export function folderMountState(host, path) {
   const t = mountTarget(host, path);
   return {
@@ -59,14 +59,6 @@ export function folderErrorApplies(path, st) {
   return st.error !== '' && st.failedPath === path;
 }
 
-// Ohne path die Aktionen aller Ordner eines Hosts; mit path die Ordner-Aktionen der Tabelle (Ordnerzeile in
-// Favoriten und Baum) – auch für »/«, dort mit dem Zustand des ganzen Hosts.
-export function pathActions(host, path) {
-  if (kindOf(host) !== KIND.SSH) return [];
-  if (path === undefined) return host.mounted ? ['code', 'files', 'remote', 'terminal'] : ['remote', 'terminal'];
-  return KIND_TABLE[KIND.SSH_FOLDER].actions(mountTarget(host, path));
-}
-
 export function orderedCodeModes(defaultMode) {
   const first = CODE_MODES.find((m) => m.value === defaultMode);
   return first ? [first, ...CODE_MODES.filter((m) => m !== first)] : [...CODE_MODES];
@@ -78,15 +70,12 @@ export function actionMenuItems(keys, run) {
 
 const starItem = (on, onSelect) => ({ label: on ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect });
 
-// Kontextmenü eines Ziels. Mit `toggleFavorite` ist es das Ordnermenü (Baum, Ordner-Favorit, Teilmount in
-// »Eingehängt«): Ordner-Aktionen ohne Passwort und der Ordner-Stern; sonst das Menü des Eintrags mit seinen
-// Aktionen und dem Stern zum Anheften (`pin`). `isFavorite` braucht nur der Ordner »/«, dessen Target der
-// ganze Host ist. `run(key, opts?)` führt die Aktion für das Ziel aus.
-export function targetMenuItems(target, run, { toggleFavorite, isFavorite, extra = [] } = {}) {
-  const folder = toggleFavorite !== undefined;
-  const keys = folder ? KIND_TABLE[KIND.SSH_FOLDER].actions(target) : target.actions;
+// Kontextmenü eines Ziels: seine Aktionen, der Stern und der Anker, danach `extra` (z. B. »Aus Verlauf
+// entfernen«). Ein Ordner (Baum, Ordner-Favorit, Teilmount in »Eingehängt«) setzt mit dem Stern seinen
+// Ordner-Favoriten, ein Eintrag heftet sich an (`pin`). `run(key, opts?)` führt die Aktion für das Ziel aus.
+export function targetMenuItems(target, run, { extra = [] } = {}) {
   let star = null;
-  if (folder) star = starItem(isFavorite ?? target.favorite, () => toggleFavorite());
+  if (target.kind === KIND.SSH_FOLDER) star = starItem(target.favorite, () => run('favorite', { favorite: !target.favorite }));
   else if (target.canPin) star = starItem(target.favorite, () => run('pin', { pinned: !target.favorite }));
   const anchor = target.canPersist
     ? {
@@ -94,14 +83,7 @@ export function targetMenuItems(target, run, { toggleFavorite, isFavorite, extra
         onSelect: () => run('persist', { persistent: !target.persistent, mounted: target.mounted })
       }
     : null;
-  return [...actionMenuItems(keys, run), star, anchor, ...extra].filter(Boolean);
-}
-
-// Kontextmenü einer Zeile in Seitenleiste oder Liste: die Teilmount-Zeile hat das Ordnermenü (Stern = Ordner-
-// Favorit), jede andere Zeile das Menü ihres Eintrags plus `extra` (z. B. »Aus Verlauf entfernen«).
-export function rowMenuItems(target, run, extra = []) {
-  if (target.kind !== KIND.SSH_FOLDER) return targetMenuItems(target, run, { extra });
-  return targetMenuItems(target, run, { toggleFavorite: () => run('favorite', { favorite: !target.favorite }) });
+  return [...actionMenuItems(target.actions, run), star, anchor, ...extra].filter(Boolean);
 }
 
 export function mountedHosts(groups) {

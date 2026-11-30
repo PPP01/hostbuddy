@@ -1,5 +1,5 @@
 <script>
-  import { rowMenuItems } from './viewModel.js';
+  import { targetMenuItems } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import SmbIcon from './SmbIcon.svelte';
@@ -16,7 +16,7 @@
   }
 
   function menu(event) {
-    openContextMenu(event, rowMenuItems(target, run, menuExtra));
+    openContextMenu(event, targetMenuItems(target, run, { extra: menuExtra }));
   }
 </script>
 
