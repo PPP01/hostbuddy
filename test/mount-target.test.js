@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { KIND, KIND_TABLE, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
-import { mountedItems, smbShareHost } from '../ui/src/lib/viewModel.js';
+import { mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
 import { buildSmbHosts } from '../server/smb.js';
 
 // Ein SMB-Server, wie ihn der Server in die Ansicht legt.
@@ -68,18 +68,16 @@ describe('actions je Art (Erwartungen aus hostActions/pathActions)', () => {
 });
 
 describe('label: eine Regel je Art', () => {
-  it('SSH-Host: title ?? alias', () => {
+  it('SSH-Host: alias', () => {
     assert.equal(mountTarget({ alias: 'web' }).label, 'web');
-    assert.equal(mountTarget({ alias: 'web', title: 'Webserver' }).label, 'Webserver');
     assert.equal(KIND_TABLE[KIND.SSH].label({ alias: 'web' }), 'web');
   });
 
-  it('Teilmount: <titel> / <pfad>, auch für die Zeile in »Eingehängt«', () => {
+  it('Teilmount: <alias> / <pfad>, auch für die Zeile in »Eingehängt«', () => {
     assert.equal(mountTarget({ alias: 'fhem' }, '/opt/a').label, 'fhem / /opt/a');
-    assert.equal(mountTarget({ alias: 'nur', title: 'Nur' }, '/srv').label, 'Nur / /srv');
     const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/a', mountpoint: '/m/fhem.opt-a' }], persistentPaths: [] };
     const [row] = mountedItems([{ name: '', hosts: [fhem] }], [], 'compact');
-    assert.equal(mountTarget(row).label, 'fhem / /opt/a');
+    assert.equal(rowTarget(row).label, 'fhem / /opt/a');
   });
 
   it('SMB-Freigabe: <server> / <freigabe>', () => {
@@ -87,11 +85,12 @@ describe('label: eine Regel je Art', () => {
     assert.equal(KIND_TABLE[KIND.SMB_SHARE].label({ kind: 'smb', host: 'nas', share: 'Meine Fotos' }), 'nas / Meine Fotos');
   });
 
-  it('SMB-Server: title ?? host (kompakte »Eingehängt«-Zeile behält ihren Text)', () => {
+  it('SMB-Server: host (kompakte »Eingehängt«-Zeile behält ihren Text)', () => {
     assert.equal(mountTarget(nasServer).label, 'nas');
     const g = [{ name: '', hosts: [{ ...nasServer, mountedCount: 2 }] }];
     const [row] = mountedItems(g, [], 'compact');
-    assert.equal(mountTarget(row).label, 'nas · 2 eingehängt');
+    assert.equal(rowTarget(row).label, 'nas · 2 eingehängt');
+    assert.equal(rowTarget(row).kind, KIND.SMB_SERVER);
   });
 });
 
@@ -164,7 +163,7 @@ describe('Zustand, Ort und Fähigkeiten', () => {
 
   it('Teilmount-Zeile aus »Eingehängt« ist derselbe Ordner wie im Baum', () => {
     const [, row] = mountedItems([{ name: '', hosts: [{ ...fhem, mounted: true, mountpoint: '/m/fhem' }] }], [], 'compact');
-    const t = mountTarget(row);
+    const t = rowTarget(row);
     assert.equal(t.kind, KIND.SSH_FOLDER);
     assert.equal(t.key, 'fhem:/opt/fhem');
     assert.equal(t.path, '/opt/fhem');

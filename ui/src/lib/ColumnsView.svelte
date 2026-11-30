@@ -1,5 +1,5 @@
 <script>
-  import { findEntry, rowSource, sameAlias, smbEntries } from './viewModel.js';
+  import { findEntry, sameAlias, smbEntries } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
   import MountListItem from './MountListItem.svelte';
@@ -95,9 +95,9 @@
   }
 </script>
 
-{#snippet item(host, path, handle, menuExtra)}
+{#snippet item(host, target, handle, menuExtra)}
   <MountListItem
-    target={mountTarget(host, path)}
+    {target}
     {host}
     {handle}
     {menuExtra}
@@ -110,12 +110,11 @@
 <div class="columns" class:dragging bind:this={containerEl}>
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
-      {#snippet mountedRow(row)}
-        {@const source = rowSource(view.groups, row)}
-        {@render item(source.host, source.path)}
+      {#snippet mountedRow(host, target)}
+        {@render item(host, target)}
       {/snippet}
       {#snippet row(host, handle, menuExtra)}
-        {@render item(host, undefined, handle, menuExtra)}
+        {@render item(host, mountTarget(host), handle, menuExtra)}
       {/snippet}
     </TabbedList>
   </div>

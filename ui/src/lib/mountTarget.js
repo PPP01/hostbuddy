@@ -32,15 +32,14 @@ export const KIND_TABLE = Object.freeze({
     canPin: true,
     canPersist: true,
     icon: null,
-    label: (host) => host.title ?? host.alias
+    label: (host) => host.alias
   }),
   [KIND.SSH_FOLDER]: kindEntry({
     actions: (t) => [...(t.mounted || t.covered ? ['code', 'files'] : []), 'remote', 'terminal', t.mounted ? 'unmount' : 'mount'],
     canPin: false,
     canPersist: true,
     icon: null,
-    // Ohne path ist host selbst die Teilmount-Zeile aus »Eingehängt« und trägt den Namen schon als title.
-    label: (host, path) => (path === undefined ? host.title : `${host.title ?? host.alias} / ${path}`)
+    label: (host, path) => `${host.alias} / ${path}`
   }),
   [KIND.SMB_SHARE]: kindEntry({
     actions: (t) => (t.mounted ? ['code', 'files', 'unmount'] : ['mount']),
@@ -54,7 +53,7 @@ export const KIND_TABLE = Object.freeze({
     canPin: false,
     canPersist: false,
     icon: 'smb',
-    label: (host) => host.title ?? host.host
+    label: (host) => host.host
   })
 });
 
@@ -71,38 +70,45 @@ function folderState(host, path) {
   };
 }
 
-// Ein ganzes Objekt (Host, Freigabe, Server oder Teilmount-Zeile) bringt seinen Zustand selbst mit.
-function ownState(host, kind) {
+// Ein ganzes Objekt (Host, Freigabe oder Server) bringt seinen Zustand selbst mit.
+function ownState(host) {
   const mounted = Boolean(host.mounted);
-  const folderRow = kind === KIND.SSH_FOLDER;
   return {
     mounted,
-    // Die Teilmount-Zeile kennt nur Vorfahren-Teilmounts; ihr `mounted` ist der eigene Mount, nicht der Ganz-Host.
-    covered: folderRow ? (host.mounts ?? []).some((m) => host.path.startsWith(`${m.path}/`)) : mounted,
+    covered: mounted,
     persistent: Boolean(host.persistent),
-    favorite: folderRow ? isFavoritePath(host, host.path) : Boolean(host.pinned),
+    favorite: Boolean(host.pinned),
     mountLocation: mounted ? (host.linkPath ?? host.mountpoint) : undefined
   };
 }
 
+// Ordner `path` gibt es nur bei SSH-Hosts. »/« ist der ganze Host: derselbe Target wie ohne Pfad. Den rohen
+// Ordnerpfad (z. B. eines »/«-Favoriten) behält der Aufrufer für actions.run – beim Öffnen und bei Favoriten ist
+// »/« ein echter Ordner.
+function folderPathOf(host, path) {
+  return kindOf(host) === KIND.SSH && path !== undefined && path !== '/' ? path : undefined;
+}
+
+// Nur die Beschriftung eines Ziels, ohne Zustand (Bedienhilfen, Sortieren).
+export function targetLabel(host, path) {
+  const folderPath = folderPathOf(host, path);
+  return KIND_TABLE[folderPath === undefined ? kindOf(host) : KIND.SSH_FOLDER].label(host, folderPath);
+}
+
 // Ziel einer Aktion: der Eintrag selbst oder (nur bei SSH-Hosts) sein Ordner `path`.
-// »/« ist der ganze Host: derselbe Target wie ohne Pfad. Den rohen Ordnerpfad (z. B. eines »/«-Favoriten)
-// behält der Aufrufer für actions.run – beim Öffnen und bei Favoriten ist »/« ein echter Ordner.
 export function mountTarget(host, path) {
-  const base = kindOf(host);
-  const folderPath = base === KIND.SSH && path !== undefined && path !== '/' ? path : undefined;
-  const kind = folderPath === undefined ? base : KIND.SSH_FOLDER;
-  const ownPath = folderPath ?? (base === KIND.SSH_FOLDER ? host.path : undefined);
+  const folderPath = folderPathOf(host, path);
+  const kind = folderPath === undefined ? kindOf(host) : KIND.SSH_FOLDER;
   const entry = KIND_TABLE[kind];
   const target = {
-    key: ownPath === undefined ? aliasKey(host.alias) : `${aliasKey(host.alias)}:${ownPath}`,
+    key: folderPath === undefined ? aliasKey(host.alias) : `${aliasKey(host.alias)}:${folderPath}`,
     kind,
     alias: host.alias,
-    path: ownPath,
+    path: folderPath,
     label: entry.label(host, folderPath),
     icon: entry.icon,
     endpoint: endpointLabel(host),
-    ...(folderPath === undefined ? ownState(host, kind) : folderState(host, folderPath)),
+    ...(folderPath === undefined ? ownState(host) : folderState(host, folderPath)),
     canPin: entry.canPin,
     canPersist: entry.canPersist
   };

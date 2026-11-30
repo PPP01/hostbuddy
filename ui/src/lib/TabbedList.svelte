@@ -8,13 +8,15 @@
     matchesQuery,
     pinnedItems,
     reorderPinned,
-    mountedItems
+    mountedItems,
+    rowTarget
   } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
   import EntryList from './EntryList.svelte';
 
-  // row(host, handle, menuExtra) zeichnet eine Zeile im Reiterinhalt, mountedRow(host) eine im Bereich »Eingehängt«.
+  // row(host, handle, menuExtra) zeichnet eine Zeile im Reiterinhalt, mountedRow(host, target) eine im Bereich
+  // »Eingehängt« (host: der echte Eintrag, target: sein Ziel, bei Teilmounts der Ordner).
   let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, row, mountedRow } = $props();
 
   const uid = $props.id();
@@ -143,8 +145,8 @@
   {#if mounted.length > 0}
     <div class="mounted-block">
       <MountedSection hosts={mounted}>
-        {#each mounted as host (host.key ?? host.alias)}
-          {@render mountedRow(host)}
+        {#each mounted as item (item.key)}
+          {@render mountedRow(item.host, rowTarget(item))}
         {/each}
       </MountedSection>
     </div>

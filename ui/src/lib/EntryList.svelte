@@ -3,7 +3,7 @@
   import { flip } from 'svelte/animate';
   import { dragHandleZone, dragHandle, SOURCES, TRIGGERS } from 'svelte-dnd-action';
   import { PINNED_ZONE } from './viewModel.js';
-  import { mountTarget } from './mountTarget.js';
+  import { targetLabel } from './mountTarget.js';
 
   // items: [{ id, entry, host, title? }]; row(item, handle) zeichnet eine Zeile.
   // Mit `sortable` eine Zone mit Ziehgriffen (deutsche Bedienhilfe-Texte setzt SortableLayout global).
@@ -12,7 +12,7 @@
   const FLIP_MS = 150;
 
   // Beschriftung für Bedienhilfen: Freigaben als »host / freigabe«, SSH-Server mit Alias.
-  const itemLabel = (item) => mountTarget(item.host).label;
+  const itemLabel = (item) => targetLabel(item.host);
 
   // Lokale Kopie; die Bibliothek verlangt, dass die Zone ihre Items aus consider/finalize übernimmt.
   let local = $state.raw([]);

@@ -8,8 +8,10 @@
   import SmbIcon from './SmbIcon.svelte';
   import StatusDot from './parts/StatusDot.svelte';
 
+  // target: Ziel des Servers; seine Beschriftung steht im Kopf (die kompakte »Eingehängt«-Zeile behält ihre).
   let {
     host,
+    target,
     smb = [],
     buttonStyle = 'both',
     disabled = false,
@@ -34,7 +36,6 @@
   const mountedRows = $derived(sections.mounted);
   const shareRows = $derived(sections.shares);
   const server = $derived({ host: host.host, user: host.user, domain: host.domain });
-  const target = $derived(mountTarget(host));
 
   // Beim Auswählen nie ein Anmeldedialog: ein stilles Laden, bei fehlender Anmeldung nur ein Hinweis.
   onMount(async () => {

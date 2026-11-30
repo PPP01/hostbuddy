@@ -53,7 +53,7 @@ import {
   initialTab,
   targetMenuItems,
   rowMenuItems,
-  rowSource
+  rowTarget
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -194,18 +194,20 @@ describe('viewModel', () => {
       mounts: [{ path: '/opt/b', mountpoint: '/m/fhem.opt-b' }, { path: '/opt/a', mountpoint: '/m/fhem.opt-a' }],
       persistentPaths: ['/opt/a']
     };
-    const only = { alias: 'nur', title: 'Nur', mounted: false, mounts: [{ path: '/srv', mountpoint: '/m/nur.srv' }], persistentPaths: [] };
+    const only = { alias: 'nur', mounted: false, mounts: [{ path: '/srv', mountpoint: '/m/nur.srv' }], persistentPaths: [] };
     const items = mountedItems([{ name: '', hosts: [fhem, only] }], [], 'compact');
-    assert.deepEqual(items.map((i) => i.key ?? i.alias), ['fhem', 'fhem:/opt/a', 'fhem:/opt/b', 'nur:/srv']);
+    assert.deepEqual(items.map((i) => i.key), ['fhem', 'fhem:/opt/a', 'fhem:/opt/b', 'nur:/srv']);
     const a = items.find((i) => i.key === 'fhem:/opt/a');
-    assert.equal(a.kind, 'ssh-folder');
-    assert.equal(a.alias, 'fhem');
-    assert.equal(a.path, '/opt/a');
-    assert.equal(a.mounted, true);
-    assert.equal(a.persistent, true);
-    assert.equal(a.title, 'fhem / /opt/a');
-    assert.equal(items.find((i) => i.key === 'nur:/srv').title, 'Nur / /srv');
-    assert.equal(items.find((i) => i.key === 'fhem:/opt/b').persistent, false);
+    assert.deepEqual(a, { key: 'fhem:/opt/a', host: fhem, path: '/opt/a' });
+    const t = rowTarget(a);
+    assert.equal(t.kind, 'ssh-folder');
+    assert.equal(t.alias, 'fhem');
+    assert.equal(t.path, '/opt/a');
+    assert.equal(t.mounted, true);
+    assert.equal(t.persistent, true);
+    assert.equal(t.label, 'fhem / /opt/a');
+    assert.equal(rowTarget(items.find((i) => i.key === 'nur:/srv')).label, 'nur / /srv');
+    assert.equal(rowTarget(items.find((i) => i.key === 'fhem:/opt/b')).persistent, false);
   });
 
   it('mountedHosts', () => {
@@ -369,7 +371,7 @@ describe('SMB-Pseudo-Hosts', () => {
     assert.equal(entries[0].server, smb[0]);
     assert.equal(entries[0].hosts.length, 2);
     assert.deepEqual(entries[0].hosts[0], {
-      kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', title: 'nas / Filme',
+      kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme',
       hostName: 'nas', user: 'max', mounted: true, mountpoint: '/g/a', linkPath: undefined, favorites: [], pinned: false, persistent: false
     });
     assert.equal(entries[0].hosts[1].alias, 'nas/Musik');
@@ -454,12 +456,12 @@ describe('SMB-Server als Einträge', () => {
   it('mountedItems compact und single', () => {
     const g = [{ name: '', hosts: [{ alias: 'b', mounted: true }, { alias: 'a', mounted: false }, { ...server, mountedCount: 2 }, { ...server, alias: 'smb:leer', host: 'leer', mounted: false, mountedCount: 0 }] }];
     const compact = mountedItems(g, [], 'compact');
-    assert.deepEqual(compact.map((h) => h.title ?? h.alias), ['b', 'nas · 2 eingehängt']);
+    assert.deepEqual(compact.map((r) => r.label ?? r.host.alias), ['b', 'nas · 2 eingehängt']);
     const smb2 = [{ host: 'nas', shares: [{ name: 'Filme', mounted: true }, { name: 'KVM', mounted: true }] }];
     const single = mountedItems(g, smb2, 'single');
-    assert.deepEqual(single.map((h) => h.alias), ['b', 'nas/Filme', 'nas/KVM']);
+    assert.deepEqual(single.map((r) => r.host.alias), ['b', 'nas/Filme', 'nas/KVM']);
     const two = [{ host: 'nas1', shares: [{ name: 'Filme', mounted: true }] }, { host: 'nas2', shares: [{ name: 'Filme', mounted: true }] }];
-    assert.deepEqual(mountedItems([], two, 'single').map((h) => h.alias), ['nas1/Filme', 'nas2/Filme']);
+    assert.deepEqual(mountedItems([], two, 'single').map((r) => r.host.alias), ['nas1/Filme', 'nas2/Filme']);
   });
 
   it('smbPanelSections: jede Freigabe genau in Favoriten, Eingehängt oder Freigaben', () => {
@@ -690,13 +692,13 @@ describe('targetMenuItems', () => {
       const row = mountedItems([{ name: '', hosts: [host] }], [], 'compact').find((i) => i.key === 'fhem:/opt/fhem');
       const menu = (target, isFavorite) => labels(targetMenuItems(target, () => {}, { toggleFavorite: () => {}, isFavorite }));
       const expected = ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', '⚓ Nicht mehr dauerhaft'];
-      assert.deepEqual(menu(mountTarget(row)), expected, 'Eingehängt');
+      assert.deepEqual(menu(rowTarget(row)), expected, 'Eingehängt');
       assert.deepEqual(menu(mountTarget(host, '/opt/fhem')), expected, 'Baum');
       assert.deepEqual(menu(mountTarget(host, '/opt/fhem'), true), expected, 'Favoriten');
     }
     const { calls, run } = recorder();
-    const row = { alias: 'fhem', kind: 'ssh-folder', path: '/opt/fhem', title: 'fhem / /opt/fhem', mounted: true, persistent: false, favorites: [] };
-    const items = targetMenuItems(mountTarget(row), run, { toggleFavorite: () => {} });
+    const host = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }], persistentPaths: [], favorites: [] };
+    const items = targetMenuItems(mountTarget(host, '/opt/fhem'), run, { toggleFavorite: () => {} });
     items.at(-1).onSelect();
     assert.deepEqual(calls, [['persist', { persistent: true, mounted: true }]]);
   });
@@ -733,16 +735,14 @@ describe('targetMenuItems', () => {
     ]);
   });
 
-  it('rowSource: Teilmount-Zeile steht für den Ordner ihres echten Hosts, alles andere für sich selbst', () => {
+  it('rowTarget: Teilmount-Zeile ist der Ordner ihres echten Hosts, alles andere der Eintrag selbst', () => {
     const fhem = { alias: 'fhem', mounted: true, mountpoint: '/m/fhem', mounts: [{ path: '/opt/a', mountpoint: '/m/x' }], persistentPaths: [] };
     const g = [{ name: '', hosts: [fhem] }];
     const [whole, row] = mountedItems(g, [], 'compact');
-    assert.deepEqual(rowSource(g, whole), { host: fhem, path: undefined });
-    assert.deepEqual(rowSource(g, row), { host: fhem, path: '/opt/a' });
-    const target = mountTarget(fhem, '/opt/a');
-    assert.equal(target.label, mountTarget(row).label);
-    assert.equal(target.covered, true, 'Ganz-Host-Mount zählt');
-    // Unbekannter Host: die Zeile bleibt ihr eigenes Ziel.
-    assert.deepEqual(rowSource([], row), { host: row, path: undefined });
+    assert.deepEqual(whole, { key: 'fhem', host: fhem, path: undefined });
+    assert.deepEqual(row, { key: 'fhem:/opt/a', host: fhem, path: '/opt/a' });
+    assert.deepEqual(rowTarget(whole), mountTarget(fhem));
+    assert.deepEqual(rowTarget(row), mountTarget(fhem, '/opt/a'));
+    assert.equal(rowTarget(row).covered, true, 'Ganz-Host-Mount zählt');
   });
 });

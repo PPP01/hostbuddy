@@ -1,5 +1,5 @@
 <script>
-  import { rowSource } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
   import HostLine from './HostLine.svelte';
 
@@ -19,18 +19,17 @@
   } = $props();
 </script>
 
-{#snippet line(host, path, handle, menuExtra)}
-  <HostLine {host} {path} {handle} {menuExtra} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
+{#snippet line(host, target, handle, menuExtra)}
+  <HostLine {host} {target} {handle} {menuExtra} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
 {/snippet}
 
 <div class="list">
   <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
-    {#snippet mountedRow(row)}
-      {@const source = rowSource(view.groups, row)}
-      {@render line(source.host, source.path)}
+    {#snippet mountedRow(host, target)}
+      {@render line(host, target)}
     {/snippet}
     {#snippet row(host, handle, menuExtra)}
-      {@render line(host, undefined, handle, menuExtra)}
+      {@render line(host, mountTarget(host), handle, menuExtra)}
     {/snippet}
   </TabbedList>
 </div>

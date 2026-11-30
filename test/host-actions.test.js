@@ -6,6 +6,7 @@ globalThis.$state = (v) => v;
 
 const { createHostActions } = await import('../ui/src/lib/hostActions.svelte.js');
 const { mountTarget } = await import('../ui/src/lib/mountTarget.js');
+const { mountedItems, rowTarget } = await import('../ui/src/lib/viewModel.js');
 
 function makeApi() {
   const calls = [];
@@ -317,9 +318,9 @@ describe('visibleError', () => {
     api.unmount = failing(() => {}, 'busy', 'BUSY');
     const ha = createHostActions(api, async () => {}, { findHost });
     await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
-    const row = { ...fhem, kind: 'ssh-folder', path: '/opt/fhem', mounted: true, title: 'fhem / /opt/fhem' };
+    const [row] = mountedItems([{ name: '', hosts: [fhem] }], [], 'compact');
     assert.deepEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem')), { text: 'busy', code: 'BUSY' });
-    assert.deepEqual(ha.visibleError(mountTarget(row)), { text: 'busy', code: 'BUSY' });
+    assert.deepEqual(ha.visibleError(rowTarget(row)), { text: 'busy', code: 'BUSY' });
     assert.equal(ha.visibleError(mountTarget(fhem, '/srv')), null);
     assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'busy', code: 'BUSY' });
     // Wiederholen und »Trotzdem lösen« lesen weiter Aktion und Pfad aus dem Zustand.

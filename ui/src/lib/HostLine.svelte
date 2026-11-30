@@ -1,5 +1,5 @@
 <script>
-  import { KIND, mountTarget } from './mountTarget.js';
+  import { KIND } from './mountTarget.js';
   import MountLine from './MountLine.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
@@ -7,10 +7,10 @@
 
   // Zeile der Listenansicht: den Kopf zeichnet MountLine, hier steht nur der aufklappbare Bereich der Art –
   // beim SSH-Host Favoriten und Ordnerbaum, beim SMB-Server die Freigaben; Freigabe und Teilmount haben keinen.
-  // path: Ordner einer Teilmount-Zeile aus »Eingehängt«.
+  // host: der echte Eintrag; target: sein Ziel (bei einer Teilmount-Zeile aus »Eingehängt« der Ordner).
   let {
     host,
-    path,
+    target,
     disabled = false,
     actions,
     buttonStyle = 'both',
@@ -28,7 +28,6 @@
   let browserOpen = $state(false);
   let sharesOpen = $state(false);
 
-  const target = $derived(mountTarget(host, path));
   const line = $derived({ target, host, actions, buttonStyle, handle, menuExtra });
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 </script>
@@ -77,6 +76,7 @@
       {#key host.alias}
         <SmbServerPanel
           {host}
+          {target}
           {smb}
           {buttonStyle}
           {disabled}

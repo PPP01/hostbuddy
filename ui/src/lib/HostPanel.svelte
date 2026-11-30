@@ -35,6 +35,7 @@
   {#key host.alias}
     <SmbServerPanel
       {host}
+      {target}
       {smb}
       {buttonStyle}
       {disabled}
