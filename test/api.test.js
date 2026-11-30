@@ -2291,3 +2291,99 @@ describe('Dauerhafte Mounts', () => {
     }
   });
 });
+
+describe('Teilmounts (path)', () => {
+  const whole = { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1', partial: false };
+  const part = { alias: 'docker1', remotePath: '/srv/app', mountpoint: '/m/docker1@srv-app', partial: true };
+
+  it('POST /api/mount mit path hängt den Ordner ein und merkt ihn nicht im Verlauf', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1', path: '/srv/app/' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.mountCalls, [{ mount: 'docker1', path: '/srv/app' }]);
+      assert.deepEqual(h.getState().recent ?? [], []);
+      await post('/api/mount', { alias: 'docker1' });
+      assert.equal(h.getState().recent.length, 1);
+    });
+  });
+
+  it('POST /api/mount: ungültiger path → 400 INVALID_PATH; path / wie ohne path', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      for (const bad of ['/a/../b', 'rel', '', 5]) {
+        const res = await post('/api/mount', { alias: 'docker1', path: bad });
+        assert.equal(res.status, 400, String(bad));
+        assert.equal((await res.json()).code, 'INVALID_PATH');
+      }
+      assert.deepEqual(h.mountCalls, []);
+      assert.equal((await post('/api/mount', { alias: 'docker1', path: '/' })).status, 200);
+      assert.deepEqual(h.mountCalls, ['docker1']);
+    });
+  });
+
+  it('POST /api/mount: Passwort und path gehen gemeinsam an mounts.mount', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      await post('/api/mount', { alias: 'docker1', path: '/srv/app', password: 'pw' });
+      assert.deepEqual(h.mountCalls, [{ mount: 'docker1', password: 'pw', path: '/srv/app' }]);
+    });
+  });
+
+  it('POST /api/mount: ein eingehängter Ganz-Host zählt nicht als »schon eingehängt« für einen Ordner', async () => {
+    await withHarness({ mounted: [whole] }, async ({ h, post }) => {
+      const res = await post('/api/mount', { alias: 'docker1', path: '/srv/app', password: 'pw', save: true });
+      assert.equal(res.status, 200);
+      assert.ok(h.secretCalls.some((c) => c.fn === 'set'), 'Passwort wird gespeichert, weil der Ordner noch nicht eingehängt war');
+    });
+  });
+
+  it('POST /api/unmount reicht path durch', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      assert.equal((await post('/api/unmount', { alias: 'docker1', path: '/srv/app', lazy: true })).status, 200);
+      assert.deepEqual(h.mountCalls, [{ unmount: 'docker1', opts: { lazy: true, path: '/srv/app' } }]);
+      assert.equal((await post('/api/unmount', { alias: 'docker1', path: '../x' })).status, 400);
+    });
+  });
+
+  it('POST /api/open nimmt den abdeckenden Mount', async () => {
+    await withHarness({ mounted: [whole, part] }, async ({ h, post }) => {
+      const r1 = await post('/api/open', { alias: 'docker1', kind: 'files', path: '/srv/app/sub' });
+      assert.equal((await r1.json()).path, '/m/docker1@srv-app/sub');
+      const r2 = await post('/api/open', { alias: 'docker1', kind: 'files', path: '/etc' });
+      assert.equal((await r2.json()).path, '/m/docker1/etc');
+      const r3 = await post('/api/open', { alias: 'docker1', kind: 'files' });
+      assert.equal((await r3.json()).path, '/m/docker1');
+      assert.equal(h.openCalls.length, 3);
+    });
+  });
+
+  it('POST /api/open: nur Teilmount – Pfad außerhalb und Host ohne Pfad → 409 NOT_MOUNTED', async () => {
+    await withHarness({ mounted: [part] }, async ({ post }) => {
+      const out = await post('/api/open', { alias: 'docker1', kind: 'files', path: '/etc' });
+      assert.equal(out.status, 409);
+      assert.equal((await out.json()).code, 'NOT_MOUNTED');
+      assert.equal((await post('/api/open', { alias: 'docker1', kind: 'code' })).status, 409);
+      assert.equal((await post('/api/open', { alias: 'docker1', kind: 'files', path: '/srv/app' })).status, 200);
+    });
+  });
+
+  it('POST /api/persistent speichert Ordner-Einträge getrennt vom Host-Eintrag', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      let res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'DOCKER1', path: '/srv/app/' }, persistent: true });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().persistent, [{ kind: 'ssh', alias: 'docker1', path: '/srv/app' }]);
+      await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true });
+      assert.equal(h.getState().persistent.length, 2);
+      res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1', path: '/srv/app' }, persistent: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().persistent, [{ kind: 'ssh', alias: 'docker1' }]);
+    });
+  });
+
+  it('POST /api/persistent: ungültiger Pfad → 400, unbekannter Alias → 404', async () => {
+    await withHarness({}, async ({ post }) => {
+      let res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1', path: '/a/../b' }, persistent: true });
+      assert.equal(res.status, 400);
+      res = await post('/api/persistent', { entry: { kind: 'ssh', alias: 'gibtsnicht', path: '/srv' }, persistent: true });
+      assert.equal(res.status, 404);
+    });
+  });
+});

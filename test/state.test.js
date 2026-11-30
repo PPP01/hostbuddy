@@ -1162,3 +1162,95 @@ describe('dauerhafte Einträge', () => {
     assert.equal(all.find((h) => h.alias === 'web').persistent, false);
   });
 });
+
+describe('Teilmounts im Zustand', () => {
+  const state = {
+    seeded: true,
+    groups: [],
+    hostGroup: {},
+    favorites: {},
+    pinned: [],
+    persistent: [],
+    recent: [],
+    settings: { ...DEFAULT_SETTINGS },
+    collapsed: [],
+    order: {},
+    smb: []
+  };
+
+  it('normalizeEntry nimmt einen Ordner-Pfad an und normalisiert ihn', () => {
+    assert.deepEqual(
+      normalizeEntry({ kind: 'ssh', alias: 'fhem', path: '/opt/fhem/' }),
+      { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }
+    );
+    assert.deepEqual(normalizeEntry({ kind: 'ssh', alias: 'fhem' }), { kind: 'ssh', alias: 'fhem' });
+  });
+
+  it('normalizeEntry lehnt ungültige Ordner-Pfade ab', () => {
+    for (const bad of ['/', '', '/a/../b', 'rel', 5, null]) {
+      assert.equal(normalizeEntry({ kind: 'ssh', alias: 'fhem', path: bad }), null, String(bad));
+    }
+  });
+
+  it('entryKey trennt Host und Ordner', () => {
+    assert.equal(entryKey({ kind: 'ssh', alias: 'Fhem' }), 'ssh:fhem');
+    assert.equal(entryKey({ kind: 'ssh', alias: 'Fhem', path: '/opt/Fhem' }), 'ssh:fhem:/opt/Fhem');
+  });
+
+  it('setPersistent führt Host- und Ordner-Eintrag getrennt', () => {
+    let s = setPersistent(state, { kind: 'ssh', alias: 'fhem' }, true);
+    s = setPersistent(s, { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, true);
+    assert.equal(s.persistent.length, 2);
+    s = setPersistent(s, { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, false);
+    assert.deepEqual(s.persistent, [{ kind: 'ssh', alias: 'fhem' }]);
+  });
+
+  it('setPinned lehnt Ordner-Einträge ab', () => {
+    assert.throws(
+      () => setPinned(state, { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, true),
+      { code: 'INVALID' }
+    );
+  });
+
+  it('pruneState behält Ordner-Einträge bekannter Aliase und entfernt unbekannte', () => {
+    const s = {
+      ...state,
+      persistent: [
+        { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' },
+        { kind: 'ssh', alias: 'weg', path: '/opt/x' }
+      ]
+    };
+    assert.deepEqual(pruneState(s, ['fhem']).persistent, [{ kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }]);
+  });
+
+  it('buildView trennt Ganz-Host-Mount, Teilmounts und Anker je Ordner', () => {
+    const hosts = [{ alias: 'fhem', sourceFile: 'c' }];
+    const mounted = [
+      { alias: 'fhem', remotePath: '/', mountpoint: '/m/fhem', partial: false },
+      { alias: 'fhem', remotePath: '/opt/b', mountpoint: '/m/fhem@opt-b', partial: true },
+      { alias: 'fhem', remotePath: '/opt/a', mountpoint: '/m/fhem@opt-a', partial: true }
+    ];
+    const s = { ...state, persistent: [{ kind: 'ssh', alias: 'fhem', path: '/opt/a' }] };
+    const host = buildView(hosts, s, mounted).groups[0].hosts[0];
+    assert.equal(host.mounted, true);
+    assert.equal(host.mountpoint, '/m/fhem');
+    assert.deepEqual(host.mounts, [
+      { path: '/opt/a', mountpoint: '/m/fhem@opt-a' },
+      { path: '/opt/b', mountpoint: '/m/fhem@opt-b' }
+    ]);
+    assert.equal(host.persistent, false);
+    assert.deepEqual(host.persistentPaths, ['/opt/a']);
+  });
+
+  it('buildView: nur Teilmount heißt nicht eingehängt; Host-Anker bleibt vom Ordner-Anker getrennt', () => {
+    const hosts = [{ alias: 'fhem', sourceFile: 'c' }];
+    const mounted = [{ alias: 'FHEM', remotePath: '/opt/a', mountpoint: '/m/FHEM@opt-a', partial: true }];
+    const s = { ...state, persistent: [{ kind: 'ssh', alias: 'fhem' }] };
+    const host = buildView(hosts, s, mounted).groups[0].hosts[0];
+    assert.equal(host.mounted, false);
+    assert.equal('mountpoint' in host, false);
+    assert.equal(host.mounts.length, 1);
+    assert.equal(host.persistent, true);
+    assert.deepEqual(host.persistentPaths, []);
+  });
+});

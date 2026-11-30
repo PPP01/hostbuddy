@@ -371,3 +371,56 @@ describe('Zustandsdatei', () => {
     }
   });
 });
+
+describe('runAutomount mit Ordner-Einträgen (Teilmounts)', () => {
+  const folderState = (extra = {}) => ({
+    persistent: [{ kind: 'ssh', alias: 'alpha', path: '/opt/a' }],
+    passwords: [],
+    smb: [],
+    ...extra
+  });
+
+  it('hängt einen fehlenden Teilmount mit path ein und bezeichnet ihn als alias:/pfad', async () => {
+    const env = makeEnv({ state: folderState() });
+    const res = await runAutomount(env.deps);
+    assert.deepEqual(env.mountCalls, [{ alias: 'alpha', opts: { path: '/opt/a' } }]);
+    assert.equal(res.results[0].status, 'mounted');
+    assert.equal(res.results[0].label, 'alpha:/opt/a');
+    assert.equal(res.results[0].key, 'ssh:alpha:/opt/a');
+  });
+
+  it('hängt den Teilmount auch ein, wenn nur der Ganz-Host eingehängt ist', async () => {
+    const env = makeEnv({
+      state: folderState(),
+      sshMounted: [{ alias: 'alpha', remotePath: '/', mountpoint: '/m/alpha', partial: false }]
+    });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.results[0].status, 'mounted');
+  });
+
+  it('überspringt einen schon eingehängten Teilmount', async () => {
+    const env = makeEnv({
+      state: folderState(),
+      sshMounted: [{ alias: 'alpha', remotePath: '/opt/a', mountpoint: '/m/alpha@opt-a', partial: true }]
+    });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.results[0].status, 'skipped');
+    assert.equal(env.mountCalls.length, 0);
+  });
+
+  it('Eintrag zu unbekanntem Alias scheitert dauerhaft wie beim Host', async () => {
+    const env = makeEnv({ state: { persistent: [{ kind: 'ssh', alias: 'weg', path: '/x' }], passwords: [], smb: [] } });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.results[0].status, 'failed');
+    assert.equal(res.results[0].kind, 'permanent');
+    assert.equal(res.results[0].label, 'weg:/x');
+  });
+
+  it('übergibt das Schlüsselbund-Passwort zusammen mit path', async () => {
+    const env = makeEnv({
+      state: { persistent: [{ kind: 'ssh', alias: 'passwort', path: '/opt/a' }], passwords: ['passwort'], smb: [] }
+    });
+    await runAutomount(env.deps);
+    assert.deepEqual(env.mountCalls, [{ alias: 'passwort', opts: { password: 'geheim', path: '/opt/a' } }]);
+  });
+});

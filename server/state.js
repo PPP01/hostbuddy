@@ -92,7 +92,11 @@ export function normalizeEntry(raw) {
   if (raw.kind === 'ssh') {
     const a = raw.alias;
     if (typeof a !== 'string' || a.length < 1 || a.length > 255 || CONTROL_CHARS_RE.test(a) || a.includes('/') || a === '__proto__') return null;
-    return { kind: 'ssh', alias: a };
+    if (raw.path === undefined) return { kind: 'ssh', alias: a };
+    // Ordner-Eintrag (Teilmount): nur gültige Pfade ungleich »/«.
+    const folder = normalizeRemotePath(raw.path);
+    if (folder === null || folder === '' || folder === '/') return null;
+    return { kind: 'ssh', alias: a, path: folder };
   }
   if (raw.kind === 'smb') {
     if (!isValidHost(raw.host) || !isValidShare(raw.share)) return null;
@@ -104,7 +108,7 @@ export function normalizeEntry(raw) {
 /** Vergleichsschlüssel eines Eintrags ohne Beachtung der Schreibweise. */
 export function entryKey(entry) {
   if (entry.kind === 'smb') return `smb:${entry.host.toLowerCase()}/${entry.share.toLowerCase()}`;
-  return `ssh:${entry.alias.toLowerCase()}`;
+  return entry.path === undefined ? `ssh:${entry.alias.toLowerCase()}` : `ssh:${entry.alias.toLowerCase()}:${entry.path}`;
 }
 
 /** Normalisiert die Favoritenliste: Ungültiges und Doppelte (erster gewinnt) fallen weg, die Reihenfolge bleibt. */
@@ -706,6 +710,9 @@ export function setPinned(state, entry, pinned) {
   if (!normalized || typeof pinned !== 'boolean') {
     throw makeStateError('INVALID', 'Ungültiger Favorit.');
   }
+  if (normalized.path !== undefined) {
+    throw makeStateError('INVALID', 'Ordner lassen sich nicht anheften.');
+  }
   const key = entryKey(normalized);
   const rest = normalizePinned(state.pinned).filter((e) => entryKey(e) !== key);
   return { ...state, ...carry(state), pinned: pinned ? [...rest, normalized] : rest };
@@ -789,14 +796,22 @@ export function migrateSmbGroups(state) {
  * Erzeugt das gruppierte Ansichtsmodell für die Oberfläche.
  */
 export function buildView(hosts, state, mounted, smbHosts = []) {
+  // Ganz-Host-Mount je Alias; Teilmounts (partial) zählen nicht als »eingehängt«, sondern stehen in `mounts`.
   const mountMap = new Map();
+  const partialMap = new Map();
   for (const m of mounted) {
-    mountMap.set(m.alias.toLowerCase(), m);
+    const key = m.alias.toLowerCase();
+    if (m.partial) {
+      partialMap.set(key, [...(partialMap.get(key) ?? []), { path: m.remotePath, mountpoint: m.mountpoint }]);
+    } else {
+      mountMap.set(key, m);
+    }
   }
 
   const favorites = normalizeFavorites(state.favorites);
   const pinnedSshKeys = new Set(normalizePinned(state.pinned).filter((e) => e.kind === 'ssh').map(entryKey));
-  const persistentSshKeys = new Set(normalizePinned(state.persistent).filter((e) => e.kind === 'ssh').map(entryKey));
+  const persistentEntries = normalizePinned(state.persistent).filter((e) => e.kind === 'ssh');
+  const persistentSshKeys = new Set(persistentEntries.filter((e) => e.path === undefined).map(entryKey));
   const passwordSet = new Set(normalizePasswords(state.passwords));
   const groupSet = new Set(state.groups);
   const buckets = new Map();
@@ -820,6 +835,10 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
           group: inGroup ? groupName : '',
           mounted: Boolean(mount),
           ...(mount ? { mountpoint: mount.mountpoint } : {}),
+          mounts: (partialMap.get(host.alias.toLowerCase()) ?? []).sort((a, b) => a.path.localeCompare(b.path)),
+          persistentPaths: persistentEntries
+            .filter((e) => e.path !== undefined && e.alias.toLowerCase() === host.alias.toLowerCase())
+            .map((e) => e.path),
           favorites: favKey !== undefined ? [...favorites[favKey]] : [],
           pinned: pinnedSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),

@@ -5,7 +5,10 @@ import {
   toSshfsMounts,
   sshfsArgs,
   createMounts,
-  resolveOpenPath
+  resolveOpenPath,
+  partialMountName,
+  findMount,
+  findCoveringMount
 } from '../server/mounts.js';
 
 /** Erstellt eine Mounts-Instanz mit Standardwerten und optionalen Überschreibungen. */
@@ -55,12 +58,156 @@ describe('parseProcMounts & toSshfsMounts', () => {
 
     const sshfs = toSshfsMounts(entries);
     assert.deepEqual(sshfs, [
-      { alias: 'docker1', remotePath: '/', mountpoint: '/tmp/b/docker1' },
-      { alias: 'docker2', remotePath: '/my dir', mountpoint: '/tmp/b/docker2' },
-      { alias: 'ha', remotePath: '/', mountpoint: '/tmp/b/ha' },
-      { alias: 'docker4', remotePath: '/home/patric', mountpoint: '/tmp/b/docker4' },
-      { alias: 'docker5', remotePath: '', mountpoint: '/tmp/b/docker5' }
+      { alias: 'docker1', remotePath: '/', mountpoint: '/tmp/b/docker1', partial: false },
+      { alias: 'docker2', remotePath: '/my dir', mountpoint: '/tmp/b/docker2', partial: false },
+      { alias: 'ha', remotePath: '/', mountpoint: '/tmp/b/ha', partial: false },
+      { alias: 'docker4', remotePath: '/home/patric', mountpoint: '/tmp/b/docker4', partial: false },
+      { alias: 'docker5', remotePath: '', mountpoint: '/tmp/b/docker5', partial: false }
     ]);
+  });
+});
+
+describe('Teilmounts: Zuordnung und Hilfsfunktionen', () => {
+  it('erkennt Teilmounts (<alias>@…) nur mit Quellpfad ungleich / und leer', () => {
+    const text = [
+      'fhem:/opt/fhem /m/fhem@opt-fhem fuse.sshfs rw 0 0',
+      'fhem:/ /m/fhem@x fuse.sshfs rw 0 0',
+      'fhem: /m/fhem@y fuse.sshfs rw 0 0',
+      'anderer:/opt /m/fhem@z fuse.sshfs rw 0 0',
+      'fhem:/opt /m/Fhem@opt fuse.sshfs rw 0 0',
+      'fhem:/srv/my\\040dir /m/fhem@srv-my\\040dir fuse.sshfs rw 0 0',
+      'fhem:/opt/a /m/fhem@nfs nfs rw 0 0'
+    ].join('\n');
+    assert.deepEqual(toSshfsMounts(parseProcMounts(text, '/m')), [
+      { alias: 'fhem', remotePath: '/opt/fhem', mountpoint: '/m/fhem@opt-fhem', partial: true },
+      { alias: 'Fhem', remotePath: '/opt', mountpoint: '/m/Fhem@opt', partial: true },
+      { alias: 'fhem', remotePath: '/srv/my dir', mountpoint: '/m/fhem@srv-my dir', partial: true }
+    ]);
+  });
+
+  it('bildet Mountpunkt-Namen aus Alias und Pfad', () => {
+    assert.equal(partialMountName('fhem', '/opt/fhem'), 'fhem@opt-fhem');
+    assert.equal(partialMountName('fhem', '/srv/my dir'), 'fhem@srv-my dir');
+  });
+
+  const whole = { alias: 'fhem', remotePath: '/', mountpoint: '/m/fhem', partial: false };
+  const part = { alias: 'fhem', remotePath: '/opt/fhem', mountpoint: '/m/fhem@opt-fhem', partial: true };
+
+  it('findMount unterscheidet Ganz-Host und Teilmount', () => {
+    const list = [part, whole];
+    assert.equal(findMount(list, 'FHEM'), whole);
+    assert.equal(findMount(list, 'fhem', '/'), whole);
+    assert.equal(findMount(list, 'fhem', '/opt/fhem'), part);
+    assert.equal(findMount(list, 'fhem', '/etc'), undefined);
+    assert.equal(findMount([part], 'fhem'), undefined);
+  });
+
+  it('findCoveringMount wählt den längsten Präfix, ersatzweise den Ganz-Host-Mount', () => {
+    const list = [part, whole];
+    assert.equal(findCoveringMount(list, 'fhem', '/opt/fhem'), part);
+    assert.equal(findCoveringMount(list, 'fhem', '/opt/fhem/conf'), part);
+    assert.equal(findCoveringMount(list, 'fhem', '/etc'), whole);
+    assert.equal(findCoveringMount(list, 'fhem', '/opt/fhemx'), whole);
+    assert.equal(findCoveringMount(list, 'fhem', ''), whole);
+    assert.equal(findCoveringMount([part], 'fhem', '/etc'), undefined);
+    assert.equal(findCoveringMount([part], 'fhem', '/opt/fhemx'), undefined);
+    assert.equal(findCoveringMount([part], 'fhem', ''), undefined);
+  });
+});
+
+describe('Teilmounts: mount und unmount', () => {
+  function setup(initial = '') {
+    let proc = initial;
+    const calls = [];
+    const dirs = [];
+    const rmdirs = [];
+    const mounts = makeMounts(
+      async (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        if (cmd === 'sshfs') proc += `${args[0]} ${args[1].replaceAll(' ', '\\040')} fuse.sshfs rw 0 0\n`;
+        if (cmd === 'fusermount3') proc = proc.split('\n').filter((l) => !l.includes(` ${args[1]} `)).join('\n');
+        return result();
+      },
+      { readProcMounts: () => proc, mkdir: async (p) => { dirs.push(p); }, rmdir: async (p) => { rmdirs.push(p); } }
+    );
+    return { mounts, calls, dirs, rmdirs };
+  }
+
+  it('hängt einen Ordner an <alias>@<slug> ein', async () => {
+    const { mounts, calls, dirs } = setup();
+    const info = await mounts.mount('fhem', { path: '/opt/fhem' });
+    assert.deepEqual(dirs, ['/m/fhem@opt-fhem']);
+    assert.equal(calls[0].cmd, 'sshfs');
+    assert.deepEqual(calls[0].args.slice(0, 2), ['fhem:/opt/fhem', '/m/fhem@opt-fhem']);
+    assert.deepEqual(info, { alias: 'fhem', remotePath: '/opt/fhem', mountpoint: '/m/fhem@opt-fhem', partial: true });
+  });
+
+  it('normalisiert abschließenden Schrägstrich; path / ist der Ganz-Host-Mount', async () => {
+    const a = setup();
+    await a.mounts.mount('fhem', { path: '/opt/fhem/' });
+    assert.equal(a.calls[0].args[0], 'fhem:/opt/fhem');
+    const b = setup();
+    const info = await b.mounts.mount('fhem', { path: '/' });
+    assert.equal(b.calls[0].args[0], 'fhem:/');
+    assert.equal(info.partial, false);
+    assert.equal(info.mountpoint, '/m/fhem');
+  });
+
+  it('hängt Pfade mit Leerzeichen ein und findet sie wieder', async () => {
+    const { mounts } = setup();
+    const info = await mounts.mount('fhem', { path: '/srv/my dir' });
+    assert.equal(info.mountpoint, '/m/fhem@srv-my dir');
+    assert.equal(info.remotePath, '/srv/my dir');
+  });
+
+  it('weicht bei Namenskollision auf -2 aus', async () => {
+    const { mounts, dirs } = setup('fhem:/opt-fhem /m/fhem@opt-fhem fuse.sshfs rw 0 0\n');
+    const info = await mounts.mount('fhem', { path: '/opt/fhem' });
+    assert.deepEqual(dirs, ['/m/fhem@opt-fhem-2']);
+    assert.equal(info.mountpoint, '/m/fhem@opt-fhem-2');
+    assert.equal(info.remotePath, '/opt/fhem');
+  });
+
+  it('gibt einen vorhandenen Teilmount zurück, ohne sshfs zu starten', async () => {
+    const { mounts, calls } = setup('fhem:/opt/fhem /m/fhem@opt-fhem fuse.sshfs rw 0 0\n');
+    const info = await mounts.mount('fhem', { path: '/opt/fhem' });
+    assert.equal(info.mountpoint, '/m/fhem@opt-fhem');
+    assert.equal(calls.length, 0);
+  });
+
+  it('lehnt ungültige Pfade ab, ohne etwas anzulegen oder zu starten', async () => {
+    const { mounts, calls, dirs } = setup();
+    for (const bad of ['/a/../b', 'rel', '', '/a\nb', 5]) {
+      await assert.rejects(() => mounts.mount('fhem', { path: bad }), { code: 'INVALID_PATH' }, String(bad));
+      await assert.rejects(() => mounts.unmount('fhem', { path: bad }), { code: 'INVALID_PATH' }, String(bad));
+    }
+    assert.equal(calls.length, 0);
+    assert.equal(dirs.length, 0);
+  });
+
+  it('hängt Teilmount und Ganz-Host-Mount unabhängig voneinander aus', async () => {
+    const { mounts, calls } = setup(
+      'fhem:/ /m/fhem fuse.sshfs rw 0 0\nfhem:/opt/fhem /m/fhem@opt-fhem fuse.sshfs rw 0 0\n'
+    );
+    await mounts.unmount('fhem', { path: '/opt/fhem' });
+    assert.deepEqual(calls.at(-1).args, ['-u', '/m/fhem@opt-fhem']);
+    assert.deepEqual(mounts.list().map((m) => m.mountpoint), ['/m/fhem']);
+    await mounts.mount('fhem', { path: '/opt/fhem' });
+    await mounts.unmount('fhem');
+    assert.deepEqual(calls.at(-1).args, ['-u', '/m/fhem']);
+    assert.deepEqual(mounts.list().map((m) => m.mountpoint), ['/m/fhem@opt-fhem']);
+  });
+
+  it('meldet NOT_MOUNTED für einen nicht eingehängten Ordner', async () => {
+    const { mounts } = setup('fhem:/ /m/fhem fuse.sshfs rw 0 0\n');
+    await assert.rejects(() => mounts.unmount('fhem', { path: '/nicht/da' }), { code: 'NOT_MOUNTED' });
+  });
+});
+
+describe('sshfsArgs mit Pfad', () => {
+  it('nimmt den Pfad als Quelle, Standard ist /', () => {
+    assert.equal(sshfsArgs('fhem', '/m/x', { path: '/opt/fhem' })[0], 'fhem:/opt/fhem');
+    assert.equal(sshfsArgs('fhem', '/m/x')[0], 'fhem:/');
   });
 });
 
@@ -109,7 +256,7 @@ describe('createMounts', () => {
     );
 
     const info = await mounts.mount('docker1');
-    assert.deepEqual(info, { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' });
+    assert.deepEqual(info, { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1', partial: false });
     assert.deepEqual(dirs, ['/m/docker1']);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].cmd, 'sshfs');

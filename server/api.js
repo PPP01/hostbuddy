@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveOpenPath } from './mounts.js';
+import { findCoveringMount, findMount, resolveOpenPath } from './mounts.js';
 import { MODES as OPEN_MODES } from './workspace.js';
 import { ALIAS_RE, findHost, validateNewHost } from './sshconfig.js';
 import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
@@ -286,6 +286,18 @@ export function createApp(deps) {
     return note;
   }
 
+  // Optionaler Pfad eines Mounts: fehlt oder »/« → null (Ganz-Host), sonst der normalisierte Pfad.
+  // Ungültig: Antwort 400 INVALID_PATH senden und false liefern.
+  function parseMountPath(res, body) {
+    if (body.path === undefined) return null;
+    const normalized = normalizeRemotePath(body.path);
+    if (normalized === null || normalized === '') {
+      sendJson(res, 400, { error: 'Ungültiger Pfad.', code: 'INVALID_PATH' });
+      return false;
+    }
+    return normalized === '/' ? null : normalized;
+  }
+
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
       const { hosts, groupHints, complete } = loadHosts();
@@ -345,6 +357,8 @@ export function createApp(deps) {
         sendJson(res, 404, { error: 'Unbekannter Host.' });
         return;
       }
+      const folder = parseMountPath(res, body);
+      if (folder === false) return;
       if (!passwordTypeOk(res, body)) return;
       if (body.password !== undefined && !isValidPassword(body.password)) {
         sendJson(res, 400, { error: 'Ungültiges Passwort.', code: 'INVALID' });
@@ -362,17 +376,17 @@ export function createApp(deps) {
       const { password, source } = resolved;
 
       // Bereits eingehängt? Dann kein Speichern nach Erfolg.
-      const wasMounted = mounts.list().some(
-        (m) => m.alias.toLowerCase() === host.alias.toLowerCase()
-      );
+      const wasMounted = findMount(mounts.list(), host.alias, folder ?? '/') !== undefined;
 
       try {
-        const mount = await mounts.mount(host.alias, password !== undefined ? { password } : undefined);
+        const mountOpts = { ...(password !== undefined ? { password } : {}), ...(folder ? { path: folder } : {}) };
+        const mount = await mounts.mount(host.alias, Object.keys(mountOpts).length > 0 ? mountOpts : undefined);
         let note;
         if (!wasMounted && source === 'body' && body.save === true) {
           note = await rememberPassword('ssh', host.alias, password);
         }
-        rememberRecent({ kind: 'ssh', alias: host.alias });
+        // Teilmounts landen nicht im Verlauf; der Verlauf gehört dem Host.
+        if (!folder) rememberRecent({ kind: 'ssh', alias: host.alias });
         sendJson(res, 200, { ok: true, mount, ...(note ? { note } : {}) });
       } catch (err) {
         sendAuthError(res, err, source);
@@ -386,8 +400,10 @@ export function createApp(deps) {
         sendJson(res, 404, { error: 'Unbekannter Host.' });
         return;
       }
+      const folder = parseMountPath(res, body);
+      if (folder === false) return;
       try {
-        await mounts.unmount(host.alias, { lazy: Boolean(body.lazy) });
+        await mounts.unmount(host.alias, { lazy: Boolean(body.lazy), ...(folder ? { path: folder } : {}) });
         sendJson(res, 200, { ok: true });
       } catch (err) {
         sendJson(res, mapMountErrorStatus(err.code), { error: err.message, code: err.code });
@@ -564,7 +580,7 @@ export function createApp(deps) {
           sendJson(res, 404, { error: 'Unbekannter Host.' });
           return null;
         }
-        return setPersistent(s, { kind: 'ssh', alias: host.alias }, body.persistent);
+        return setPersistent(s, { kind: 'ssh', alias: host.alias, ...(entry.path !== undefined ? { path: entry.path } : {}) }, body.persistent);
       }, finish);
     }],
 
@@ -834,7 +850,7 @@ export function createApp(deps) {
           return;
         }
 
-        const mount = mounts.list().find((m) => m.alias.toLowerCase() === host.alias.toLowerCase());
+        const mount = findCoveringMount(mounts.list(), host.alias, remotePath);
         if (!mount) {
           sendJson(res, 409, { error: 'Host ist nicht eingehängt.', code: 'NOT_MOUNTED' });
           return;

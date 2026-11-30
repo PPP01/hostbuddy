@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
 import { redactSecret } from './errors.js';
-import { createMounts } from './mounts.js';
+import { createMounts, findMount } from './mounts.js';
 import { createSecrets } from './secrets.js';
 import { createSmb, defaultProbe } from './smb.js';
 import { run as defaultRun } from './run.js';
@@ -101,7 +101,7 @@ export async function runAutomount(deps) {
     // Nach der Frist sind gemeldete Einträge endgültig erledigt.
     if (deadline && notified.has(key)) continue;
     const isSmb = entry.kind === 'smb';
-    const label = isSmb ? `${entry.host} / ${entry.share}` : entry.alias;
+    const label = isSmb ? `${entry.host} / ${entry.share}` : entry.path ? `${entry.alias}:${entry.path}` : entry.alias;
     let password;
     let usedKeyringPassword = false;
     try {
@@ -124,14 +124,15 @@ export async function runAutomount(deps) {
       } else {
         const host = findHost(loadHosts().hosts, entry.alias);
         if (!host) throw Object.assign(new Error('Unbekannter Host-Alias.'), { code: 'UNKNOWN_HOST' });
-        const alreadyMounted = mounts.list().some((m) => m.alias.toLowerCase() === entry.alias.toLowerCase());
+        const alreadyMounted = findMount(mounts.list(), entry.alias, entry.path ?? '/') !== undefined;
         if (alreadyMounted) {
           outcome = 'skipped';
         } else {
           const resolved = await resolveStoredPassword('ssh', entry.alias, {}, state, secrets);
           password = resolved.password;
           usedKeyringPassword = resolved.source === 'keyring';
-          await mounts.mount(entry.alias, password ? { password } : undefined);
+          const mountOpts = { ...(password ? { password } : {}), ...(entry.path ? { path: entry.path } : {}) };
+          await mounts.mount(entry.alias, Object.keys(mountOpts).length > 0 ? mountOpts : undefined);
           outcome = 'mounted';
         }
       }
