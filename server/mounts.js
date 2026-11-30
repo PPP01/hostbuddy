@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { run as defaultRun } from './run.js';
-import { makeCodedError, redactSecret } from './errors.js';
+import { makeCodedError } from './errors.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
+import { runFailure } from './runFailure.js';
 
 function makeMountError(code, message) {
   return makeCodedError(code, message);
@@ -91,6 +92,32 @@ export function sshfsArgs(alias, mountpoint, { password = false, path = '/' } = 
 }
 
 /**
+ * Ergänzt die allgemeine Auswertung um die sshfs-Regeln: Anmeldung, unbekannter Host-Schlüssel, SFTP-Hinweis.
+ * TIMEOUT und NOT_INSTALLED bleiben unverändert.
+ */
+function sshfsFailure(failure, res, { alias, hasPassword }) {
+  if (failure.code !== 'MOUNT_FAILED') return failure;
+  const stderr = res.stderr ?? '';
+  // Server verlangt Passwort oder keyboard-interactive
+  if (/Permission denied \([^)]*(password|keyboard-interactive)/i.test(stderr)) {
+    return hasPassword
+      ? makeMountError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
+      : makeMountError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+  }
+  // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
+  if (hasPassword && /Host key verification failed|No .* host key is known/i.test(stderr)) {
+    return makeMountError(
+      'HOSTKEY_UNKNOWN',
+      `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
+    );
+  }
+  if (/remote host has disconnected/i.test(stderr)) {
+    failure.message += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
+  }
+  return failure;
+}
+
+/**
  * Erstellt die Mount-Steuerung mit injizierbaren Abhängigkeiten.
  */
 export function createMounts(deps) {
@@ -155,43 +182,24 @@ export function createMounts(deps) {
 
       const runOpts = hasPassword
         ? { timeoutMs: 15000, input: password + '\n', env: { LC_ALL: 'C' } }
-        : { timeoutMs: 15000 };
+        : { timeoutMs: 15000, env: { LC_ALL: 'C' } };
       const res = await runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts);
 
       if (res.timedOut) {
         const after = findMount(list(), alias, partialPath);
         if (after) return after;
-        await rmdir(mountpoint);
-        throw makeMountError('TIMEOUT', redactSecret(res.stderr, hasPassword && password).trim() || 'Zeitüberschreitung beim Einhängen.');
       }
 
-      if (res.spawnError === 'ENOENT') {
+      const failure = runFailure(res, {
+        tool: 'sshfs',
+        missingHint: 'Paket sshfs installieren',
+        secret: hasPassword && password,
+        fallback: 'Einhängen fehlgeschlagen.',
+        timeoutMessage: 'Zeitüberschreitung beim Einhängen.'
+      });
+      if (failure) {
         await rmdir(mountpoint);
-        throw makeMountError('NOT_INSTALLED', 'sshfs nicht gefunden – Paket sshfs installieren.');
-      }
-
-      if (res.code !== 0 || res.spawnError) {
-        // AUTH-Erkennung: Server verlangt Passwort oder keyboard-interactive
-        if (/Permission denied \([^)]*(password|keyboard-interactive)/i.test(res.stderr)) {
-          await rmdir(mountpoint);
-          throw makeMountError(
-            hasPassword ? 'AUTH_FAILED' : 'AUTH_REQUIRED',
-            hasPassword ? 'Anmeldung fehlgeschlagen.' : 'Anmeldung erforderlich.'
-          );
-        }
-        await rmdir(mountpoint);
-        // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
-        if (hasPassword && /Host key verification failed|No .* host key is known/i.test(res.stderr)) {
-          throw makeMountError(
-            'HOSTKEY_UNKNOWN',
-            `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
-          );
-        }
-        let msg = redactSecret(res.stderr, hasPassword && password).trim() || res.spawnError || 'Einhängen fehlgeschlagen.';
-        if (/remote host has disconnected/i.test(res.stderr)) {
-          msg += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
-        }
-        throw makeMountError('MOUNT_FAILED', msg);
+        throw sshfsFailure(failure, res, { alias, hasPassword });
       }
 
       const found = findMount(list(), alias, partialPath);
@@ -219,20 +227,15 @@ export function createMounts(deps) {
       const args = opts.lazy ? ['-uz', current.mountpoint] : ['-u', current.mountpoint];
       const res = await runFn('fusermount3', args, { env: { LC_ALL: 'C' } });
 
-      if (res.timedOut) {
-        throw makeMountError('TIMEOUT', res.stderr.trim() || 'Zeitüberschreitung beim Aushängen.');
-      }
-
-      if (res.spawnError === 'ENOENT') {
-        throw makeMountError('NOT_INSTALLED', 'fusermount3 nicht gefunden – Paket fuse3 installieren.');
-      }
-
-      if (res.code !== 0 || res.spawnError) {
-        const msg = res.stderr.trim() || res.spawnError || 'Aushängen fehlgeschlagen.';
-        if (/busy/i.test(msg)) {
-          throw makeMountError('BUSY', msg);
-        }
-        throw makeMountError('MOUNT_FAILED', msg);
+      const failure = runFailure(res, {
+        tool: 'fusermount3',
+        missingHint: 'Paket fuse3 installieren',
+        fallback: 'Aushängen fehlgeschlagen.',
+        timeoutMessage: 'Zeitüberschreitung beim Aushängen.'
+      });
+      if (failure) {
+        if (failure.code === 'MOUNT_FAILED' && /busy/i.test(failure.message)) failure.code = 'BUSY';
+        throw failure;
       }
 
       await rmdir(current.mountpoint);

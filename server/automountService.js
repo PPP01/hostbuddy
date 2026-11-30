@@ -59,7 +59,7 @@ export function createAutomountService({ unitDir, rootDir, run }) {
   const fail = (reason) => ({ note: `Dienst für dauerhafte Mounts konnte nicht eingerichtet werden: ${reason}` });
 
   async function systemctl(...args) {
-    const r = await run('systemctl', ['--user', ...args], { timeoutMs: TIMEOUT_MS });
+    const r = await run('systemctl', ['--user', ...args], { timeoutMs: TIMEOUT_MS, env: { LC_ALL: 'C' } });
     if (r.timedOut) return 'Zeitüberschreitung bei systemctl';
     if (r.spawnError === 'ENOENT') return 'systemctl nicht gefunden';
     if (r.spawnError) return `systemctl nicht ausführbar (${r.spawnError})`;

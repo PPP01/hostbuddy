@@ -5,6 +5,7 @@ import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
 import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
+import { runFailure } from './runFailure.js';
 
 // SMB-Freigaben über CIFS-Kernel-Mounts: Validierung, Parsing, Symlinks.
 // Host-, Freigaben- und Zugangsdatennamen gelangen in Befehle und Pfade –
@@ -234,9 +235,18 @@ export function defaultProbe(host, { port = 445, timeoutMs = 3000 } = {}) {
 const SUDO_DENIED_RE =
   /sudo: a password is required|is not allowed|is not in the sudoers|no tty present|sorry/i;
 
+/** NOT_INSTALLED-Fehler für fehlenden oder (per sudo) nicht freigegebenen CIFS-Helfer. */
+function helperMissingError() {
+  return makeCodedError(
+    'NOT_INSTALLED',
+    'CIFS-Helfer nicht eingerichtet – `sudo bin/install-cifs` ausführen.'
+  );
+}
+
 /**
  * Ordnet das Ergebnis eines Helfer-Aufrufs einem Fehlerobjekt zu.
  * Reihenfolge: mount error(N) > TIMEOUT > ENOENT/sudo > Exit 2/3 > Fallback.
+ * TIMEOUT, ENOENT und der Fallback kommen aus runFailure.
  */
 function mapMountError(res, password, share, host) {
   const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
@@ -261,27 +271,25 @@ function mapMountError(res, password, share, host) {
     );
   }
   // 5. Exit 124 oder timedOut → TIMEOUT
-  if (res.code === 124 || res.timedOut) {
-    return makeCodedError('TIMEOUT', 'Zeitüberschreitung.');
-  }
+  const failure = runFailure(res, {
+    tool: 'sudo',
+    missingHint: 'Paket sudo installieren',
+    secret: password,
+    fallback: 'Einhängen fehlgeschlagen.',
+    timeoutMessage: 'Zeitüberschreitung.'
+  });
+  if (failure?.code === 'TIMEOUT') return failure;
   // 6. ENOENT oder sudo-Verweigerung → NOT_INSTALLED
-  if (res.spawnError === 'ENOENT' || SUDO_DENIED_RE.test(res.stderr ?? '')) {
-    return makeCodedError(
-      'NOT_INSTALLED',
-      'CIFS-Helfer nicht eingerichtet – `sudo bin/install-cifs` ausführen.'
-    );
+  if (failure?.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(res.stderr ?? '')) {
+    return helperMissingError();
   }
-  // 7. Exit 2/3 des Helfers → MOUNT_FAILED mit Helfer-Meldung
+  // 7. Exit 2/3 des Helfers → MOUNT_FAILED mit Helfer-Meldung (stdout und stderr)
   if (res.code === 2 || res.code === 3) {
     const raw = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
     return makeCodedError('MOUNT_FAILED', redactSecret(raw, password) || 'Einhängen fehlgeschlagen.');
   }
   // 8. Sonstige Fehler → MOUNT_FAILED mit bereinigter Meldung
-  const msg = redactSecret(
-    (res.stderr ?? '').trim() || (res.stdout ?? '').trim() || res.spawnError || 'Einhängen fehlgeschlagen.',
-    password
-  );
-  return makeCodedError('MOUNT_FAILED', msg);
+  return failure ?? makeCodedError('MOUNT_FAILED', 'Einhängen fehlgeschlagen.');
 }
 
 /** Prüft, ob unter `mountpoint` ein Nicht-CIFS-Eintrag in /proc/mounts steht. */
@@ -379,17 +387,21 @@ export function createSmb(deps = {}) {
       const args = ['-n', helperPath, 'umount', host, share, ...(lazy ? ['--lazy'] : [])];
       const res = await runFn('sudo', args, { timeoutMs: 15000, env: { LC_ALL: 'C' } });
 
-      if (res.code === 124 || res.timedOut) {
-        throw makeCodedError('TIMEOUT', 'Zeitüberschreitung beim Aushängen.');
-      }
-
-      const stderr = res.stderr ?? '';
-      if (/target is busy|Device or resource busy/i.test(stderr)) {
-        throw makeCodedError('BUSY', stderr.trim() || 'Gerät oder Ressource ist beschäftigt.');
-      }
-
-      if (res.code !== 0) {
-        throw makeCodedError('MOUNT_FAILED', stderr.trim() || 'Aushängen fehlgeschlagen.');
+      const failure = runFailure(res, {
+        tool: 'sudo',
+        missingHint: 'Paket sudo installieren',
+        fallback: 'Aushängen fehlgeschlagen.',
+        timeoutMessage: 'Zeitüberschreitung beim Aushängen.'
+      });
+      if (failure) {
+        const stderr = res.stderr ?? '';
+        if (failure.code === 'TIMEOUT') throw failure;
+        if (/target is busy|Device or resource busy/i.test(stderr)) {
+          throw makeCodedError('BUSY', stderr.trim() || 'Gerät oder Ressource ist beschäftigt.');
+        }
+        // Fehlender Helfer oder verweigertes sudo wie beim Einhängen
+        if (failure.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(stderr)) throw helperMissingError();
+        throw failure;
       }
 
       // Symlink-Abgleich (entfernt den verwaisten Link)
@@ -434,22 +446,22 @@ export function createSmb(deps = {}) {
 
       const res = await runFn('smbclient', args, runOpts);
 
-      // Spawn-Fehler: smbclient nicht gefunden
-      if (res.spawnError === 'ENOENT') {
-        throw makeCodedError('NOT_INSTALLED', 'smbclient nicht gefunden – Paket smbclient installieren.');
-      }
-
-      // Zeitüberschreitung
-      if (res.timedOut) {
-        throw makeCodedError('TIMEOUT', 'Zeitüberschreitung.');
-      }
+      const failure = runFailure(res, {
+        tool: 'smbclient',
+        missingHint: 'Paket smbclient installieren',
+        secret: password,
+        fallback: 'Auflisten fehlgeschlagen.',
+        timeoutMessage: 'Zeitüberschreitung.'
+      });
 
       // Erfolg: Freigaben parsen und cachen (je Host kleingeschrieben)
-      if (res.code === 0) {
+      if (!failure) {
         const shares = parseSmbclientList(res.stdout ?? '');
         shareCache.set(host.toLowerCase(), shares);
         return shares;
       }
+
+      if (failure.code === 'TIMEOUT' || failure.code === 'NOT_INSTALLED') throw failure;
 
       // Fehlertexte aus stdout + stderr auswerten (smbclient schreibt auf stdout)
       const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
@@ -463,7 +475,7 @@ export function createSmb(deps = {}) {
       }
 
       // Sonstiger nicht-null Exit-Code
-      throw makeCodedError('MOUNT_FAILED', redactSecret(text.trim() || 'Auflisten fehlgeschlagen.', password));
+      throw failure;
     });
   }
 

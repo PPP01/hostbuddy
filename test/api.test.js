@@ -6,6 +6,7 @@ import path from 'node:path';
 import { makeTempHome } from './helpers.js';
 import { createGuard } from '../server/security.js';
 import { createApp } from '../server/api.js';
+import { createSmb } from '../server/smb.js';
 import { normalizeRemotePath } from '../server/paths.js';
 
 function makeHarness(overrides = {}) {
@@ -1839,6 +1840,17 @@ describe('Schlüsselbund-Verdrahtung', () => {
         assert.equal((await res.json()).code, code);
       });
     }
+  });
+
+  it('fehlendes Programm (echter Fehler aus dem Modul) → 503', async () => {
+    const enoent = async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, spawnError: 'ENOENT' });
+    const err = await createSmb({ base: '/b', mountRoot: '/r', probe: async () => true, run: enoent })
+      .listShares({ host: 'nas' }).catch((e) => e);
+    await withHarness({ smb: { listShares: async () => { throw err; } } }, async ({ post }) => {
+      const res = await post('/api/smb/shares', { host: 'nas' });
+      assert.equal(res.status, 503);
+      assert.equal((await res.json()).code, 'NOT_INSTALLED');
+    });
   });
 
   it('smb/unmount reicht lazy durch', async () => {

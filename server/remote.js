@@ -68,7 +68,7 @@ export function createRemote({ run = defaultRun, timeoutMs = 10000 } = {}) {
   const queue = createKeyedQueue();
 
   async function listOnce(alias, parent) {
-    const res = await run('ssh', [...SSH_OPTIONS, '--', alias, buildRemoteCommand(parent)], { timeoutMs });
+    const res = await run('ssh', [...SSH_OPTIONS, '--', alias, buildRemoteCommand(parent)], { timeoutMs, env: { LC_ALL: 'C' } });
     let bufferHit = false;
     if (res.spawnError === BUFFER_LIMIT_CODE && !res.timedOut) {
       bufferHit = true;
