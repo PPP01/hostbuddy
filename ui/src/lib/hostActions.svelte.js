@@ -31,11 +31,13 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
   }
 
   // Fehler, den ein Ziel zeigt: ein Ordner nur den seines eigenen Pfads, ein Eintrag seinen eigenen,
-  // außer einem veralteten Aushänge-Fehler.
-  function visibleError(target) {
+  // außer einem veralteten Aushänge-Fehler. Mit `rawPath` (Ordnerzeile, auch »/«) zählt nur der Fehler dieses
+  // Pfads: »/« zeigt nie den Host-Fehler, der steht im Kopf des Panels.
+  function visibleError(target, rawPath) {
     const st = stateFor(target.alias);
     if (st.error === '') return null;
-    const applies = target.path === undefined ? !isStale(target.alias, st) : folderErrorApplies(target.path, st);
+    const ownPath = rawPath ?? target.path;
+    const applies = ownPath === undefined ? !isStale(target.alias, st) : folderErrorApplies(ownPath, st);
     return applies ? { text: st.error, code: st.errorCode } : null;
   }
 
