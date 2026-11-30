@@ -6,6 +6,7 @@ import { createKeyedQueue } from './queue.js';
 import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 import { runFailure } from './runFailure.js';
+import { mountWith, unmountWith } from './mountFlow.js';
 
 // SMB-Freigaben über CIFS-Kernel-Mounts: Validierung, Parsing, Symlinks.
 // Host-, Freigaben- und Zugangsdatennamen gelangen in Befehle und Pfade –
@@ -243,60 +244,42 @@ function helperMissingError() {
   );
 }
 
-/**
- * Ordnet das Ergebnis eines Helfer-Aufrufs einem Fehlerobjekt zu.
- * Reihenfolge: mount error(N) > TIMEOUT > ENOENT/sudo > Exit 2/3 > Fallback.
- * TIMEOUT, ENOENT und der Fallback kommen aus runFailure.
- */
-function mapMountError(res, password, share, host) {
-  const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+// runFailure-Angaben für den Helfer-Aufruf über sudo. tool und missingHint erscheinen nie in einer Meldung:
+// helperDenied ersetzt jedes NOT_INSTALLED durch helperMissingError, es zählt nur der Code.
+const HELPER_TOOL = { tool: 'sudo', missingHint: 'Paket sudo installieren' };
 
-  // 1. mount error(13) → AUTH_* (vor sudo-Mustern prüfen)
-  if (/mount error\(13\)/.test(text)) {
-    return authError(password);
-  }
-  // 2. mount error(110|111|112|113) → UNREACHABLE
-  if (/mount error\(11[0123]\)/.test(text)) {
-    return unreachableError(host);
-  }
-  // 3. mount error(2|6) → MOUNT_FAILED »nicht gefunden«
-  if (/mount error\([26]\)/.test(text)) {
-    return makeCodedError('MOUNT_FAILED', `Freigabe ${share} wurde auf ${host} nicht gefunden.`);
-  }
-  // 4. mount error(95) → MOUNT_FAILED mit SMB1-Hinweis
-  if (/mount error\(95\)/.test(text)) {
-    return makeCodedError(
-      'MOUNT_FAILED',
-      `Freigabe ${share} auf ${host}: vermutlich spricht der Server nur SMB1.`
-    );
-  }
-  // 5. Exit 124 oder timedOut → TIMEOUT
-  const failure = runFailure(res, {
-    tool: 'sudo',
-    missingHint: 'Paket sudo installieren',
-    secret: password,
-    fallback: 'Einhängen fehlgeschlagen.',
-    timeoutMessage: 'Zeitüberschreitung.'
-  });
-  if (failure?.code === 'TIMEOUT') return failure;
-  // 6. ENOENT oder sudo-Verweigerung → NOT_INSTALLED
-  if (failure?.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(res.stderr ?? '')) {
-    return helperMissingError();
-  }
-  // 7. Exit 2/3 des Helfers → MOUNT_FAILED mit Helfer-Meldung (stdout und stderr)
-  if (res.code === 2 || res.code === 3) {
-    const raw = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
-    return makeCodedError('MOUNT_FAILED', redactSecret(raw, password) || 'Einhängen fehlgeschlagen.');
-  }
-  // 8. Sonstige Fehler → MOUNT_FAILED mit bereinigter Meldung
-  return failure ?? makeCodedError('MOUNT_FAILED', 'Einhängen fehlgeschlagen.');
+/** Regel fürs Einhängen und Aushängen: fehlender Helfer (ENOENT) oder verweigertes sudo → NOT_INSTALLED. */
+function helperDenied(res, failure) {
+  if (failure.code === 'TIMEOUT') return null;
+  return failure.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(res.stderr ?? '') ? helperMissingError() : null;
 }
 
-/** Prüft, ob unter `mountpoint` ein Nicht-CIFS-Eintrag in /proc/mounts steht. */
-function hasForeignMount(text, mountpoint) {
-  return procMountEntries(text).some(
-    (e) => e.mountpoint === mountpoint && e.fstype !== 'cifs'
-  );
+/**
+ * Fehlerregeln des Helfers beim Einhängen (für mountWith).
+ * Reihenfolge: mount error(N) > TIMEOUT > ENOENT/sudo > Exit 2/3 > allgemeiner Fehler aus runFailure.
+ */
+function helperMountRules(password, share, host) {
+  const output = (res) => `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+  return [
+    // mount error(13) → AUTH_* (vor sudo-Mustern prüfen)
+    (res) => (/mount error\(13\)/.test(output(res)) ? authError(password) : null),
+    // mount error(110|111|112|113) → UNREACHABLE
+    (res) => (/mount error\(11[0123]\)/.test(output(res)) ? unreachableError(host) : null),
+    // mount error(2|6) → MOUNT_FAILED »nicht gefunden«
+    (res) => (/mount error\([26]\)/.test(output(res))
+      ? makeCodedError('MOUNT_FAILED', `Freigabe ${share} wurde auf ${host} nicht gefunden.`)
+      : null),
+    // mount error(95) → MOUNT_FAILED mit SMB1-Hinweis
+    (res) => (/mount error\(95\)/.test(output(res))
+      ? makeCodedError('MOUNT_FAILED', `Freigabe ${share} auf ${host}: vermutlich spricht der Server nur SMB1.`)
+      : null),
+    // TIMEOUT bleibt; ENOENT oder sudo-Verweigerung → NOT_INSTALLED
+    helperDenied,
+    // Exit 2/3 des Helfers → MOUNT_FAILED mit Helfer-Meldung (stdout und stderr)
+    (res) => (res.code === 2 || res.code === 3
+      ? makeCodedError('MOUNT_FAILED', redactSecret(output(res).trim(), password) || 'Einhängen fehlgeschlagen.')
+      : null)
+  ];
 }
 
 /** Standardpfad des privilegierten CIFS-Helfers. */
@@ -314,7 +297,7 @@ export function createSmb(deps = {}) {
   const probe = deps.probe ?? defaultProbe;
   const helperPath = deps.helper ?? DEFAULT_CIFS_HELPER;
 
-  const { enqueue } = createKeyedQueue();
+  const queue = createKeyedQueue();
   const shareCache = new Map();
 
   function list() {
@@ -339,41 +322,23 @@ export function createSmb(deps = {}) {
     const credsErr = validateCreds({ user, domain, password });
     if (credsErr) return Promise.reject(credsErr);
 
-    return enqueue(entryKey(host, share), async () => {
-      // Bereits eingehängt → vorhandenen Eintrag zurückgeben
-      const existing = findMounted(host, share);
-      if (existing) return existing;
-
+    // Passwort geht ausschließlich über stdin
+    const input = `${user ?? ''}\n${domain ?? ''}\n${password ?? ''}\n`;
+    return mountWith({
+      queue,
+      key: entryKey(host, share),
+      findMounted: () => findMounted(host, share),
+      mountpoint: async () => `${mountRoot}/${host}/${share}`,
+      fstype: 'cifs',
+      readProcMounts,
       // Erreichbarkeit prüfen
-      if (!(await probe(host))) {
-        throw unreachableError(host);
-      }
-
-      // Fremden Dateisystemtyp am Mountpunkt erkennen
-      const targetPath = `${mountRoot}/${host}/${share}`;
-      const procText = readProcMounts();
-      if (hasForeignMount(procText, targetPath)) {
-        throw makeCodedError(
-          'MOUNT_FAILED',
-          `Mountpunkt ${targetPath} ist bereits durch einen anderen Dateisystemtyp belegt.`
-        );
-      }
-
-      // Helfer aufrufen; Passwort geht ausschließlich über stdin
-      const input = `${user ?? ''}\n${domain ?? ''}\n${password ?? ''}\n`;
-      const res = await runFn(
-        'sudo',
-        ['-n', helperPath, 'mount', host, share],
-        { input, timeoutMs: 25000, env: { LC_ALL: 'C' } }
-      );
-
-      if (res.code === 0) {
-        const found = findMounted(host, share);
-        if (found) return found;
-        throw makeCodedError('MOUNT_FAILED', 'Freigabe erscheint nach dem Einhängen nicht in /proc/mounts.');
-      }
-
-      throw mapMountError(res, password, share, host);
+      before: async () => {
+        if (!(await probe(host))) throw unreachableError(host);
+      },
+      exec: () => runFn('sudo', ['-n', helperPath, 'mount', host, share], { input, timeoutMs: 25000, env: { LC_ALL: 'C' } }),
+      rules: helperMountRules(password, share, host),
+      failure: { ...HELPER_TOOL, secret: password, fallback: 'Einhängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung.' }
+      // kein cleanup: den Mountpunkt-Ordner verwaltet der Helfer
     });
   }
 
@@ -381,34 +346,20 @@ export function createSmb(deps = {}) {
     if (!isValidHost(host) || !isValidShare(share)) {
       return Promise.reject(makeCodedError('INVALID', 'Ungültiger Host oder Freigabename.'));
     }
-    return enqueue(entryKey(host, share), async () => {
-      const target = findMounted(host, share);
-      if (!target) {
-        throw makeCodedError('NOT_MOUNTED', `Freigabe ${share} auf ${host} ist nicht eingehängt.`);
-      }
-
-      const args = ['-n', helperPath, 'umount', host, share, ...(lazy ? ['--lazy'] : [])];
-      const res = await runFn('sudo', args, { timeoutMs: 15000, env: { LC_ALL: 'C' } });
-
-      const failure = runFailure(res, {
-        tool: 'sudo',
-        missingHint: 'Paket sudo installieren',
-        fallback: 'Aushängen fehlgeschlagen.',
-        timeoutMessage: 'Zeitüberschreitung beim Aushängen.'
-      });
-      if (failure) {
-        const stderr = res.stderr ?? '';
-        if (failure.code === 'TIMEOUT') throw failure;
-        if (/target is busy|Device or resource busy/i.test(stderr)) {
-          throw makeCodedError('BUSY', stderr.trim() || 'Gerät oder Ressource ist beschäftigt.');
-        }
-        // Fehlender Helfer oder verweigertes sudo wie beim Einhängen
-        if (failure.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(stderr)) throw helperMissingError();
-        throw failure;
-      }
-
+    return unmountWith({
+      queue,
+      key: entryKey(host, share),
+      lazy,
+      findMounted: () => findMounted(host, share),
+      notMountedMessage: `Freigabe ${share} auf ${host} ist nicht eingehängt.`,
+      exec: (_target, lazyFlag, runOpts) =>
+        runFn('sudo', ['-n', helperPath, 'umount', host, share, ...(lazyFlag ? ['--lazy'] : [])], runOpts),
+      rules: [helperDenied],
+      failure: { ...HELPER_TOOL, fallback: 'Aushängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung beim Aushängen.' },
       // Symlink-Abgleich (entfernt den verwaisten Link)
-      list();
+      after: () => {
+        list();
+      }
     });
   }
 
@@ -425,7 +376,7 @@ export function createSmb(deps = {}) {
     const credsErr = validateCreds({ user, domain, password });
     if (credsErr) return Promise.reject(credsErr);
 
-    return enqueue(`list:${host.toLowerCase()}`, async () => {
+    return queue.enqueue(`list:${host.toLowerCase()}`, async () => {
       // Erreichbarkeit prüfen
       if (!(await probe(host))) {
         throw unreachableError(host);

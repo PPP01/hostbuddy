@@ -124,7 +124,7 @@ describe('Teilmounts: mount und unmount', () => {
     const mounts = makeMounts(
       async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
-        if (cmd === 'sshfs') proc += `${args[0]} ${args[1].replaceAll(' ', '\\040')} fuse.sshfs rw 0 0\n`;
+        if (cmd === 'sshfs') proc += `${args[0].replaceAll(' ', '\\040')} ${args[1].replaceAll(' ', '\\040')} fuse.sshfs rw 0 0\n`;
         if (cmd === 'fusermount3') proc = proc.split('\n').filter((l) => !l.includes(` ${args[1]} `)).join('\n');
         return result();
       },
@@ -325,6 +325,34 @@ describe('createMounts', () => {
     assert.deepEqual(rmdirsLate, []);
   });
 
+  it('meldet Exit 0 ohne Eintrag in /proc/mounts als MOUNT_FAILED und räumt auf', async () => {
+    const rmdirs = [];
+    const mounts = makeMounts(async () => result(), { rmdir: async (p) => { rmdirs.push(p); } });
+    await assert.rejects(() => mounts.mount('a'), {
+      code: 'MOUNT_FAILED',
+      message: 'Mountpunkt /m/a erscheint nach dem Einhängen nicht in /proc/mounts.'
+    });
+    assert.deepEqual(rmdirs, ['/m/a']);
+  });
+
+  it('nennt bei belegtem Ganz-Host-Ordner Mountpunkt, Typ und Quelle', async () => {
+    const mounts = makeMounts(async () => result(), { readProcMounts: () => 'srv:/x /m/N nfs rw 0 0\n' });
+    await assert.rejects(() => mounts.mount('n'), {
+      code: 'MOUNT_FAILED',
+      message: 'Mountpunkt /m/N wird bereits von nfs (srv:/x) belegt.'
+    });
+  });
+
+  it('hängt mit 15000 ms aus', async () => {
+    const calls = [];
+    const mounts = makeMounts(
+      async (cmd, args, opts) => { calls.push(opts); return result(); },
+      { readProcMounts: () => 'd1:/ /m/d1 fuse.sshfs rw 0 0\n' }
+    );
+    await mounts.unmount('d1');
+    assert.equal(calls[0].timeoutMs, 15000);
+  });
+
   it('weist bei »remote host has disconnected« auf fehlendes SFTP hin', async () => {
     const make = (stderr) => createMounts({
       base: '/m',
@@ -434,13 +462,15 @@ describe('createMounts', () => {
 describe('mount mit Passwort', () => {
   it('mount übergibt das Passwort nur auf stdin und setzt LC_ALL=C', async () => {
     const calls = [];
+    let proc = '';
     const mounts = createMounts({
       base: '/m',
-      readProcMounts: () => '',
+      readProcMounts: () => proc,
       mkdir: async () => {},
       rmdir: async () => {},
       run: async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
+        proc = 'srv:/ /m/srv fuse.sshfs rw 0 0\n';
         return { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
       }
     });

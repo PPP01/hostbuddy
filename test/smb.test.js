@@ -378,6 +378,30 @@ describe('createSmb.mount', () => {
     } finally { c2(); }
   });
 
+  it('mount gilt nach Zeitüberschreitung als eingehängt, wenn die Freigabe in /proc/mounts steht', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: (st) => {
+        st.procText = '//nas/x /r/nas/x cifs rw 0 0\n';
+        return { code: null, stdout: '', stderr: '', timedOut: true };
+      }
+    });
+    try {
+      const res = await smb.mount({ host: 'nas', share: 'x' });
+      assert.equal(res.mountpoint, '/r/nas/x');
+    } finally { cleanup(); }
+  });
+
+  it('mount meldet einen fremd belegten Mountpunkt, ohne den Helfer aufzurufen', async () => {
+    const { smb, state, cleanup } = setup({ procMountsText: 'nas:/ /r/nas/x fuse.sshfs rw 0 0\n' });
+    try {
+      await assert.rejects(smb.mount({ host: 'nas', share: 'x' }), {
+        code: 'MOUNT_FAILED',
+        message: 'Mountpunkt /r/nas/x wird bereits von fuse.sshfs (nas:/) belegt.'
+      });
+      assert.equal(state.calls.length, 0);
+    } finally { cleanup(); }
+  });
+
   it('mount gibt den vorhandenen Mount zurück, ohne den Helfer aufzurufen', async () => {
     const { state, smb, cleanup } = setup({
       procMountsText: '//nas/Musik /r/nas/Musik cifs rw 0 0\n'

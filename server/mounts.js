@@ -6,7 +6,7 @@ import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
-import { runFailure } from './runFailure.js';
+import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
 
 function makeMountError(code, message) {
   return makeCodedError(code, message);
@@ -92,29 +92,38 @@ export function sshfsArgs(alias, mountpoint, { password = false, path = '/' } = 
 }
 
 /**
- * Ergänzt die allgemeine Auswertung um die sshfs-Regeln: Anmeldung, unbekannter Host-Schlüssel, SFTP-Hinweis.
- * TIMEOUT und NOT_INSTALLED bleiben unverändert.
+ * Fehlerregeln von sshfs für mountWith: Anmeldung, unbekannter Host-Schlüssel, SFTP-Hinweis.
+ * Sie greifen nur bei MOUNT_FAILED; TIMEOUT und NOT_INSTALLED bleiben unverändert.
  */
-function sshfsFailure(failure, res, { alias, hasPassword }) {
-  if (failure.code !== 'MOUNT_FAILED') return failure;
-  const stderr = res.stderr ?? '';
-  // Server verlangt Passwort oder keyboard-interactive
-  if (/Permission denied \([^)]*(password|keyboard-interactive)/i.test(stderr)) {
-    return hasPassword
-      ? makeMountError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
-      : makeMountError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
-  }
-  // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
-  if (hasPassword && /Host key verification failed|No .* host key is known/i.test(stderr)) {
-    return makeMountError(
-      'HOSTKEY_UNKNOWN',
-      `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
-    );
-  }
-  if (/remote host has disconnected/i.test(stderr)) {
-    failure.message += ' Vermutlich bietet der Server kein SFTP an (bei OpenWrt: `opkg install openssh-sftp-server`).';
-  }
-  return failure;
+function sshfsRules({ alias, hasPassword }) {
+  const whenFailed = (rule) => (res, failure) => (failure.code === 'MOUNT_FAILED' ? rule(res.stderr ?? '', failure) : null);
+  return [
+    // Server verlangt Passwort oder keyboard-interactive
+    whenFailed((stderr) => {
+      if (!/Permission denied \([^)]*(password|keyboard-interactive)/i.test(stderr)) return null;
+      return hasPassword
+        ? makeMountError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
+        : makeMountError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+    }),
+    // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
+    whenFailed((stderr) =>
+      hasPassword && /Host key verification failed|No .* host key is known/i.test(stderr)
+        ? makeMountError(
+          'HOSTKEY_UNKNOWN',
+          `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
+        )
+        : null
+    ),
+    // Verbindung bricht nach der Anmeldung ab: Hinweis an den Werkzeugtext anhängen
+    whenFailed((stderr, failure) =>
+      /remote host has disconnected/i.test(stderr)
+        ? makeMountError(
+          'MOUNT_FAILED',
+          `${failure.message} Vermutlich bietet der Server kein SFTP an (bei OpenWrt: \`opkg install openssh-sftp-server\`).`
+        )
+        : null
+    )
+  ];
 }
 
 /**
@@ -127,7 +136,7 @@ export function createMounts(deps) {
   const mkdir = deps.mkdir ?? ((p) => fs.promises.mkdir(p, { recursive: true }).then(() => {}));
   const rmdir = deps.rmdir ?? ((p) => fs.promises.rmdir(p).catch(() => {}));
 
-  const { enqueue } = createKeyedQueue();
+  const queue = createKeyedQueue();
 
   function list() {
     return toSshfsMounts(parseProcMounts(readProcMounts(), base));
@@ -147,63 +156,45 @@ export function createMounts(deps) {
     return candidate;
   }
 
+  /**
+   * Mountpunkt für mountWith; läuft erst, wenn findMounted nichts gefunden hat. Ganz-Host: Ordner unter dem Alias –
+   * liegt dort schon ein anderer Eintrag (auch ein Teilmount <host>.<slug>, der so heißt wie ein Alias mit Punkt),
+   * ist er belegt. Teilmount: erster freier Ordner <alias>.<slug>.
+   */
+  async function mountpointFor(alias, partialPath) {
+    const entries = parseProcMounts(readProcMounts(), base);
+    if (partialPath !== undefined) return path.join(base, freeFolderName(entries, partialMountName(alias, partialPath)));
+    const taken = entries.find((e) => e.folder.toLowerCase() === alias.toLowerCase());
+    if (taken) throw occupiedError(taken.mountpoint, taken);
+    return path.join(base, alias);
+  }
+
   function mount(alias, { password, path: remote } = {}) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
     const parsed = parseFolderPath(remote);
     if (!parsed.ok) return Promise.reject(makeMountError('INVALID_PATH', 'Ungültiger Pfad.'));
     const partialPath = parsed.path;
-    return enqueue(alias, async () => {
-      const lower = alias.toLowerCase();
-      const entries = parseProcMounts(readProcMounts(), base);
-      if (partialPath === undefined) {
-        const existing = entries.find((e) => e.folder.toLowerCase() === lower);
-        if (existing) {
-          // Nur ein Ganz-Host-Mount zählt; ein Teilmount <host>.<slug> kann denselben Namen tragen wie ein Alias mit Punkt.
-          const [valid] = toSshfsMounts([existing]);
-          if (valid && !valid.partial) {
-            return valid;
-          }
-          throw makeMountError(
-            'MOUNT_FAILED',
-            `Mountpunkt wird bereits von ${existing.fstype} (${existing.source}) belegt.`
-          );
-        }
-      } else {
-        const existing = findMount(list(), alias, partialPath);
-        if (existing) return existing;
-      }
-
-      const hasPassword = typeof password === 'string' && password.length > 0;
-
-      const folderName = partialPath === undefined ? alias : freeFolderName(entries, partialMountName(alias, partialPath));
-      const mountpoint = path.join(base, folderName);
-      await mkdir(mountpoint);
-
-      const runOpts = hasPassword
-        ? { timeoutMs: 15000, input: password + '\n', env: { LC_ALL: 'C' } }
-        : { timeoutMs: 15000, env: { LC_ALL: 'C' } };
-      const res = await runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts);
-
-      if (res.timedOut) {
-        const after = findMount(list(), alias, partialPath);
-        if (after) return after;
-      }
-
-      const failure = runFailure(res, {
+    const hasPassword = typeof password === 'string' && password.length > 0;
+    const runOpts = { timeoutMs: 15000, env: { LC_ALL: 'C' }, ...(hasPassword ? { input: password + '\n' } : {}) };
+    return mountWith({
+      queue,
+      key: alias,
+      findMounted: () => findMount(list(), alias, partialPath),
+      mountpoint: () => mountpointFor(alias, partialPath),
+      fstype: 'fuse.sshfs',
+      readProcMounts,
+      before: mkdir,
+      exec: (mountpoint) => runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts),
+      rules: sshfsRules({ alias, hasPassword }),
+      failure: {
         tool: 'sshfs',
         missingHint: 'Paket sshfs installieren',
         secret: hasPassword && password,
         fallback: 'Einhängen fehlgeschlagen.',
         timeoutMessage: 'Zeitüberschreitung beim Einhängen.'
-      });
-      if (failure) {
-        await rmdir(mountpoint);
-        throw sshfsFailure(failure, res, { alias, hasPassword });
-      }
-
-      const found = findMount(list(), alias, partialPath);
-      return found ?? { alias, remotePath: partialPath === undefined ? '/' : partialPath, mountpoint, partial: partialPath !== undefined };
+      },
+      cleanup: rmdir
     });
   }
 
@@ -213,32 +204,22 @@ export function createMounts(deps) {
     const parsed = parseFolderPath(opts.path);
     if (!parsed.ok) return Promise.reject(makeMountError('INVALID_PATH', 'Ungültiger Pfad.'));
     const partialPath = parsed.path;
-    return enqueue(alias, async () => {
-      const current = findMount(list(), alias, partialPath);
-      if (!current) {
-        throw makeMountError(
-          'NOT_MOUNTED',
-          partialPath === undefined
-            ? `Host "${alias}" ist nicht eingehängt.`
-            : `Ordner "${partialPath}" von "${alias}" ist nicht eingehängt.`
-        );
-      }
-
-      const args = opts.lazy ? ['-uz', current.mountpoint] : ['-u', current.mountpoint];
-      const res = await runFn('fusermount3', args, { env: { LC_ALL: 'C' } });
-
-      const failure = runFailure(res, {
+    return unmountWith({
+      queue,
+      key: alias,
+      lazy: opts.lazy,
+      findMounted: () => findMount(list(), alias, partialPath),
+      notMountedMessage: partialPath === undefined
+        ? `Host "${alias}" ist nicht eingehängt.`
+        : `Ordner "${partialPath}" von "${alias}" ist nicht eingehängt.`,
+      exec: (current, lazy, runOpts) => runFn('fusermount3', [lazy ? '-uz' : '-u', current.mountpoint], runOpts),
+      failure: {
         tool: 'fusermount3',
         missingHint: 'Paket fuse3 installieren',
         fallback: 'Aushängen fehlgeschlagen.',
         timeoutMessage: 'Zeitüberschreitung beim Aushängen.'
-      });
-      if (failure) {
-        if (failure.code === 'MOUNT_FAILED' && /busy/i.test(failure.message)) failure.code = 'BUSY';
-        throw failure;
-      }
-
-      await rmdir(current.mountpoint);
+      },
+      after: (current) => rmdir(current.mountpoint)
     });
   }
 
