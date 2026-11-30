@@ -543,19 +543,19 @@ export function createApp(deps) {
     }],
 
     ['POST /api/groups', async (_req, res, body) => {
-      mutateState(res, (s) => createGroup(s, body.name));
+      await mutateState(res, (s) => createGroup(s, body.name));
     }],
 
     ['POST /api/groups/rename', async (_req, res, body) => {
-      mutateState(res, (s) => renameGroup(s, body.name, body.newName));
+      await mutateState(res, (s) => renameGroup(s, body.name, body.newName));
     }],
 
     ['POST /api/groups/delete', async (_req, res, body) => {
-      mutateState(res, (s) => deleteGroup(s, body.name));
+      await mutateState(res, (s) => deleteGroup(s, body.name));
     }],
 
     ['POST /api/layout', async (_req, res, body) => {
-      mutateState(res, (s, data) =>
+      await mutateState(res, (s, data) =>
         applyLayout(s, body.groups, [
           ...data.hosts.map((h) => h.alias),
           ...(s.smb ?? []).map((server) => smbKey(server.host))
@@ -563,15 +563,15 @@ export function createApp(deps) {
     }],
 
     ['POST /api/groups/collapse', async (_req, res, body) => {
-      mutateStateLocal(res, (s) => setGroupCollapsed(s, body.name, body.collapsed));
+      await mutateStateLocal(res, (s) => setGroupCollapsed(s, body.name, body.collapsed));
     }],
 
     ['POST /api/settings', async (_req, res, body) => {
-      mutateStateLocal(res, (s) => setSettings(s, body), (next) => ({ settings: next.settings }));
+      await mutateStateLocal(res, (s) => setSettings(s, body), (next) => ({ settings: next.settings }));
     }],
 
     ['POST /api/favorites', async (_req, res, body) => {
-      mutateState(res, (s, data) => {
+      await mutateState(res, (s, data) => {
         const host = requireTarget(res, { kind: KIND.SSH, alias: body.alias }, data);
         if (!host) return null;
         return setFavorite(s, host.alias, body.path, body.favorite);
@@ -609,7 +609,7 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/servers', async (_req, res, body) => {
-      mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
+      await mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
     }],
 
     ['POST /api/pinned', async (_req, res, body) => {
@@ -636,17 +636,17 @@ export function createApp(deps) {
     }],
 
     ['POST /api/pinned/order', async (_req, res, body) => {
-      mutateStateLocal(res, (s) => setPinnedOrder(s, body.entries));
+      await mutateStateLocal(res, (s) => setPinnedOrder(s, body.entries));
     }],
 
     ['POST /api/recent/delete', async (_req, res, body) => {
-      mutateStateLocal(res, (s) => (body.all === true ? clearRecent(s) : removeRecent(s, body.entry)));
+      await mutateStateLocal(res, (s) => (body.all === true ? clearRecent(s) : removeRecent(s, body.entry)));
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {
       // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)
       try { await secrets.remove({ kind: 'smb', host: body.host }); } catch {}
-      mutateStateLocal(res, (s) => removeSmbServer(s, body.host));
+      await mutateStateLocal(res, (s) => removeSmbServer(s, body.host));
     }],
 
     ['POST /api/smb/password', async (_req, res, body) => {

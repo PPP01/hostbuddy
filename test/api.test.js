@@ -543,6 +543,30 @@ describe('HTTP-Schnittstelle', () => {
     }
   });
 
+  it('mutateState-Fehler landen als 500 im zentralen Handler', { timeout: 2000 }, async () => {
+    const rejections = [];
+    const onRejection = (reason) => rejections.push(reason);
+    process.once('unhandledRejection', onRejection);
+    const h = makeHarness({ deps: { loadHosts: () => { throw new Error('kaputt'); } } });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const res = await fetch(`${baseUrl}/api/groups`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'x' }),
+        signal: AbortSignal.timeout(1000)
+      });
+      assert.equal(res.status, 500);
+      assert.equal((await res.json()).code, 'INTERNAL');
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(rejections, []);
+    } finally {
+      process.removeListener('unhandledRejection', onRejection);
+      await h.stop();
+    }
+  });
+
   it('fängt Ausnahmen in Handlern ab und antwortet mit 500 statt abzustürzen', async () => {
     const h = makeHarness({ deps: { loadHosts: () => { throw new Error('kaputt'); } } });
     const baseUrl = await h.start();
