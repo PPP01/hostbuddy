@@ -1,6 +1,6 @@
 <script>
   import { mountTarget } from './mountTarget.js';
-  import ActionButton from './ActionButton.svelte';
+  import ActionBar from './parts/ActionBar.svelte';
 
   let { host, actions, buttonStyle = 'both', detail = '' } = $props();
 
@@ -13,21 +13,10 @@
 </script>
 
 <div class="host-actions">
-  <div class="buttons">
-    {#each target.actions as action (action)}
-      <ActionButton
-        {action}
-        {buttonStyle}
-        {detail}
-        primary={action === 'mount'}
-        disabled={st.busy}
-        onclick={() => actions.runFor(host, action)}
-      />
-    {/each}
-  </div>
+  <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runFor(host, key)} />
 
   {#if st.note}
-    <p class="note">{st.note}</p>
+    <p class="note-warn">{st.note}</p>
   {/if}
 
   {#if error}
@@ -35,11 +24,11 @@
       <span title={error.text}>{errorText}</span>
       {#if st.failedAction}
         <div class="retry">
-          <button type="button" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount', st.failedPath ? { path: st.failedPath } : {})}>
+          <button type="button" class="btn" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount', st.failedPath ? { path: st.failedPath } : {})}>
             ↻ Erneut versuchen
           </button>
           {#if error.code === 'BUSY' || error.code === 'TIMEOUT'}
-            <button type="button" class="danger" disabled={st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount', st.failedPath ? { path: st.failedPath } : {})}>
+            <button type="button" class="btn danger" disabled={st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount', st.failedPath ? { path: st.failedPath } : {})}>
               Trotzdem lösen
             </button>
             <span class="hint">Der Ordner wird sofort getrennt, offene Dateien können Daten verlieren.</span>
@@ -58,20 +47,8 @@
     align-items: flex-end;
   }
 
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+  .host-actions :global(.action-bar) {
     justify-content: flex-end;
-  }
-
-  .note {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--warn-fg);
-    background: var(--warn-bg);
-    padding: 0.35rem 0.5rem;
-    border-radius: 4px;
   }
 
   .error-box {
@@ -97,24 +74,9 @@
     color: var(--muted);
   }
 
-  button {
-    padding: 0.3rem 0.6rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-    font-size: 0.85rem;
-  }
-
-  button.danger {
+  .danger {
     background: var(--err-fg);
     border-color: var(--err-fg);
     color: var(--card);
-  }
-
-  button:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 </style>

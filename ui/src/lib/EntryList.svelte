@@ -217,10 +217,12 @@
     outline-offset: 2px;
   }
 
+  /* Der globale Leertext (theme.css) ist kleiner; hier bleibt die Listenschrift. */
   .empty {
     margin: 0;
     padding: 0.5rem 0.4rem;
     color: var(--muted);
+    font-size: inherit;
   }
 
   .grip {

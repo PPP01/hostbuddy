@@ -3,7 +3,9 @@
   import { isFavoritePath, targetMenuItems } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
-  import ActionButton from './ActionButton.svelte';
+  import ActionBar from './parts/ActionBar.svelte';
+  import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import StatusDot from './parts/StatusDot.svelte';
 
   let { host, api, actions, buttonStyle = 'both', disabled = false, startOpen = false } = $props();
 
@@ -82,7 +84,7 @@
     {:else if node.error}
       <div class="node-error" role="alert">
         <span>{node.error}</span>
-        <button type="button" onclick={() => load(path)}>↻ Erneut laden</button>
+        <button type="button" class="btn-sm" onclick={() => load(path)}>↻ Erneut laden</button>
       </div>
     {:else}
       {#if node.dirs.length === 0}
@@ -106,28 +108,16 @@
               >
                 {nodes[dir.path]?.open ? '▾' : '▸'}
               </button>
-              {#if folder.mounted}<span class="dot" role="img" title="Eingehängt" aria-label="Eingehängt"></span>{/if}
+              {#if folder.mounted}<StatusDot mounted size="sm" />{/if}
               <span class="name">{dir.name}</span>
-              <ActionButton
-                action={toggleAction}
-                {buttonStyle}
+              <ActionBar
+                keys={[toggleAction]}
+                busy={disabled || actions.stateFor(host.alias).busy}
                 detail={dir.path}
-                primary={toggleAction === 'mount'}
-                disabled={disabled || actions.stateFor(host.alias).busy}
-                onclick={() => actions.run(host.alias, toggleAction, { path: dir.path })}
+                {buttonStyle}
+                onRun={(key) => actions.run(host.alias, key, { path: dir.path })}
               />
-              <button
-                type="button"
-                class="star"
-                class:on={fav}
-                title={fav ? 'Favorit entfernen' : 'Als Favorit setzen'}
-                aria-label={`${fav ? 'Favorit entfernen' : 'Als Favorit setzen'}: ${dir.path}`}
-                aria-pressed={fav}
-                {disabled}
-                onclick={() => toggleFavorite(dir.path)}
-              >
-                {fav ? '★' : '☆'}
-              </button>
+              <FavoriteToggle on={fav} label={dir.path} {disabled} onToggle={() => toggleFavorite(dir.path)} />
               <button
                 type="button"
                 class="more"
@@ -154,7 +144,7 @@
 {/snippet}
 
 <div class="browser">
-  <button type="button" class="toggle" aria-expanded={expanded} onclick={toggleBrowser}>
+  <button type="button" class="btn-sm toggle" aria-expanded={expanded} onclick={toggleBrowser}>
     {expanded ? '▾' : '▸'} Ordner durchsuchen
   </button>
   {#if expanded}
@@ -171,13 +161,6 @@
 
   .toggle {
     align-self: flex-start;
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-    font-size: 0.85rem;
   }
 
   ul {
@@ -209,16 +192,7 @@
     overflow-wrap: anywhere;
   }
 
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--ok);
-    flex-shrink: 0;
-  }
-
   .arrow,
-  .star,
   .more {
     padding: 0.1rem 0.4rem;
     border: 0;
@@ -226,10 +200,6 @@
     color: var(--fg);
     cursor: pointer;
     font-size: 0.95rem;
-  }
-
-  .star.on {
-    color: var(--accent);
   }
 
   .more {
@@ -244,11 +214,6 @@
   .row:focus-within .more,
   .more:focus-visible {
     opacity: 1;
-  }
-
-  .star:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   .status {
@@ -267,16 +232,6 @@
     border-radius: 4px;
     background: var(--err-bg);
     color: var(--err-fg);
-    font-size: 0.85rem;
-  }
-
-  .node-error button {
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
     font-size: 0.85rem;
   }
 </style>

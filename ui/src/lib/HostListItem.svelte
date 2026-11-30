@@ -3,6 +3,9 @@
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
+  import StatusDot from './parts/StatusDot.svelte';
+  import PersistMark from './parts/PersistMark.svelte';
+  import ErrorMark from './parts/ErrorMark.svelte';
 
   let { host, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
 
@@ -28,20 +31,18 @@
 <div class="item" class:selected oncontextmenu={hostMenu}>
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
-    <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+    <StatusDot mounted={host.mounted} />
     {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{target.label}</span>
-    {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
-    {#if error}
-      <span class="err-mark" title={error.text} role="img" aria-label={`Fehler: ${error.text}`}>!</span>
-    {/if}
+    {#if host.persistent}<PersistMark />{/if}
+    <ErrorMark text={error?.text} />
   </button>
   {#if !smbServer}
   <button
     type="button"
     class="toggle"
-    title={`${host.alias}: ${toggleDef.title}`}
-    aria-label={`${host.alias}: ${toggleDef.title}`}
+    title={`${target.label}: ${toggleDef.title}`}
+    aria-label={`${target.label}: ${toggleDef.title}`}
     disabled={st.busy}
     onclick={toggle}
   >
@@ -88,27 +89,6 @@
     white-space: nowrap;
   }
 
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--muted);
-    flex-shrink: 0;
-  }
-
-  .dot.mounted {
-    background: var(--ok);
-  }
-
-  .err-mark {
-    padding: 0 0.4rem;
-    border-radius: 999px;
-    background: var(--err-bg);
-    color: var(--err-fg);
-    font-weight: 700;
-    font-size: 0.8rem;
-  }
-
   .toggle {
     padding: 0.2rem 0.45rem;
     border: 1px solid var(--btn-line);
@@ -121,11 +101,5 @@
   .toggle:disabled {
     opacity: 0.55;
     cursor: not-allowed;
-  }
-
-  .persist-mark {
-    color: var(--accent);
-    font-size: 0.9rem;
-    flex-shrink: 0;
   }
 </style>

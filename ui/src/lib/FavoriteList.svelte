@@ -1,8 +1,12 @@
 <script>
-  import { targetMenuItems } from './viewModel.js';
+  import { pathActions, targetMenuItems } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
-  import PathActions from './PathActions.svelte';
+  import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import PersistToggle from './parts/PersistToggle.svelte';
+  import StatusDot from './parts/StatusDot.svelte';
+  import ActionBar from './parts/ActionBar.svelte';
+  import MountLocation from './parts/MountLocation.svelte';
 
   let { host, actions, buttonStyle = 'both', disabled = false } = $props();
 
@@ -29,34 +33,23 @@
       <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <li class="row" oncontextmenu={(e) => menu(e, path)}>
-        <button
-          type="button"
-          class="star"
-          title="Favorit entfernen"
-          aria-label={`Favorit entfernen: ${path}`}
+        <FavoriteToggle on label={path} {disabled} removeOnly onToggle={() => actions.run(host.alias, 'favorite', { path, favorite: false })} />
+        <PersistToggle
+          on={folder.persistent}
+          label={path}
           {disabled}
-          onclick={() => actions.run(host.alias, 'favorite', { path, favorite: false })}
-        >
-          ★
-        </button>
-        <button
-          type="button"
-          class="star anchor"
-          class:on={folder.persistent}
-          title={folder.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
-          aria-label={`Dauerhaft: ${path}`}
-          aria-pressed={folder.persistent}
-          {disabled}
-          onclick={() => actions.run(host.alias, 'persist', { path, persistent: !folder.persistent, mounted: folder.mounted })}
-        >
-          <span aria-hidden="true">⚓&#xFE0E;</span>
-        </button>
-        <span class="dot" class:mounted={folder.mounted} title={folder.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+          onToggle={() => actions.run(host.alias, 'persist', { path, persistent: !folder.persistent, mounted: folder.mounted })}
+        />
+        <StatusDot mounted={folder.mounted} />
         <code class="path">{path}</code>
-        <PathActions {host} {path} {actions} {buttonStyle} />
-        {#if folder.mounted && folder.mountLocation}
-          <span class="mountpoint">Eingehängt unter <code>{folder.mountLocation}</code></span>
-        {/if}
+        <ActionBar
+          keys={pathActions(host, path)}
+          busy={actions.stateFor(host.alias).busy}
+          detail={path}
+          {buttonStyle}
+          onRun={(key) => actions.run(host.alias, key, { path })}
+        />
+        <MountLocation target={folder} />
       </li>
     {/each}
   </ul>
@@ -88,54 +81,11 @@
     overflow-wrap: anywhere;
   }
 
-  .star {
-    padding: 0.15rem 0.4rem;
-    border: 0;
-    background: transparent;
-    color: var(--accent);
-    cursor: pointer;
-    font-size: 1rem;
-  }
-
-  .star:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  /* Anker: aus = blass, an = kräftiges Blau (wie bei den Samba-Freigaben). */
-  .star.anchor {
-    color: var(--muted);
-    opacity: 0.4;
-  }
-
-  .star.anchor.on {
-    color: var(--accent);
-    opacity: 1;
-  }
-
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--muted);
-    flex-shrink: 0;
-  }
-
-  .dot.mounted {
-    background: var(--ok);
-  }
-
-  .mountpoint {
+  .row :global(.mount-location) {
     flex-basis: 100%;
     padding-left: 2rem;
     font-size: 0.8rem;
     color: var(--muted);
     overflow-wrap: anywhere;
-  }
-
-  .empty {
-    margin: 0;
-    color: var(--muted);
-    font-size: 0.9rem;
   }
 </style>

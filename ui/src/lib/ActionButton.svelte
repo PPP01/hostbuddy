@@ -12,6 +12,7 @@
 
 <button
   type="button"
+  class="btn"
   class:primary
   class:icon-only={buttonStyle === 'icon'}
   {title}
@@ -28,13 +29,6 @@
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.3rem 0.6rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-    font-size: 0.85rem;
     white-space: nowrap;
   }
 
@@ -42,10 +36,5 @@
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-fg);
-  }
-
-  button[aria-disabled='true'] {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 </style>

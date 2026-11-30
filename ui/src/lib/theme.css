@@ -43,3 +43,53 @@
   --backdrop: rgba(0, 0, 0, 0.6);
   --shadow: rgba(0, 0, 0, 0.5);
 }
+
+/* Gemeinsame Stile ohne eigene Logik: Knöpfe, Hinweiskästen, Leertexte. */
+.btn,
+.btn-sm {
+  border: 1px solid var(--btn-line);
+  border-radius: 4px;
+  background: var(--btn);
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.btn {
+  padding: 0.3rem 0.6rem;
+}
+
+.btn-sm {
+  padding: 0.25rem 0.5rem;
+}
+
+.btn:disabled,
+.btn-sm:disabled,
+[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.note-warn,
+.note-err {
+  margin: 0;
+  padding: 0.35rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.note-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.note-err {
+  background: var(--err-bg);
+  color: var(--err-fg);
+}
+
+.empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}

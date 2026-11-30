@@ -6,6 +6,10 @@
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
   import SmbServerPanel from './SmbServerPanel.svelte';
+  import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import PersistToggle from './parts/PersistToggle.svelte';
+  import StatusDot from './parts/StatusDot.svelte';
+  import MountLocation from './parts/MountLocation.svelte';
 
   let {
     host,
@@ -46,35 +50,17 @@
     <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <h2 oncontextmenu={hostMenu}>
-      <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+      <StatusDot mounted={host.mounted} size="lg" />
       {target.label}
-      <button
-        type="button"
-        class="star"
-        class:on={host.pinned}
-        title={host.pinned ? 'Favorit entfernen' : 'Als Favorit setzen'}
-        aria-label={`Favorit: ${target.label}`}
-        aria-pressed={host.pinned}
-        onclick={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })}
-      >
-        <span aria-hidden="true">{host.pinned ? '★' : '☆'}</span>
-      </button>
-      <button
-        type="button"
-        class="star anchor"
-        class:on={host.persistent}
-        title={host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
-        aria-label={`Dauerhaft: ${target.label}`}
-        aria-pressed={host.persistent}
-        onclick={() => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })}
-      >
-        <span aria-hidden="true">⚓&#xFE0E;</span>
-      </button>
+      <FavoriteToggle on={host.pinned} label={target.label} onToggle={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })} />
+      <PersistToggle
+        on={host.persistent}
+        label={target.label}
+        onToggle={() => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })}
+      />
     </h2>
     <p class="endpoint">{endpointLabel(host)}</p>
-    {#if host.mounted && (host.linkPath || host.mountpoint)}
-      <p class="mountpoint">Eingehängt unter <code>{host.linkPath ?? host.mountpoint}</code></p>
-    {/if}
+    <MountLocation {target} />
     <div class="actions">
       <HostActions {host} {actions} {buttonStyle} />
     </div>
@@ -110,41 +96,6 @@
     overflow-wrap: anywhere;
   }
 
-  .star {
-    padding: 0.15rem 0.4rem;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 1.1rem;
-  }
-
-  .star.on {
-    color: var(--accent);
-  }
-
-  /* Anker: aus = blass, an = kräftiges Blau, damit der Zustand sofort erkennbar ist. */
-  .star.anchor {
-    opacity: 0.4;
-  }
-
-  .star.anchor.on {
-    color: var(--accent);
-    opacity: 1;
-  }
-
-  .dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--muted);
-    flex-shrink: 0;
-  }
-
-  .dot.mounted {
-    background: var(--ok);
-  }
-
   h3 {
     margin: 0 0 0.4rem;
     font-size: 1rem;
@@ -165,7 +116,7 @@
     font-family: monospace;
   }
 
-  .mountpoint {
+  .panel > :global(.mount-location) {
     font-size: 0.9rem;
   }
 
@@ -173,7 +124,7 @@
     align-items: flex-start;
   }
 
-  .actions :global(.buttons) {
+  .actions :global(.host-actions .action-bar) {
     justify-content: flex-start;
   }
 </style>

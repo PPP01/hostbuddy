@@ -5,6 +5,10 @@
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import SmbIcon from './SmbIcon.svelte';
+  import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import PersistToggle from './parts/PersistToggle.svelte';
+  import StatusDot from './parts/StatusDot.svelte';
+  import MountLocation from './parts/MountLocation.svelte';
 
   let {
     host,
@@ -65,42 +69,23 @@
 
 {#snippet shareRow(row)}
   <li class="row">
-    <button
-      type="button"
-      class="star"
-      class:on={row.favorite}
-      title={row.favorite ? 'Favorit entfernen' : 'Als Favorit setzen'}
-      aria-label={`Favorit: ${row.name}`}
-      aria-pressed={row.favorite}
-      onclick={() => actions.run(row.host.alias, 'pin', { pinned: !row.favorite })}
-    >
-      {row.favorite ? '★' : '☆'}
-    </button>
-    <button
-      type="button"
-      class="star anchor"
-      class:on={row.host.persistent}
-      title={row.host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
-      aria-label={`Dauerhaft: ${row.name}`}
-      aria-pressed={row.host.persistent}
-      onclick={() => actions.run(row.host.alias, 'persist', { persistent: !row.host.persistent, mounted: row.host.mounted })}
-    >
-      <span aria-hidden="true">⚓&#xFE0E;</span>
-    </button>
-    <span class="dot" class:mounted={row.mounted} title={row.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+    <FavoriteToggle on={row.favorite} label={row.name} onToggle={() => actions.run(row.host.alias, 'pin', { pinned: !row.favorite })} />
+    <PersistToggle
+      on={row.host.persistent}
+      label={row.name}
+      onToggle={() => actions.run(row.host.alias, 'persist', { persistent: !row.host.persistent, mounted: row.host.mounted })}
+    />
+    <StatusDot mounted={row.mounted} />
     <span class="name">{row.name}</span>
-    {#if row.host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
     <HostActions host={row.host} {actions} {buttonStyle} detail={row.name} />
-    {#if row.mounted && (row.host.linkPath || row.host.mountpoint)}
-      <span class="mountpoint">Eingehängt unter <code>{row.host.linkPath ?? row.host.mountpoint}</code></span>
-    {/if}
+    <MountLocation target={mountTarget(row.host)} />
   </li>
 {/snippet}
 
 <div class="panel">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <h2 oncontextmenu={serverMenu}>
-    <span class="dot big" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
+    <StatusDot mounted={host.mounted} size="lg" />
     <SmbIcon decorative />
     {target.label}
     <span class="server-actions"><HostActions {host} {actions} {buttonStyle} /></span>
@@ -121,12 +106,12 @@
   {/if}
 
   {#if loading}
-    <p class="note" role="status">Lade Freigaben…</p>
+    <p class="note-warn" role="status">Lade Freigaben…</p>
   {:else if loginHint}
-    <p class="note" role="status">Anmeldung nötig – mit ↻ laden.</p>
+    <p class="note-warn" role="status">Anmeldung nötig – mit ↻ laden.</p>
   {/if}
   {#if loadError}
-    <p class="err" role="alert">{loadError}</p>
+    <p class="note-err" role="alert">{loadError}</p>
   {/if}
 
   <section class="part">
@@ -268,52 +253,12 @@
     overflow-wrap: anywhere;
   }
 
-  .mountpoint {
+  .row :global(.mount-location) {
     flex-basis: 100%;
     padding-left: 2rem;
     font-size: 0.8rem;
     color: var(--muted);
     overflow-wrap: anywhere;
-  }
-
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--muted);
-    flex-shrink: 0;
-  }
-
-  .dot.big {
-    width: 12px;
-    height: 12px;
-  }
-
-  .dot.mounted {
-    background: var(--ok);
-  }
-
-  .star {
-    padding: 0.15rem 0.4rem;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 1rem;
-  }
-
-  .star.on {
-    color: var(--accent);
-  }
-
-  /* Anker: aus = blass, an = kräftiges Blau, damit der Zustand sofort erkennbar ist. */
-  .star.anchor {
-    opacity: 0.4;
-  }
-
-  .star.anchor.on {
-    color: var(--accent);
-    opacity: 1;
   }
 
   .small,
@@ -335,39 +280,7 @@
     padding-left: 0;
   }
 
-  .small[aria-disabled='true'] {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
   .small.danger {
     color: var(--err-fg);
-  }
-
-  .note {
-    padding: 0.35rem 0.5rem;
-    border-radius: 4px;
-    background: var(--warn-bg);
-    color: var(--warn-fg);
-    font-size: 0.85rem;
-  }
-
-  .err {
-    padding: 0.35rem 0.5rem;
-    border-radius: 4px;
-    background: var(--err-bg);
-    color: var(--err-fg);
-    font-size: 0.85rem;
-  }
-
-  .empty {
-    color: var(--muted);
-    font-size: 0.9rem;
-  }
-
-  .persist-mark {
-    color: var(--accent);
-    font-size: 0.9rem;
-    flex-shrink: 0;
   }
 </style>
