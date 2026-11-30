@@ -12,8 +12,6 @@ const BUFFER_LIMIT_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 // Steuerzeichen (C0, DEL, C1) und das Ersatzzeichen für nicht als UTF-8 lesbare Bytes.
 const BAD_NAME_RE = /[\p{Cc}�/\\]/u;
 
-const makeRemoteError = makeCodedError;
-
 // Skript für eine POSIX-/BusyBox-ash-Shell: wechselt in den Ordner $1 (Exit-Code 3, wenn das scheitert) und
 // gibt alle Unterordner NUL-getrennt aus. Der Pfad kommt als Positionsparameter und steht nie im Skripttext;
 // das Skript enthält kein einfaches Anführungszeichen, damit die einzige Maskierungsebene unten genügt.
@@ -30,25 +28,25 @@ export function buildRemoteCommand(remotePath) {
 
 function classifyFailure(res) {
   if (res.timedOut) {
-    return makeRemoteError('TIMEOUT', 'Zeitüberschreitung: Der Server hat nicht rechtzeitig geantwortet.');
+    return makeCodedError('TIMEOUT', 'Zeitüberschreitung: Der Server hat nicht rechtzeitig geantwortet.');
   }
   if (res.code === 3) {
-    return makeRemoteError('NOT_FOUND', 'Ordner nicht gefunden oder keine Berechtigung');
+    return makeCodedError('NOT_FOUND', 'Ordner nicht gefunden oder keine Berechtigung');
   }
   const stderr = res.stderr ?? '';
   if (stderr.includes('REMOTE HOST IDENTIFICATION HAS CHANGED') || stderr.includes('Host key verification failed')) {
-    return makeRemoteError(
+    return makeCodedError(
       'HOSTKEY',
       'Der Hostschlüssel des Servers hat sich geändert oder ist nicht bestätigt. Verbindung abgelehnt.'
     );
   }
   if (stderr.includes('Permission denied')) {
-    return makeRemoteError('DENIED', 'Zugriff verweigert (Permission denied).');
+    return makeCodedError('DENIED', 'Zugriff verweigert (Permission denied).');
   }
   if (res.code === 255 && !res.spawnError) {
-    return makeRemoteError('UNREACHABLE', 'Server nicht erreichbar.');
+    return makeCodedError('UNREACHABLE', 'Server nicht erreichbar.');
   }
-  return makeRemoteError('SSH_FAILED', stderr.trim() || 'SSH-Aufruf fehlgeschlagen.');
+  return makeCodedError('SSH_FAILED', stderr.trim() || 'SSH-Aufruf fehlgeschlagen.');
 }
 
 function sortByName(names) {
@@ -92,7 +90,7 @@ export function createRemote({ run = defaultRun, timeoutMs = 10000 } = {}) {
   function listDirs(alias, remotePath) {
     const normalized = normalizeRemotePath(remotePath);
     if (normalized === null) {
-      return Promise.reject(makeRemoteError('INVALID_PATH', 'Ungültiger Pfad.'));
+      return Promise.reject(makeCodedError('INVALID_PATH', 'Ungültiger Pfad.'));
     }
     const parent = normalized === '' ? '/' : normalized;
     return queue.enqueue(alias, () => listOnce(alias, parent));

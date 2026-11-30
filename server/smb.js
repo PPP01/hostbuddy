@@ -257,11 +257,10 @@ function helperMissingError() {
   );
 }
 
-// runFailure-Angaben für den Helfer-Aufruf über sudo. tool und missingHint erscheinen nie in einer Meldung:
-// helperDenied ersetzt jedes NOT_INSTALLED durch helperMissingError, es zählt nur der Code.
-const HELPER_TOOL = { tool: 'sudo', missingHint: 'Paket sudo installieren' };
-
-/** Regel fürs Einhängen und Aushängen: fehlender Helfer (ENOENT) oder verweigertes sudo → NOT_INSTALLED. */
+/**
+ * Regel fürs Einhängen und Aushängen: fehlender Helfer (ENOENT) oder verweigertes sudo → NOT_INSTALLED.
+ * Sie ersetzt jedes NOT_INSTALLED aus runFailure; dessen Angaben brauchen daher weder tool noch missingHint.
+ */
 function helperDenied(res, failure) {
   if (failure.code === 'TIMEOUT') return null;
   return failure.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(res.stderr ?? '') ? helperMissingError() : null;
@@ -299,14 +298,14 @@ function helperMountRules(password, share, host) {
 export const DEFAULT_CIFS_HELPER = '/usr/local/sbin/ssm-cifs';
 
 /**
- * CIFS-Mount-Steuerung mit injizierbaren Abhängigkeiten.
+ * CIFS-Mount-Steuerung mit injizierbaren Abhängigkeiten; readProcMounts belegt createBackends vor.
  * `base` = ~/mnt (Symlinks), `mountRoot` = /run/ssm-cifs/mnt/<uid>.
  */
 export function createSmb(deps = {}) {
   const runFn = deps.run ?? defaultRun;
   const base = deps.base ?? '';
   const mountRoot = (deps.mountRoot ?? '').replace(/\/+$/, '');
-  const readProcMounts = deps.readProcMounts ?? (() => fs.readFileSync('/proc/mounts', 'utf8'));
+  const readProcMounts = deps.readProcMounts;
   const probe = deps.probe ?? defaultProbe;
   const helperPath = deps.helper ?? DEFAULT_CIFS_HELPER;
 
@@ -349,7 +348,7 @@ export function createSmb(deps = {}) {
       },
       exec: () => runFn('sudo', ['-n', helperPath, 'mount', host, share], { input, timeoutMs: 25000, env: { LC_ALL: 'C' } }),
       rules: helperMountRules(password, share, host),
-      failure: { ...HELPER_TOOL, secret: password, fallback: 'Einhängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung.' }
+      failure: { secret: password, fallback: 'Einhängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung.' }
       // kein cleanup: den Mountpunkt-Ordner verwaltet der Helfer
     });
   }
@@ -366,7 +365,7 @@ export function createSmb(deps = {}) {
       exec: (_target, runOpts) =>
         runFn('sudo', ['-n', helperPath, 'umount', host, share, ...(lazy ? ['--lazy'] : [])], runOpts),
       rules: [helperDenied],
-      failure: { ...HELPER_TOOL, fallback: 'Aushängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung beim Aushängen.' },
+      failure: { fallback: 'Aushängen fehlgeschlagen.', timeoutMessage: 'Zeitüberschreitung beim Aushängen.' },
       // Symlink-Abgleich (entfernt den verwaisten Link)
       after: () => {
         list();

@@ -9,7 +9,6 @@ import { createAutomountService } from './automountService.js';
 import { createLauncher } from './launch.js';
 import { acquireLock, createIdleWatcher } from './lifecycle.js';
 import { createBackends } from './backends.js';
-import { procMountsReader } from './procmounts.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
@@ -147,7 +146,7 @@ export function main() {
     });
 
     const launcher = createLauncher();
-    const { mounts, smb } = createBackends({ home, run: defaultRun, readProcMounts: procMountsReader() });
+    const { mounts, smb } = createBackends({ home });
     appHandler = createApp({
       guard,
       mounts,

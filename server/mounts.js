@@ -8,8 +8,6 @@ import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
 import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
 
-const makeMountError = makeCodedError;
-
 /**
  * Liefert alle Mounts aus /proc/mounts, deren Mountpunkt ein direktes Kind von base ist.
  */
@@ -100,13 +98,13 @@ function sshfsRules({ alias, hasPassword }) {
     whenFailed((stderr) => {
       if (!/Permission denied \([^)]*(password|keyboard-interactive)/i.test(stderr)) return null;
       return hasPassword
-        ? makeMountError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
-        : makeMountError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
+        ? makeCodedError('AUTH_FAILED', 'Anmeldung fehlgeschlagen.')
+        : makeCodedError('AUTH_REQUIRED', 'Anmeldung erforderlich.');
     }),
     // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
     whenFailed((stderr) =>
       hasPassword && /Host key verification failed|No .* host key is known/i.test(stderr)
-        ? makeMountError(
+        ? makeCodedError(
           'HOSTKEY_UNKNOWN',
           `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
         )
@@ -115,7 +113,7 @@ function sshfsRules({ alias, hasPassword }) {
     // Verbindung bricht nach der Anmeldung ab: Hinweis an den Werkzeugtext anhängen
     whenFailed((stderr, failure) =>
       /remote host has disconnected/i.test(stderr)
-        ? makeMountError(
+        ? makeCodedError(
           'MOUNT_FAILED',
           `${failure.message} Vermutlich bietet der Server kein SFTP an (bei OpenWrt: \`opkg install openssh-sftp-server\`).`
         )
@@ -125,12 +123,12 @@ function sshfsRules({ alias, hasPassword }) {
 }
 
 /**
- * Erstellt die Mount-Steuerung mit injizierbaren Abhängigkeiten.
+ * Erstellt die Mount-Steuerung mit injizierbaren Abhängigkeiten; readProcMounts belegt createBackends vor.
  */
 export function createMounts(deps) {
   const base = path.resolve(deps.base);
   const runFn = deps.run ?? defaultRun;
-  const readProcMounts = deps.readProcMounts ?? (() => fs.readFileSync('/proc/mounts', 'utf8'));
+  const readProcMounts = deps.readProcMounts;
   const mkdir = deps.mkdir ?? ((p) => fs.promises.mkdir(p, { recursive: true }).then(() => {}));
   const rmdir = deps.rmdir ?? ((p) => fs.promises.rmdir(p).catch(() => {}));
 
@@ -142,7 +140,7 @@ export function createMounts(deps) {
 
   function invalidAlias(alias) {
     return typeof alias !== 'string' || !ALIAS_RE.test(alias)
-      ? Promise.reject(makeMountError('INVALID_ALIAS', 'Ungültiger Host-Alias.'))
+      ? Promise.reject(makeCodedError('INVALID_ALIAS', 'Ungültiger Host-Alias.'))
       : null;
   }
 
@@ -171,7 +169,7 @@ export function createMounts(deps) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
     const parsed = parseFolderPath(remote);
-    if (!parsed.ok) return Promise.reject(makeMountError('INVALID_PATH', 'Ungültiger Pfad.'));
+    if (!parsed.ok) return Promise.reject(makeCodedError('INVALID_PATH', 'Ungültiger Pfad.'));
     const partialPath = parsed.path;
     const hasPassword = typeof password === 'string' && password.length > 0;
     const runOpts = { timeoutMs: 15000, env: { LC_ALL: 'C' }, ...(hasPassword ? { input: password + '\n' } : {}) };
@@ -199,7 +197,7 @@ export function createMounts(deps) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
     const parsed = parseFolderPath(opts.path);
-    if (!parsed.ok) return Promise.reject(makeMountError('INVALID_PATH', 'Ungültiger Pfad.'));
+    if (!parsed.ok) return Promise.reject(makeCodedError('INVALID_PATH', 'Ungültiger Pfad.'));
     const partialPath = parsed.path;
     return unmountWith({
       queue,

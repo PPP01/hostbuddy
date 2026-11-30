@@ -9,7 +9,6 @@ import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { parseSshConfig } from './sshconfig.js';
 import { entryKey, loadState } from './state.js';
-import { procMountsReader } from './procmounts.js';
 
 const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED', 'HOSTKEY_UNKNOWN']);
 const DEFAULT_GRACE_MS = 300000;
@@ -93,9 +92,10 @@ export async function runAutomount(deps) {
   let transientFailure = false;
 
   const backends = { mounts, smb };
-  // Die SSH-Konfiguration wird je SSH-Eintrag gelesen (nicht für SMB) und im try, damit ein Lesefehler nur diesen
-  // Eintrag scheitern lässt.
-  const context = { state, get hosts() { return loadHosts().hosts; } };
+  // Die SSH-Konfiguration wird erst beim ersten SSH-Eintrag gelesen (nicht für SMB) und im try, damit ein Lesefehler
+  // nur diesen Eintrag scheitern lässt; gemerkt wird sie nur nach erfolgreichem Lesen.
+  let hosts;
+  const context = { state, get hosts() { hosts ??= loadHosts().hosts; return hosts; } };
 
   for (const entry of entries) {
     const key = entryKey(entry);
@@ -147,7 +147,7 @@ export async function main() {
   const sshConfigPath = path.join(home, '.ssh', 'config');
   const runtimeDir = process.env.XDG_RUNTIME_DIR;
 
-  const { mounts, smb } = createBackends({ home, run: defaultRun, readProcMounts: procMountsReader() });
+  const { mounts, smb } = createBackends({ home });
   const deps = {
     loadState: () => loadState(statePath),
     loadHosts: () => parseSshConfig(sshConfigPath, { home }),

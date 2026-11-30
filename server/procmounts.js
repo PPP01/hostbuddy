@@ -24,6 +24,12 @@ export function procMountEntries(text) {
   return entries;
 }
 
+/** Standard-Reader der Backends: der echte Mount-Zustand des Systems. */
+export function readSystemProcMounts() {
+  return fs.readFileSync('/proc/mounts', 'utf8');
+}
+
+/** Reader für SSM_PROC_MOUNTS (Testdatei statt /proc/mounts) oder undefined, wenn die Variable fehlt. */
 export function procMountsReader(env = process.env) {
   const file = env.SSM_PROC_MOUNTS;
   if (!file) return undefined;
