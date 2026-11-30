@@ -40,6 +40,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
   }
 
   // Verwirft veraltete Aushänge-Fehler endgültig, damit sie nicht wieder auftauchen, wenn der Mount zurückkommt.
+  // Der Aufrufer ruft das nach jedem gelungenen Neuladen der Ansicht (App: am Ende von refresh()).
   function discardStale() {
     for (const [key, st] of Object.entries(states)) {
       if (!st.busy && isStale(key, st)) states[key] = { ...EMPTY };
@@ -51,9 +52,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       await onRefresh();
     } catch {
       // Ein fehlgeschlagenes Neuladen ist kein Fehler der Aktion.
-      return;
     }
-    discardStale();
   }
 
   // SMB-Freigaben (Alias »host/share«) laufen über die SMB-Routen.
@@ -191,5 +190,5 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     return run(host.alias, action, { ...opts, host });
   }
 
-  return { stateFor, visibleError, run, runFor };
+  return { stateFor, visibleError, discardStale, run, runFor };
 }

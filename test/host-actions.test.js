@@ -327,14 +327,15 @@ describe('visibleError', () => {
     assert.equal(ha.stateFor('fhem').failedPath, '/opt/fhem');
   });
 
-  it('veralteter Aushänge-Fehler: sofort ausgeblendet, nach dem nächsten Neuladen verworfen', async () => {
+  it('veralteter Aushänge-Fehler: sofort ausgeblendet, nach dem Neuladen einer Aktion verworfen', async () => {
     const fhem = { alias: 'fhem', mounted: true, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
     const nas = { alias: 'nas', mounted: true, mounts: [] };
     const web = { alias: 'web', mounted: false, mounts: [] };
     const hosts = [fhem, nas, web];
     const { api, findHost } = setup(hosts);
     let refreshes = 0;
-    const ha = createHostActions(api, async () => { refreshes++; }, { findHost });
+    // Wie App: jedes Neuladen der Ansicht ruft danach discardStale.
+    const ha = createHostActions(api, async () => { refreshes++; ha.discardStale(); }, { findHost });
     api.unmount = failing(() => {}, 'busy', 'BUSY');
     await ha.run('FHEM', 'unmount');
     await ha.run('nas', 'unmount', { path: '/x' });
@@ -363,13 +364,52 @@ describe('visibleError', () => {
     assert.equal(ha.visibleError(mountTarget(hosts[0])), null);
   });
 
+  it('veralteter Aushänge-Fehler wird beim Neuladen der Ansicht ohne vorherige Aktion verworfen und kehrt nicht zurück', async () => {
+    const fhem = { alias: 'fhem', mounted: true, mounts: [] };
+    const hosts = [fhem];
+    const { api, findHost } = setup(hosts);
+    api.unmount = failing(() => {}, 'busy', 'BUSY');
+    const ha = createHostActions(api, async () => {}, { findHost });
+    await ha.run('fhem', 'unmount');
+    // Von außen ausgehängt (z. B. auf der Kommandozeile), App lädt neu (Fokus, Anmeldung, …).
+    hosts[0] = { ...fhem, mounted: false };
+    ha.discardStale();
+    assert.equal(ha.stateFor('fhem').error, '');
+    assert.equal(ha.stateFor('fhem').failedAction, '');
+    // Automount bringt den Mount zurück, bevor irgendeine Aktion lief: kein BUSY-Kasten mehr.
+    hosts[0] = { ...fhem, mounted: true };
+    ha.discardStale();
+    assert.equal(ha.visibleError(mountTarget(hosts[0])), null);
+  });
+
+  it('discardStale lässt laufende Aktionen in Ruhe, auch die anderer Aliase', async () => {
+    const fhem = { alias: 'fhem', mounted: true, mounts: [] };
+    const web = { alias: 'web', mounted: false, mounts: [] };
+    const hosts = [fhem, web];
+    const { api, findHost } = setup(hosts);
+    api.unmount = failing(() => {}, 'busy', 'BUSY');
+    const ha = createHostActions(api, async () => {}, { findHost });
+    await ha.run('fhem', 'unmount');
+    hosts[0] = { ...fhem, mounted: false };
+    let release;
+    api.mount = () => new Promise((resolve) => { release = resolve; });
+    const pending = ha.run('web', 'mount');
+    assert.equal(ha.stateFor('web').busy, true);
+    ha.discardStale();
+    assert.equal(ha.stateFor('web').busy, true);
+    assert.equal(ha.stateFor('fhem').failedAction, '');
+    release({});
+    await pending;
+    assert.equal(ha.stateFor('web').busy, false);
+  });
+
   it('ohne findHost bleibt ein Aushänge-Fehler sichtbar und wird nicht verworfen', async () => {
     const fhem = { alias: 'fhem', mounted: true, mounts: [] };
     const { api } = setup([fhem]);
     api.unmount = failing(() => {}, 'busy', 'BUSY');
     const ha = createHostActions(api, async () => {});
     await ha.run('fhem', 'unmount');
-    await ha.run('fhem2', 'terminal');
+    ha.discardStale();
     assert.deepEqual(ha.visibleError(mountTarget({ ...fhem, mounted: false })), { text: 'busy', code: 'BUSY' });
     assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
   });

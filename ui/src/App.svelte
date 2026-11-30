@@ -101,6 +101,8 @@
       keys = keysData;
       smb = smbData.servers ?? [];
       if (selectedAlias && !findEntry(view.groups, toEntries(smb, view.pinned, view.persistent), selectedAlias)) selectedAlias = '';
+      // Jedes Neuladen kommt hier vorbei: veraltete Aushänge-Fehler endgültig verwerfen.
+      actions.discardStale();
       globalError = '';
     } catch (err) {
       globalError = err.message || 'Daten konnten nicht geladen werden.';
