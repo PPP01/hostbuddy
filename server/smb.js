@@ -450,7 +450,12 @@ export function createSmb(deps = {}) {
     return shareCache.has(String(host).toLowerCase());
   }
 
-  return { list, mount, unmount, listShares, cachedShares, isLoaded };
+  // Gelöschter Server: Freigaben vergessen, damit ein neu angelegter Server nicht »geladen« erscheint.
+  function forget(host) {
+    shareCache.delete(String(host).toLowerCase());
+  }
+
+  return { list, mount, unmount, listShares, cachedShares, isLoaded, forget };
 }
 
 /** Rein: Ansicht je Server aus gemerkten und eingehängten Freigaben. */

@@ -94,6 +94,7 @@ function makeHarness(overrides = {}) {
       listShares: async (a) => { smbCalls.push({ fn: 'listShares', ...a }); return ['daten']; },
       cachedShares: () => [],
       isLoaded: () => false,
+      forget: (host) => { smbCalls.push({ fn: 'forget', host }); },
       ...overrides.smb
     },
     loadHosts: () => overrides.hostsResult ?? {
@@ -1167,6 +1168,32 @@ describe('SMB-Routen', () => {
       assert.deepEqual(h.getState().smb, []);
       assert.equal(h.smbCalls.filter((c) => c.fn === 'unmount').length, 0);
       assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 404);
+    });
+  });
+
+  it('Löschen eines SMB-Servers vergisst seine Freigaben', async () => {
+    const loaded = new Set();
+    const smb = {
+      listShares: async ({ host }) => { loaded.add(host.toLowerCase()); return ['daten']; },
+      isLoaded: (host) => loaded.has(String(host).toLowerCase()),
+      forget: (host) => { loaded.delete(String(host).toLowerCase()); }
+    };
+    await withHarness({ smb }, async ({ post, get }) => {
+      await post('/api/smb/shares', { host: 'nas' });
+      loaded.add('nas');
+      assert.equal((await (await get('/api/smb')).json()).servers[0].loaded, true);
+      assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 200);
+      assert.equal((await post('/api/smb/servers', { host: 'nas' })).status, 200);
+      assert.equal((await (await get('/api/smb')).json()).servers[0].loaded, false);
+    });
+  });
+
+  it('Löschen eines unbekannten SMB-Servers ruft secrets.remove nicht auf', async () => {
+    await withHarness({}, async ({ h, post }) => {
+      assert.equal((await post('/api/smb/servers/delete', { host: 'fremd' })).status, 404);
+      assert.equal(h.secretCalls.filter((c) => c.fn === 'remove').length, 0);
+      assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 200);
+      assert.equal(h.secretCalls.filter((c) => c.fn === 'remove').length, 1);
     });
   });
 

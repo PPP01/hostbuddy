@@ -644,9 +644,12 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {
-      // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)
-      try { await secrets.remove({ kind: 'smb', host: body.host }); } catch {}
-      await mutateStateLocal(res, (s) => removeSmbServer(s, body.host));
+      // Erst entfernen, dann aufräumen: ein unbekannter Server lässt Schlüsselbund und Cache unberührt.
+      await mutateStateLocal(res, (s) => removeSmbServer(s, body.host), async () => {
+        // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)
+        try { await secrets.remove({ kind: 'smb', host: body.host }); } catch {}
+        smb.forget(body.host);
+      });
     }],
 
     ['POST /api/smb/password', async (_req, res, body) => {

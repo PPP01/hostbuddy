@@ -750,6 +750,21 @@ describe('createSmb.listShares', () => {
     }
   });
 
+  it('forget leert den Freigaben-Cache', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: 0, stdout: 'Disk|Filme|\n', stderr: '' })
+    });
+    try {
+      await smb.listShares({ host: 'NAS' });
+      assert.equal(smb.isLoaded('NAS'), true);
+      smb.forget('nas');
+      assert.equal(smb.isLoaded('NAS'), false);
+      assert.deepEqual(smb.cachedShares('NAS'), []);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('ohne Passwort nutzt -U guest -N', async () => {
     const { state, smb, cleanup } = setup({
       runImpl: () => ({ code: 0, stdout: 'Disk|Filme|\n', stderr: '' })
