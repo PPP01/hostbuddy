@@ -41,7 +41,10 @@ import {
   migrateSmbGroups,
   passwordKey,
   setPasswordFlag,
-  hasPasswordFlag
+  hasPasswordFlag,
+  STATE_FIELDS,
+  normalizeState,
+  emptyState
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -1252,5 +1255,56 @@ describe('Teilmounts im Zustand', () => {
     assert.equal(host.mounts.length, 1);
     assert.equal(host.persistent, true);
     assert.deepEqual(host.persistentPaths, []);
+  });
+});
+
+describe('Feldtabelle (STATE_FIELDS)', () => {
+  const NASSRV = { host: 'nas.local', user: '', domain: '' };
+  const codeOf = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      return err.code;
+    }
+    return undefined;
+  };
+
+  // Trägt ein Testfeld nur in der Tabelle ein und entfernt es danach wieder (die Tabelle ist absichtlich ein veränderbares, exportiertes Objekt).
+  const withExtraField = (fn) => {
+    STATE_FIELDS.extraField = (raw) => (typeof raw === 'string' ? raw : 'voreinstellung');
+    try {
+      fn();
+    } finally {
+      delete STATE_FIELDS.extraField;
+    }
+  };
+
+  it('ein neues Feld erscheint in emptyState, loadState und nach Mutationen', () => {
+    withExtraField(() => {
+      assert.equal(emptyState().extraField, 'voreinstellung');
+      assert.equal(normalizeState({}).extraField, 'voreinstellung');
+      const { home } = makeTempHome();
+      const missing = path.join(home, 'fehlt.json');
+      assert.equal(loadState(missing).extraField, 'voreinstellung');
+      const p = path.join(home, 'state.json');
+      fs.writeFileSync(p, JSON.stringify({ extraField: 'gespeichert' }));
+      const loaded = loadState(p);
+      assert.equal(loaded.extraField, 'gespeichert');
+      assert.equal(createGroup(loaded, 'A').extraField, 'gespeichert');
+      assert.equal(setPinned(loaded, { kind: 'ssh', alias: 'a' }, true).extraField, 'gespeichert');
+      assert.equal(addSmbServer(loaded, NASSRV).extraField, 'gespeichert');
+      assert.equal(clearRecent(loaded).extraField, 'gespeichert');
+    });
+  });
+
+  it('emptyState ist normalizeState({})', () => {
+    assert.deepEqual(emptyState(), normalizeState({}));
+  });
+
+  it('setPinned lehnt Ordner mit INVALID ab, setPersistent speichert sie', () => {
+    const state = emptyState();
+    const folder = { kind: 'ssh', alias: 'a', path: '/srv' };
+    assert.equal(codeOf(() => setPinned(state, folder, true)), 'INVALID');
+    assert.deepEqual(setPersistent(state, folder, true).persistent, [folder]);
   });
 });

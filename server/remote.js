@@ -2,6 +2,7 @@ import { run as defaultRun } from './run.js';
 import { shellQuote } from './shell.js';
 import { normalizeRemotePath } from './paths.js';
 import { createKeyedQueue } from './queue.js';
+import { makeCodedError } from './errors.js';
 
 export const MAX_ENTRIES = 500;
 
@@ -11,11 +12,7 @@ const BUFFER_LIMIT_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 // Steuerzeichen (C0, DEL, C1) und das Ersatzzeichen für nicht als UTF-8 lesbare Bytes.
 const BAD_NAME_RE = /[\p{Cc}�/\\]/u;
 
-function makeRemoteError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
-}
+const makeRemoteError = makeCodedError;
 
 // Skript für eine POSIX-/BusyBox-ash-Shell: wechselt in den Ordner $1 (Exit-Code 3, wenn das scheitert) und
 // gibt alle Unterordner NUL-getrennt aus. Der Pfad kommt als Positionsparameter und steht nie im Skripttext;

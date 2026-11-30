@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
+import { makeCodedError } from './errors.js';
 import { isValidHost, isValidCredField, isValidShare } from './smb.js';
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
@@ -209,31 +210,73 @@ export function hasPasswordFlag(state, key) {
   return passwords.includes(key.toLowerCase());
 }
 
-// Einstellungen, Favoritenliste (pinned), Verlauf (recent), Klappzustand und Reihenfolge als Kopien übernehmen; fehlende Teile wie Voreinstellungen behandeln.
+/**
+ * Feldtabelle des gespeicherten Zustands: je Feld eine Funktion (Rohwert, Kontext) → normalisierter Wert.
+ * Ein neues Feld wird nur hier eingetragen und erscheint dann in emptyState, loadState und nach jeder Mutation.
+ * Der Kontext enthält die bereits normalisierten Einstellungen (der Verlauf braucht `recentLimit`).
+ */
+export const STATE_FIELDS = {
+  seeded: (raw) => Boolean(raw),
+  groups: (raw) => (Array.isArray(raw) ? raw.filter((g) => typeof g === 'string' && g !== '' && g !== '__proto__') : []),
+  hostGroup: (raw) => (raw && typeof raw === 'object' ? { ...raw } : {}),
+  favorites: normalizeFavorites,
+  pinned: normalizePinned,
+  persistent: normalizePinned,
+  recent: (raw, ctx) => normalizeRecent(raw, ctx.settings.recentLimit),
+  settings: (_raw, ctx) => ctx.settings,
+  collapsed: normalizeCollapsed,
+  order: normalizeOrder,
+  smb: normalizeSmbServers,
+  smbGrouped: (raw) => raw === true,
+  passwords: normalizePasswords
+};
+
+// Felder, die Mutationen nicht neu berechnen, sondern selbst setzen.
+const GROUP_FIELDS = ['seeded', 'groups', 'hostGroup'];
+
+/** Normalisiert einen Rohzustand (z. B. aus state.json) feldweise über STATE_FIELDS; Fehlendes wird zur Voreinstellung. */
+export function normalizeState(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const ctx = { settings: normalizeSettings(src.settings) };
+  const out = {};
+  for (const [field, normalize] of Object.entries(STATE_FIELDS)) {
+    out[field] = normalize(src[field], ctx);
+  }
+  return out;
+}
+
+// Übernimmt alle Felder außer Gruppenfeldern als normalisierte Kopien; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
-  const settings = normalizeSettings(state.settings);
-  return {
-    favorites: normalizeFavorites(state.favorites),
-    pinned: normalizePinned(state.pinned),
-    persistent: normalizePinned(state.persistent),
-    recent: normalizeRecent(state.recent, settings.recentLimit),
-    settings,
-    collapsed: normalizeCollapsed(state.collapsed),
-    order: normalizeOrder(state.order),
-    smb: normalizeSmbServers(state.smb),
-    smbGrouped: state.smbGrouped === true,
-    passwords: normalizePasswords(state.passwords)
-  };
+  const out = normalizeState(state);
+  for (const field of GROUP_FIELDS) delete out[field];
+  return out;
 }
 
-function emptyState() {
-  return { seeded: false, groups: [], hostGroup: {}, favorites: {}, pinned: [], persistent: [], recent: [], settings: { ...DEFAULT_SETTINGS }, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] };
+export function emptyState() {
+  return normalizeState({});
 }
 
-function makeStateError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
+/** Die drei Eintragslisten des Zustands (Gleichheit nach entryKey). */
+export const ENTRY_LISTS = ['pinned', 'persistent', 'recent'];
+
+/** Behält in allen Eintragslisten nur Einträge, für die das Prädikat wahr ist; gibt einen neuen Zustand zurück. */
+export function filterEntries(state, predicate) {
+  const out = { ...state };
+  for (const list of ENTRY_LISTS) out[list] = state[list].filter(predicate);
+  return out;
+}
+
+/**
+ * Nimmt einen bereits normalisierten Eintrag in eine Liste (pinned/persistent) auf oder entfernt ihn (neu ans Ende).
+ * Ordner-Einträge (path gesetzt) lehnt die Funktion ab, außer allowFolder ist wahr.
+ */
+export function setEntryMembership(state, list, entry, on, { allowFolder = false } = {}) {
+  if (!allowFolder && entry.path !== undefined) {
+    throw makeCodedError('INVALID', 'Ordner lassen sich nicht anheften.');
+  }
+  const key = entryKey(entry);
+  const rest = normalizePinned(state[list]).filter((e) => entryKey(e) !== key);
+  return { ...state, ...carry(state), [list]: on ? [...rest, entry] : rest };
 }
 
 function isValidGroupName(name) {
@@ -242,7 +285,7 @@ function isValidGroupName(name) {
 
 function validateGroupName(name) {
   if (!isValidGroupName(name)) {
-    throw makeStateError('INVALID', 'Ungültiger Gruppenname.');
+    throw makeCodedError('INVALID', 'Ungültiger Gruppenname.');
   }
 }
 
@@ -279,24 +322,13 @@ export function loadState(statePath, now = () => new Date()) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Ungültige Struktur');
     }
-    const settings = normalizeSettings(parsed.settings);
-    // Ohne pinned: Freigaben-Favoriten der Altdaten einmalig übernehmen (Serverreihenfolge, je Server alphabetisch).
-    const pinned = Object.hasOwn(parsed, 'pinned') ? parsed.pinned : legacySmbPinned(parsed.smb);
-    return {
-      seeded: Boolean(parsed.seeded),
-      groups: Array.isArray(parsed.groups) ? parsed.groups.filter((g) => typeof g === 'string' && g !== '' && g !== '__proto__') : [],
-      hostGroup: parsed.hostGroup && typeof parsed.hostGroup === 'object' ? { ...parsed.hostGroup } : {},
-      favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath),
-      pinned: normalizePinned(pinned),
-      persistent: normalizePinned(parsed.persistent),
-      recent: normalizeRecent(parsed.recent, settings.recentLimit),
-      settings,
-      collapsed: normalizeCollapsed(parsed.collapsed),
-      order: normalizeOrder(parsed.order),
-      smb: normalizeSmbServers(parsed.smb),
-      smbGrouped: parsed.smbGrouped === true,
-      passwords: normalizePasswords(parsed.passwords)
-    };
+    // Migrationen der Altdaten bereiten die Rohdaten vor; die Feldtabelle normalisiert danach alles einheitlich.
+    return normalizeState({
+      ...parsed,
+      // Ohne pinned: Freigaben-Favoriten der Altdaten einmalig übernehmen (Serverreihenfolge, je Server alphabetisch).
+      pinned: Object.hasOwn(parsed, 'pinned') ? parsed.pinned : legacySmbPinned(parsed.smb),
+      favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath)
+    });
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
     const corruptPath = `${statePath}.corrupt-${stamp}`;
@@ -378,26 +410,21 @@ export function pruneState(state, aliases) {
   // Einträge gehören nur zu bekannten SSH-Aliasen und gespeicherten SMB-Servern.
   const known = (e) => (e.kind === 'ssh' ? allowed.has(e.alias.toLowerCase()) : allowed.has(smbKey(e.host)));
   return {
+    ...filterEntries(carried, known),
     seeded: state.seeded,
     groups: [...state.groups],
     hostGroup,
     favorites,
-    pinned: carried.pinned.filter(known),
-    persistent: carried.persistent.filter(known),
-    recent: carried.recent.filter(known),
-    settings: carried.settings,
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),
-    smb: carried.smb,
-    smbGrouped: carried.smbGrouped,
-    passwords: normalizePasswords(state.passwords).filter((k) => allowed.has(k))
+    passwords: carried.passwords.filter((k) => allowed.has(k))
   };
 }
 
 export function createGroup(state, name) {
   validateGroupName(name);
   if (state.groups.includes(name)) {
-    throw makeStateError('DUPLICATE', `Gruppe "${name}" existiert bereits.`);
+    throw makeCodedError('DUPLICATE', `Gruppe "${name}" existiert bereits.`);
   }
   return {
     ...state,
@@ -409,11 +436,11 @@ export function createGroup(state, name) {
 
 export function renameGroup(state, oldName, newName) {
   if (!state.groups.includes(oldName)) {
-    throw makeStateError('UNKNOWN_GROUP', `Unbekannte Gruppe "${oldName}".`);
+    throw makeCodedError('UNKNOWN_GROUP', `Unbekannte Gruppe "${oldName}".`);
   }
   validateGroupName(newName);
   if (newName !== oldName && state.groups.includes(newName)) {
-    throw makeStateError('DUPLICATE', `Gruppe "${newName}" existiert bereits.`);
+    throw makeCodedError('DUPLICATE', `Gruppe "${newName}" existiert bereits.`);
   }
   const groups = state.groups.map((g) => (g === oldName ? newName : g));
   const hostGroup = {};
@@ -437,7 +464,7 @@ export function renameGroup(state, oldName, newName) {
 
 export function deleteGroup(state, name) {
   if (!state.groups.includes(name)) {
-    throw makeStateError('UNKNOWN_GROUP', `Unbekannte Gruppe "${name}".`);
+    throw makeCodedError('UNKNOWN_GROUP', `Unbekannte Gruppe "${name}".`);
   }
   const groups = state.groups.filter((g) => g !== name);
   const hostGroup = {};
@@ -459,7 +486,7 @@ export function deleteGroup(state, name) {
  * layout: [{ name, hosts }], name '' = Ohne Gruppe.
  */
 export function applyLayout(state, layout, knownAliases) {
-  const invalid = (msg) => makeStateError('INVALID', msg);
+  const invalid = (msg) => makeCodedError('INVALID', msg);
   if (!Array.isArray(layout)) throw invalid('Ungültige Anordnung.');
   const names = new Set();
   const seenAliases = new Set();
@@ -489,7 +516,7 @@ export function applyLayout(state, layout, knownAliases) {
   const required = sambaOmitted ? state.groups.filter((g) => g !== SMB_DEFAULT_GROUP) : state.groups;
   const named = [...names].filter((n) => n !== '');
   if (named.length !== required.length || !required.every((g) => names.has(g))) {
-    throw makeStateError('LAYOUT_STALE', 'Die Gruppen haben sich geändert.');
+    throw makeCodedError('LAYOUT_STALE', 'Die Gruppen haben sich geändert.');
   }
 
   const canonical = new Map(knownAliases.map((a) => [a.toLowerCase(), a]));
@@ -549,7 +576,7 @@ export function applyLayout(state, layout, knownAliases) {
 
 export function setHostGroup(state, alias, group) {
   if (group !== '' && !state.groups.includes(group)) {
-    throw makeStateError('UNKNOWN_GROUP', `Unbekannte Gruppe "${group}".`);
+    throw makeCodedError('UNKNOWN_GROUP', `Unbekannte Gruppe "${group}".`);
   }
   const hostGroup = { ...state.hostGroup };
   const oldKey = findKeyInsensitive(hostGroup, alias);
@@ -569,14 +596,14 @@ export function setHostGroup(state, alias, group) {
 
 export function setFavorite(state, alias, rawPath, favorite) {
   if (typeof alias !== 'string' || alias === '' || alias === '__proto__') {
-    throw makeStateError('INVALID', 'Ungültiger Alias.');
+    throw makeCodedError('INVALID', 'Ungültiger Alias.');
   }
   const normalized = normalizeRemotePath(rawPath);
   if (typeof normalized !== 'string' || normalized === '') {
-    throw makeStateError('INVALID', 'Ungültiger Favoritenpfad.');
+    throw makeCodedError('INVALID', 'Ungültiger Favoritenpfad.');
   }
   if (typeof favorite !== 'boolean') {
-    throw makeStateError('INVALID', 'Ungültiger Favoritenwert.');
+    throw makeCodedError('INVALID', 'Ungültiger Favoritenwert.');
   }
   const favorites = normalizeFavorites(state.favorites);
   const key = findKeyInsensitive(favorites, alias) ?? alias;
@@ -595,12 +622,12 @@ export function setFavorite(state, alias, rawPath, favorite) {
 
 export function setSettings(state, patch) {
   if (!isPlainObject(patch)) {
-    throw makeStateError('INVALID', 'Ungültige Einstellungen.');
+    throw makeCodedError('INVALID', 'Ungültige Einstellungen.');
   }
   const settings = normalizeSettings(state.settings);
   for (const [key, value] of Object.entries(patch)) {
     if (!Object.hasOwn(SETTING_VALUES, key) || !SETTING_VALUES[key].includes(value)) {
-      throw makeStateError('INVALID', `Ungültige Einstellung "${key}".`);
+      throw makeCodedError('INVALID', `Ungültige Einstellung "${key}".`);
     }
     settings[key] = value;
   }
@@ -616,13 +643,13 @@ export function setSettings(state, patch) {
 
 export function setGroupCollapsed(state, name, collapsed) {
   if (typeof name !== 'string') {
-    throw makeStateError('INVALID', 'Ungültiger Gruppenname.');
+    throw makeCodedError('INVALID', 'Ungültiger Gruppenname.');
   }
   if (name !== '' && !state.groups.includes(name)) {
-    throw makeStateError('UNKNOWN_GROUP', `Unbekannte Gruppe "${name}".`);
+    throw makeCodedError('UNKNOWN_GROUP', `Unbekannte Gruppe "${name}".`);
   }
   if (typeof collapsed !== 'boolean') {
-    throw makeStateError('INVALID', 'Ungültiger Klappzustand.');
+    throw makeCodedError('INVALID', 'Ungültiger Klappzustand.');
   }
   const rest = normalizeCollapsed(state.collapsed).filter((n) => n !== name);
   return {
@@ -636,11 +663,11 @@ export function setGroupCollapsed(state, name, collapsed) {
 
 export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
   if (!isValidHost(host) || !isValidCredField(user) || !isValidCredField(domain)) {
-    throw makeStateError('INVALID', 'Ungültige SMB-Serverdaten.');
+    throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
   }
   const smb = normalizeSmbServers(state.smb);
   if (smb.some((s) => s.host.toLowerCase() === host.toLowerCase())) {
-    throw makeStateError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
+    throw makeCodedError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
   }
   const key = smbKey(host);
   const groups = [...state.groups];
@@ -656,10 +683,10 @@ export function updateSmbServer(state, host, { user = '', domain = '' } = {}) {
   const smb = normalizeSmbServers(state.smb);
   const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
   if (index < 0) {
-    throw makeStateError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
+    throw makeCodedError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
   }
   if (!isValidCredField(user) || !isValidCredField(domain)) {
-    throw makeStateError('INVALID', 'Ungültige SMB-Serverdaten.');
+    throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
   }
   return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { host: s.host, user, domain } : s)) };
 }
@@ -668,7 +695,7 @@ export function removeSmbServer(state, host) {
   const smb = normalizeSmbServers(state.smb);
   const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
   if (index < 0) {
-    throw makeStateError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
+    throw makeCodedError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
   }
   const key = smbKey(smb[index].host);
   const hostGroup = {};
@@ -685,10 +712,7 @@ export function removeSmbServer(state, host) {
   const carried = carry(state);
   return {
     ...state,
-    ...carried,
-    pinned: carried.pinned.filter((e) => !ofServer(e)),
-    persistent: carried.persistent.filter((e) => !ofServer(e)),
-    recent: carried.recent.filter((e) => !ofServer(e)),
+    ...filterEntries(carried, (e) => !ofServer(e)),
     hostGroup,
     order,
     smb: smb.filter((_, i) => i !== index),
@@ -700,43 +724,36 @@ export function removeSmbServer(state, host) {
 export function setPinned(state, entry, pinned) {
   const normalized = normalizeEntry(entry);
   if (!normalized || typeof pinned !== 'boolean') {
-    throw makeStateError('INVALID', 'Ungültiger Favorit.');
+    throw makeCodedError('INVALID', 'Ungültiger Favorit.');
   }
-  if (normalized.path !== undefined) {
-    throw makeStateError('INVALID', 'Ordner lassen sich nicht anheften.');
-  }
-  const key = entryKey(normalized);
-  const rest = normalizePinned(state.pinned).filter((e) => entryKey(e) !== key);
-  return { ...state, ...carry(state), pinned: pinned ? [...rest, normalized] : rest };
+  return setEntryMembership(state, 'pinned', normalized, pinned);
 }
 
 /** Markiert einen Eintrag als dauerhaft (beim Login automatisch eingehängt) oder hebt das auf; neu ans Ende, Gleichheit nach entryKey. */
 export function setPersistent(state, entry, persistent) {
   const normalized = normalizeEntry(entry);
   if (!normalized || typeof persistent !== 'boolean') {
-    throw makeStateError('INVALID', 'Ungültiger Eintrag.');
+    throw makeCodedError('INVALID', 'Ungültiger Eintrag.');
   }
-  const key = entryKey(normalized);
-  const rest = normalizePinned(state.persistent).filter((e) => entryKey(e) !== key);
-  return { ...state, ...carry(state), persistent: persistent ? [...rest, normalized] : rest };
+  return setEntryMembership(state, 'persistent', normalized, persistent, { allowFolder: true });
 }
 
 /** Übernimmt eine neue Reihenfolge der Favoriten; die Menge muss (nach entryKey) die aktuelle sein. */
 export function setPinnedOrder(state, entries) {
-  if (!Array.isArray(entries)) throw makeStateError('INVALID', 'Ungültige Reihenfolge.');
+  if (!Array.isArray(entries)) throw makeCodedError('INVALID', 'Ungültige Reihenfolge.');
   const current = normalizePinned(state.pinned);
   const byKey = new Map(current.map((e) => [entryKey(e), e]));
   const ordered = [];
   const seen = new Set();
   for (const raw of entries) {
     const normalized = normalizeEntry(raw);
-    if (!normalized) throw makeStateError('INVALID', 'Ungültiger Eintrag in der Reihenfolge.');
+    if (!normalized) throw makeCodedError('INVALID', 'Ungültiger Eintrag in der Reihenfolge.');
     const key = entryKey(normalized);
-    if (!byKey.has(key) || seen.has(key)) throw makeStateError('PINNED_STALE', 'Die Favoriten haben sich geändert.');
+    if (!byKey.has(key) || seen.has(key)) throw makeCodedError('PINNED_STALE', 'Die Favoriten haben sich geändert.');
     seen.add(key);
     ordered.push(byKey.get(key));
   }
-  if (ordered.length !== current.length) throw makeStateError('PINNED_STALE', 'Die Favoriten haben sich geändert.');
+  if (ordered.length !== current.length) throw makeCodedError('PINNED_STALE', 'Die Favoriten haben sich geändert.');
   return { ...state, ...carry(state), pinned: ordered };
 }
 
@@ -744,7 +761,7 @@ export function setPinnedOrder(state, entries) {
 export function recordRecent(state, entry, at) {
   const normalized = normalizeEntry(entry);
   if (!normalized || !Number.isFinite(Date.parse(at))) {
-    throw makeStateError('INVALID', 'Ungültiger Verlaufseintrag.');
+    throw makeCodedError('INVALID', 'Ungültiger Verlaufseintrag.');
   }
   const carried = carry(state);
   const key = entryKey(normalized);
@@ -756,7 +773,7 @@ export function recordRecent(state, entry, at) {
 /** Entfernt einen Eintrag aus dem Verlauf. */
 export function removeRecent(state, entry) {
   const normalized = normalizeEntry(entry);
-  if (!normalized) throw makeStateError('INVALID', 'Ungültiger Verlaufseintrag.');
+  if (!normalized) throw makeCodedError('INVALID', 'Ungültiger Verlaufseintrag.');
   const carried = carry(state);
   const key = entryKey(normalized);
   return { ...state, ...carried, recent: carried.recent.filter((e) => entryKey(e) !== key) };

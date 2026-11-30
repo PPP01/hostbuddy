@@ -8,9 +8,7 @@ import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
 import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
 
-function makeMountError(code, message) {
-  return makeCodedError(code, message);
-}
+const makeMountError = makeCodedError;
 
 /**
  * Liefert alle Mounts aus /proc/mounts, deren Mountpunkt ein direktes Kind von base ist.

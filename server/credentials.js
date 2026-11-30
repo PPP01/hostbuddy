@@ -1,3 +1,4 @@
+import { makeCodedError } from './errors.js';
 import { passwordKey, hasPasswordFlag } from './state.js';
 
 /**
@@ -13,8 +14,7 @@ export async function resolveStoredPassword(kind, key, body, state, secrets) {
     try {
       pw = await secrets.get({ kind, host: key });
     } catch (cause) {
-      const err = new Error('Schlüsselbund nicht erreichbar.');
-      err.code = 'AUTH_REQUIRED';
+      const err = makeCodedError('AUTH_REQUIRED', 'Schlüsselbund nicht erreichbar.');
       err.keyringCode = typeof cause?.code === 'string' && cause.code ? cause.code : 'KEYRING_FAILED';
       throw err;
     }
