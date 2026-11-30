@@ -105,7 +105,6 @@
         {:else}
           <HostListItem
             {host}
-            label={kindOf(host) === KIND.SSH ? host.alias : host.title}
             selected={sameAlias(host.alias, selectedAlias)}
             {actions}
             onSelect={select}
@@ -117,7 +116,6 @@
           {host}
           {handle}
           {menuExtra}
-          label={kindOf(host) === KIND.SMB_SHARE ? host.title : undefined}
           selected={sameAlias(host.alias, selectedAlias)}
           {actions}
           onSelect={select}

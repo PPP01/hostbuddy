@@ -1,6 +1,7 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { actionMenuItems, endpointLabel, hostActions, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { endpointLabel, targetMenuItems, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import SmbIcon from './SmbIcon.svelte';
@@ -31,6 +32,7 @@
   const mountedRows = $derived(sections.mounted);
   const shareRows = $derived(sections.shares);
   const server = $derived({ host: host.host, user: host.user, domain: host.domain });
+  const target = $derived(mountTarget(host));
 
   // Beim Auswählen nie ein Anmeldedialog: ein stilles Laden, bei fehlender Anmeldung nur ein Hinweis.
   onMount(async () => {
@@ -52,7 +54,7 @@
   }
 
   function serverMenu(event) {
-    openContextMenu(event, actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)));
+    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts)));
   }
 
   function toggleBrowser() {
@@ -100,7 +102,7 @@
   <h2 oncontextmenu={serverMenu}>
     <span class="dot big" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     <SmbIcon decorative />
-    {host.title ?? host.host}
+    {target.label}
     <span class="server-actions"><HostActions {host} {actions} {buttonStyle} /></span>
   </h2>
   <p class="endpoint">{endpointLabel(host)}</p>

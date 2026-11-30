@@ -1,24 +1,20 @@
 <script>
-  import { failureApplies, hostActions } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import ActionButton from './ActionButton.svelte';
 
   let { host, actions, buttonStyle = 'both', detail = '' } = $props();
 
+  const target = $derived(mountTarget(host));
   const st = $derived(actions.stateFor(host.alias));
-  const showError = $derived(st.error !== '' && failureApplies(host, st));
+  const error = $derived(actions.visibleError(target));
   const errorText = $derived(
-    st.errorCode === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : st.error
+    error?.code === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : error?.text
   );
-
-  // Ein Aushänge-Fehler gilt nur, solange der Server eingehängt ist – danach endgültig verwerfen.
-  $effect(() => {
-    if (!failureApplies(host, st) && !st.busy && st.failedAction !== '') actions.clear(host.alias);
-  });
 </script>
 
 <div class="host-actions">
   <div class="buttons">
-    {#each hostActions(host) as action (action)}
+    {#each target.actions as action (action)}
       <ActionButton
         {action}
         {buttonStyle}
@@ -34,15 +30,15 @@
     <p class="note">{st.note}</p>
   {/if}
 
-  {#if showError}
+  {#if error}
     <div class="error-box" role="alert">
-      <span title={st.error}>{errorText}</span>
+      <span title={error.text}>{errorText}</span>
       {#if st.failedAction}
         <div class="retry">
           <button type="button" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount', st.failedPath ? { path: st.failedPath } : {})}>
             ↻ Erneut versuchen
           </button>
-          {#if st.errorCode === 'BUSY' || st.errorCode === 'TIMEOUT'}
+          {#if error.code === 'BUSY' || error.code === 'TIMEOUT'}
             <button type="button" class="danger" disabled={st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount', st.failedPath ? { path: st.failedPath } : {})}>
               Trotzdem lösen
             </button>

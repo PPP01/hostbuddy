@@ -36,7 +36,7 @@
     SHADOW_PLACEHOLDER_ITEM_ID
   } from 'svelte-dnd-action';
   import { GROUP_ZONE, HOST_ZONE, UNGROUPED_ID, layoutFromGroups, layoutRequest, sameLayout } from './viewModel.js';
-  import { KIND, kindOf } from './mountTarget.js';
+  import { mountTarget } from './mountTarget.js';
   import GroupBlock from './GroupBlock.svelte';
 
   let { view, editMode = false, disabled = false, api, onRefresh, onError, row } = $props();
@@ -44,7 +44,7 @@
   const FLIP_MS = 150;
 
   // Beschriftung für Bedienhilfen: SMB-Server heißen »smb:host«, angezeigt wird der Hostname.
-  const hostLabel = (host) => (kindOf(host) === KIND.SMB_SERVER ? host.host : host.alias);
+  const hostLabel = (host) => mountTarget(host).label;
 
   // Lokale Kopie der Anordnung; die Bibliothek verlangt, dass jede Zone ihre Items aus consider/finalize übernimmt.
   let layout = $state([]);

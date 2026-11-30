@@ -1,4 +1,4 @@
-import { aliasKey, entryFromAlias, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
+import { aliasKey, entryFromAlias, failureApplies, folderErrorApplies, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
 import { KIND, kindOf } from './mountTarget.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
@@ -13,11 +13,47 @@ function withoutRootPath(action, opts) {
 }
 
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
-export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin } = {}) {
+// `findHost(alias)` liefert den aktuellen Eintrag (Host oder Freigabe); daran misst sich, ob ein
+// fehlgeschlagenes Aushängen noch gilt.
+export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost } = {}) {
   const states = $state({});
 
   function stateFor(alias) {
     return states[aliasKey(alias)] ?? EMPTY;
+  }
+
+  // Ein fehlgeschlagenes Aushängen ist veraltet, sobald sein Mount (Host oder Ordner `failedPath`) fehlt.
+  // Ohne bekannten Eintrag bleibt der Fehler stehen.
+  function isStale(alias, st) {
+    if (st.failedAction === '') return false;
+    const host = findHost?.(alias);
+    return Boolean(host) && !failureApplies(host, st);
+  }
+
+  // Fehler, den ein Ziel zeigt: ein Ordner nur den seines eigenen Pfads, ein Eintrag seinen eigenen,
+  // außer einem veralteten Aushänge-Fehler.
+  function visibleError(target) {
+    const st = stateFor(target.alias);
+    if (st.error === '') return null;
+    const applies = target.path === undefined ? !isStale(target.alias, st) : folderErrorApplies(target.path, st);
+    return applies ? { text: st.error, code: st.errorCode } : null;
+  }
+
+  // Verwirft veraltete Aushänge-Fehler endgültig, damit sie nicht wieder auftauchen, wenn der Mount zurückkommt.
+  function discardStale() {
+    for (const [key, st] of Object.entries(states)) {
+      if (!st.busy && isStale(key, st)) states[key] = { ...EMPTY };
+    }
+  }
+
+  async function refresh() {
+    try {
+      await onRefresh();
+    } catch {
+      // Ein fehlgeschlagenes Neuladen ist kein Fehler der Aktion.
+      return;
+    }
+    discardStale();
   }
 
   // SMB-Freigaben (Alias »host/share«) laufen über die SMB-Routen.
@@ -95,11 +131,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         states[key] = { ...EMPTY, error: err.message || 'Unbekannter Fehler', errorCode: err.code || '' };
         return;
       }
-      try {
-        await onRefresh();
-      } catch {
-        // Ein fehlgeschlagenes Neuladen ist kein Fehler der Aktion.
-      }
+      await refresh();
       states[key] = { ...EMPTY, note };
       if (opts.persistent && !opts.mounted) await run(alias, 'mount', { persistent: true, carryNote: note, ...(opts.path ? { path: opts.path } : {}) });
       return;
@@ -150,20 +182,8 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       };
       return;
     }
-    try {
-      await onRefresh();
-    } catch {
-      // Ein fehlgeschlagenes Neuladen ist kein Fehler der Aktion.
-    }
+    await refresh();
     states[key] = { ...states[key], busy: false };
-  }
-
-  // Verwirft Meldung und Hinweis eines Servers; `busy` bleibt unberührt.
-  function clear(alias) {
-    const key = aliasKey(alias);
-    const cur = states[key];
-    if (!cur || (cur.error === '' && cur.note === '' && cur.failedAction === '')) return;
-    states[key] = { ...EMPTY, busy: cur.busy };
   }
 
   // Führt eine Aktion mit einem vollständigen Host-Objekt aus; übergibt host immer als opts.
@@ -171,5 +191,5 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     return run(host.alias, action, { ...opts, host });
   }
 
-  return { stateFor, run, runFor, clear };
+  return { stateFor, visibleError, run, runFor };
 }

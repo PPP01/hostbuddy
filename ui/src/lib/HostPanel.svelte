@@ -1,6 +1,6 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
-  import { KIND, kindOf } from './mountTarget.js';
+  import { endpointLabel, targetMenuItems } from './viewModel.js';
+  import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -20,16 +20,14 @@
     onSmbAutoLoad
   } = $props();
 
+  const target = $derived(mountTarget(host));
+
   function hostMenu(event) {
-    openContextMenu(event, [
-      ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
-      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
-      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted }))
-    ].filter(Boolean));
+    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts)));
   }
 </script>
 
-{#if kindOf(host) === KIND.SMB_SERVER}
+{#if target.kind === KIND.SMB_SERVER}
   {#key host.alias}
     <SmbServerPanel
       {host}
@@ -49,13 +47,13 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <h2 oncontextmenu={hostMenu}>
       <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-      {host.title ?? host.alias}
+      {target.label}
       <button
         type="button"
         class="star"
         class:on={host.pinned}
         title={host.pinned ? 'Favorit entfernen' : 'Als Favorit setzen'}
-        aria-label={`Favorit: ${host.title ?? host.alias}`}
+        aria-label={`Favorit: ${target.label}`}
         aria-pressed={host.pinned}
         onclick={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })}
       >
@@ -66,7 +64,7 @@
         class="star anchor"
         class:on={host.persistent}
         title={host.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
-        aria-label={`Dauerhaft: ${host.title ?? host.alias}`}
+        aria-label={`Dauerhaft: ${target.label}`}
         aria-pressed={host.persistent}
         onclick={() => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })}
       >
@@ -80,7 +78,7 @@
     <div class="actions">
       <HostActions {host} {actions} {buttonStyle} />
     </div>
-    {#if kindOf(host) !== KIND.SMB_SHARE}
+    {#if target.kind !== KIND.SMB_SHARE}
       <section class="favorites">
         <h3>Favoriten</h3>
         <FavoriteList {host} {actions} {buttonStyle} {disabled} />

@@ -1,11 +1,15 @@
 <script>
-  import { ACTIONS, actionMenuItems, folderErrorApplies } from './viewModel.js';
+  import { ACTIONS, targetMenuItems } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
 
   // Ein eingehängter Ordner (Teilmount) im Bereich »Eingehängt«: Aktionen laufen mit Host-Alias plus path.
+  // Das Menü ist das Ordnermenü wie im Baum und in den Favoriten.
   let { host, selected = false, actions, onSelect } = $props();
 
+  const target = $derived(mountTarget(host));
   const st = $derived(actions.stateFor(host.alias));
+  const error = $derived(actions.visibleError(target));
   const unmountDef = ACTIONS.unmount;
 
   function unmount() {
@@ -13,15 +17,13 @@
     actions.run(host.alias, 'unmount', { path: host.path });
   }
 
-  function togglePersistent() {
-    actions.run(host.alias, 'persist', { path: host.path, persistent: !host.persistent, mounted: true });
-  }
-
   function menu(event) {
-    openContextMenu(event, [
-      ...actionMenuItems(['unmount'], (key) => actions.run(host.alias, key, { path: host.path })),
-      { label: host.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen', onSelect: togglePersistent }
-    ]);
+    openContextMenu(
+      event,
+      targetMenuItems(target, (key, opts) => actions.run(host.alias, key, { ...opts, path: host.path }), {
+        toggleFavorite: () => actions.run(host.alias, 'favorite', { path: host.path, favorite: !target.favorite })
+      })
+    );
   }
 </script>
 
@@ -30,17 +32,17 @@
 <div class="item" class:selected oncontextmenu={menu}>
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect?.(host.alias)}>
     <span class="dot" title="Eingehängt"></span>
-    <span class="alias">{host.title}</span>
+    <span class="alias">{target.label}</span>
     {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
-    {#if folderErrorApplies(host.path, st)}
-      <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
+    {#if error}
+      <span class="err-mark" title={error.text} role="img" aria-label={`Fehler: ${error.text}`}>!</span>
     {/if}
   </button>
   <button
     type="button"
     class="toggle"
-    title={`${host.title}: ${unmountDef.title}`}
-    aria-label={`${host.title}: ${unmountDef.title}`}
+    title={`${target.label}: ${unmountDef.title}`}
+    aria-label={`${target.label}: ${unmountDef.title}`}
     disabled={st.busy}
     onclick={unmount}
   >

@@ -1,6 +1,6 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
-  import { KIND, kindOf } from './mountTarget.js';
+  import { endpointLabel, targetMenuItems } from './viewModel.js';
+  import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -10,7 +10,6 @@
 
   let {
     host,
-    label,
     disabled = false,
     actions,
     buttonStyle = 'both',
@@ -28,17 +27,13 @@
   let browserOpen = $state(false);
   let sharesOpen = $state(false);
 
-  const smbServer = $derived(kindOf(host) === KIND.SMB_SERVER);
+  const target = $derived(mountTarget(host));
+  const smbServer = $derived(target.kind === KIND.SMB_SERVER);
 
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 
   function hostMenu(event) {
-    openContextMenu(event, [
-      ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
-      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
-      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })),
-      ...menuExtra
-    ].filter(Boolean));
+    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts), { extra: menuExtra }));
   }
 </script>
 
@@ -50,7 +45,7 @@
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
     {#if smbServer}
       <SmbIcon decorative />
-      <strong class="alias">{label ?? host.title ?? host.host}</strong>
+      <strong class="alias">{target.label}</strong>
       <span class="endpoint">{endpointLabel(host)}</span>
       <HostActions {host} {actions} {buttonStyle} />
       <button
@@ -62,7 +57,7 @@
         Freigaben
       </button>
     {:else}
-      <strong class="alias">{label ?? host.alias}</strong>
+      <strong class="alias">{target.label}</strong>
       {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
       <span class="endpoint">{endpointLabel(host)}</span>
       <HostActions {host} {actions} {buttonStyle} />

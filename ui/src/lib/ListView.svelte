@@ -31,7 +31,6 @@
       {:else}
         <HostLine
           {host}
-          label={kindOf(host) === KIND.SMB_SERVER ? host.title : undefined}
           {disabled}
           {actions}
           {buttonStyle}

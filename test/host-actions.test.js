@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 globalThis.$state = (v) => v;
 
 const { createHostActions } = await import('../ui/src/lib/hostActions.svelte.js');
+const { mountTarget } = await import('../ui/src/lib/mountTarget.js');
 
 function makeApi() {
   const calls = [];
@@ -276,5 +277,100 @@ describe('createHostActions mit path (Teilmounts)', () => {
     assert.equal(logins[0].alias, 'fhem');
     assert.equal(logins[0].path, '/opt/fhem');
     assert.equal(logins[0].mode, 'auth');
+  });
+});
+
+describe('visibleError', () => {
+  const failing = (fn, message, code) => () => {
+    fn();
+    return Promise.reject(Object.assign(new Error(message), { code }));
+  };
+
+  function setup(hosts) {
+    const calls = [];
+    const api = {
+      calls,
+      mount: (alias, creds, path) => { calls.push({ fn: 'mount', alias, path }); return Promise.resolve({}); },
+      unmount: (alias, lazy, path) => { calls.push({ fn: 'unmount', alias, lazy, path }); return Promise.resolve({}); },
+      open: () => Promise.resolve({})
+    };
+    const findHost = (alias) => hosts.find((h) => h.alias.toLowerCase() === String(alias).toLowerCase());
+    return { api, findHost };
+  }
+
+  it('Host-Fehler erscheint am Host, nicht an einem Ordner', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const { api, findHost } = setup([fhem]);
+    api.mount = failing(() => {}, 'Verbindung abgelehnt', 'MOUNT_FAILED');
+    const ha = createHostActions(api, async () => {}, { findHost });
+    assert.equal(ha.visibleError(mountTarget(fhem)), null);
+    await ha.run('fhem', 'mount');
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'Verbindung abgelehnt', code: 'MOUNT_FAILED' });
+    assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem')), null);
+    // »/« ist der ganze Host
+    assert.deepEqual(ha.visibleError(mountTarget(fhem, '/')), { text: 'Verbindung abgelehnt', code: 'MOUNT_FAILED' });
+  });
+
+  it('Ordner-Fehler erscheint am eigenen Ordner und am Host, nicht an anderen Ordnern', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    const { api, findHost } = setup([fhem]);
+    api.unmount = failing(() => {}, 'busy', 'BUSY');
+    const ha = createHostActions(api, async () => {}, { findHost });
+    await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
+    const row = { ...fhem, kind: 'ssh-folder', path: '/opt/fhem', mounted: true, title: 'fhem / /opt/fhem' };
+    assert.deepEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem')), { text: 'busy', code: 'BUSY' });
+    assert.deepEqual(ha.visibleError(mountTarget(row)), { text: 'busy', code: 'BUSY' });
+    assert.equal(ha.visibleError(mountTarget(fhem, '/srv')), null);
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'busy', code: 'BUSY' });
+    // Wiederholen und »Trotzdem lösen« lesen weiter Aktion und Pfad aus dem Zustand.
+    assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
+    assert.equal(ha.stateFor('fhem').failedPath, '/opt/fhem');
+  });
+
+  it('veralteter Aushänge-Fehler: sofort ausgeblendet, nach dem nächsten Neuladen verworfen', async () => {
+    const fhem = { alias: 'fhem', mounted: true, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    const nas = { alias: 'nas', mounted: true, mounts: [] };
+    const web = { alias: 'web', mounted: false, mounts: [] };
+    const hosts = [fhem, nas, web];
+    const { api, findHost } = setup(hosts);
+    let refreshes = 0;
+    const ha = createHostActions(api, async () => { refreshes++; }, { findHost });
+    api.unmount = failing(() => {}, 'busy', 'BUSY');
+    await ha.run('FHEM', 'unmount');
+    await ha.run('nas', 'unmount', { path: '/x' });
+    api.mount = failing(() => {}, 'kaputt', 'MOUNT_FAILED');
+    await ha.run('web', 'mount');
+    assert.equal(refreshes, 0);
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'busy', code: 'BUSY' });
+
+    // Der Mount verschwindet von außen: der Fehler gilt nicht mehr und wird nicht mehr gezeigt.
+    hosts[0] = { ...fhem, mounted: false };
+    assert.equal(ha.visibleError(mountTarget(hosts[0])), null);
+    // Der Ordner /x war nie eingehängt: auch am Host kein Fehler.
+    assert.equal(ha.visibleError(mountTarget(nas)), null);
+    assert.equal(ha.stateFor('fhem').error, 'busy');
+
+    // Nächstes Neuladen nach einer Aktion: veraltete Aushänge-Fehler sind endgültig weg, andere Fehler bleiben.
+    api.open = () => Promise.resolve({});
+    await ha.run('other', 'terminal');
+    assert.equal(refreshes, 1);
+    assert.equal(ha.stateFor('fhem').error, '');
+    assert.equal(ha.stateFor('fhem').failedAction, '');
+    assert.equal(ha.stateFor('nas').error, '');
+    assert.equal(ha.stateFor('web').error, 'kaputt');
+    // Kommt der Mount zurück, taucht der alte Fehler nicht wieder auf.
+    hosts[0] = { ...fhem, mounted: true };
+    assert.equal(ha.visibleError(mountTarget(hosts[0])), null);
+  });
+
+  it('ohne findHost bleibt ein Aushänge-Fehler sichtbar und wird nicht verworfen', async () => {
+    const fhem = { alias: 'fhem', mounted: true, mounts: [] };
+    const { api } = setup([fhem]);
+    api.unmount = failing(() => {}, 'busy', 'BUSY');
+    const ha = createHostActions(api, async () => {});
+    await ha.run('fhem', 'unmount');
+    await ha.run('fhem2', 'terminal');
+    assert.deepEqual(ha.visibleError(mountTarget({ ...fhem, mounted: false })), { text: 'busy', code: 'BUSY' });
+    assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
   });
 });

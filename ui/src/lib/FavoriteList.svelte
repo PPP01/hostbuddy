@@ -1,5 +1,6 @@
 <script>
-  import { folderMenuItems, folderMountState } from './viewModel.js';
+  import { targetMenuItems } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import PathActions from './PathActions.svelte';
 
@@ -7,14 +8,12 @@
 
   const favorites = $derived(host.favorites ?? []);
 
+  // Der rohe Pfad (auch »/«) geht unverändert an actions.run; das Target von »/« ist der ganze Host.
   function menu(event, path) {
     openContextMenu(
       event,
-      folderMenuItems({
-        host,
-        path,
+      targetMenuItems(mountTarget(host, path), (key, opts) => actions.run(host.alias, key, { ...opts, path }), {
         isFavorite: true,
-        run: (key) => actions.run(host.alias, key, { path }),
         toggleFavorite: () => actions.run(host.alias, 'favorite', { path, favorite: false })
       })
     );
@@ -26,7 +25,7 @@
 {:else}
   <ul class="favorites">
     {#each favorites as path (path)}
-      {@const folder = folderMountState(host, path)}
+      {@const folder = mountTarget(host, path)}
       <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <li class="row" oncontextmenu={(e) => menu(e, path)}>
@@ -55,8 +54,8 @@
         <span class="dot" class:mounted={folder.mounted} title={folder.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
         <code class="path">{path}</code>
         <PathActions {host} {path} {actions} {buttonStyle} />
-        {#if folder.mounted && folder.mountpoint}
-          <span class="mountpoint">Eingehängt unter <code>{folder.mountpoint}</code></span>
+        {#if folder.mounted && folder.mountLocation}
+          <span class="mountpoint">Eingehängt unter <code>{folder.mountLocation}</code></span>
         {/if}
       </li>
     {/each}

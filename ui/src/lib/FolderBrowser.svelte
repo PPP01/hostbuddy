@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
-  import { folderMenuItems, folderMountState, isFavoritePath } from './viewModel.js';
+  import { isFavoritePath, targetMenuItems } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionButton from './ActionButton.svelte';
 
@@ -66,11 +67,7 @@
   function menu(event, path) {
     openContextMenu(
       event,
-      folderMenuItems({
-        host,
-        path,
-        isFavorite: isFavoritePath(host, path),
-        run: (key) => actions.run(host.alias, key, { path }),
+      targetMenuItems(mountTarget(host, path), (key, opts) => actions.run(host.alias, key, { ...opts, path }), {
         toggleFavorite: () => toggleFavorite(path)
       })
     );
@@ -94,7 +91,8 @@
       <ul>
         {#each node.dirs as dir (dir.path)}
           {@const fav = isFavoritePath(host, dir.path)}
-          {@const mountedHere = folderMountState(host, dir.path).mounted}
+          {@const folder = mountTarget(host, dir.path)}
+          {@const toggleAction = folder.actions.includes('unmount') ? 'unmount' : 'mount'}
           <li>
             <!-- Tastatur-Alternative: der »⋯«-Knopf -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -108,15 +106,15 @@
               >
                 {nodes[dir.path]?.open ? '▾' : '▸'}
               </button>
-              {#if mountedHere}<span class="dot" role="img" title="Eingehängt" aria-label="Eingehängt"></span>{/if}
+              {#if folder.mounted}<span class="dot" role="img" title="Eingehängt" aria-label="Eingehängt"></span>{/if}
               <span class="name">{dir.name}</span>
               <ActionButton
-                action={mountedHere ? 'unmount' : 'mount'}
+                action={toggleAction}
                 {buttonStyle}
                 detail={dir.path}
-                primary={!mountedHere}
+                primary={toggleAction === 'mount'}
                 disabled={disabled || actions.stateFor(host.alias).busy}
-                onclick={() => actions.run(host.alias, mountedHere ? 'unmount' : 'mount', { path: dir.path })}
+                onclick={() => actions.run(host.alias, toggleAction, { path: dir.path })}
               />
               <button
                 type="button"

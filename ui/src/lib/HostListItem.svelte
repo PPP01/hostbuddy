@@ -1,18 +1,15 @@
 <script>
-  import { ACTIONS, actionMenuItems, failureApplies, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
-  import { KIND, kindOf } from './mountTarget.js';
+  import { ACTIONS, targetMenuItems } from './viewModel.js';
+  import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
 
-  let { host, label, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
+  let { host, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
 
-  const smbServer = $derived(kindOf(host) === KIND.SMB_SERVER);
+  const target = $derived(mountTarget(host));
+  const smbServer = $derived(target.kind === KIND.SMB_SERVER);
   const st = $derived(actions.stateFor(host.alias));
-  const hasError = $derived(st.error !== '' && failureApplies(host, st));
-
-  $effect(() => {
-    if (!failureApplies(host, st) && !st.busy && st.failedAction !== '') actions.clear(host.alias);
-  });
+  const error = $derived(actions.visibleError(target));
   const toggleAction = $derived(host.mounted ? 'unmount' : 'mount');
   const toggleDef = $derived(ACTIONS[toggleAction]);
 
@@ -22,12 +19,7 @@
   }
 
   function hostMenu(event) {
-    openContextMenu(event, [
-      ...actionMenuItems(hostActions(host), (key) => actions.runFor(host, key)),
-      pinMenuItem(host, () => actions.run(host.alias, 'pin', { pinned: !host.pinned })),
-      persistMenuItem(host, () => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })),
-      ...menuExtra
-    ].filter(Boolean));
+    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts), { extra: menuExtra }));
   }
 </script>
 
@@ -37,11 +29,11 @@
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    {#if smbServer || kindOf(host) === KIND.SMB_SHARE}<SmbIcon decorative />{/if}
-    <span class="alias">{label ?? (smbServer ? (host.title ?? host.host) : host.alias)}</span>
+    {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
+    <span class="alias">{target.label}</span>
     {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
-    {#if hasError}
-      <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
+    {#if error}
+      <span class="err-mark" title={error.text} role="img" aria-label={`Fehler: ${error.text}`}>!</span>
     {/if}
   </button>
   {#if !smbServer}

@@ -76,11 +76,25 @@ export function actionMenuItems(keys, run) {
   return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
 }
 
-export function folderMenuItems({ host, path, isFavorite, run, toggleFavorite }) {
-  return [
-    ...actionMenuItems(pathActions(host, path), run),
-    { label: isFavorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => toggleFavorite() }
-  ];
+const starItem = (on, onSelect) => ({ label: on ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect });
+
+// Kontextmenü eines Ziels. Mit `toggleFavorite` ist es das Ordnermenü (Baum, Ordner-Favorit, Teilmount in
+// »Eingehängt«): Ordner-Aktionen ohne Passwort und der Ordner-Stern; sonst das Menü des Eintrags mit seinen
+// Aktionen und dem Stern zum Anheften (`pin`). `isFavorite` braucht nur der Ordner »/«, dessen Target der
+// ganze Host ist. `run(key, opts?)` führt die Aktion für das Ziel aus.
+export function targetMenuItems(target, run, { toggleFavorite, isFavorite, extra = [] } = {}) {
+  const folder = toggleFavorite !== undefined;
+  const keys = folder ? KIND_TABLE[KIND.SSH_FOLDER].actions(target) : target.actions;
+  let star = null;
+  if (folder) star = starItem(isFavorite ?? target.favorite, () => toggleFavorite());
+  else if (target.canPin) star = starItem(target.favorite, () => run('pin', { pinned: !target.favorite }));
+  const anchor = target.canPersist
+    ? {
+        label: target.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen',
+        onSelect: () => run('persist', { persistent: !target.persistent, mounted: target.mounted })
+      }
+    : null;
+  return [...actionMenuItems(keys, run), star, anchor, ...extra].filter(Boolean);
 }
 
 export function mountedHosts(groups) {
@@ -438,16 +452,4 @@ export const TABS = [
 export function initialTab(stored, pinnedCount) {
   if (TABS.some((t) => t.id === stored)) return stored;
   return pinnedCount > 0 ? 'pinned' : 'all';
-}
-
-export function pinMenuItem(host, onToggle) {
-  const t = mountTarget(host);
-  if (!t.canPin) return null;
-  return { label: t.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => onToggle() };
-}
-
-export function persistMenuItem(host, onToggle) {
-  const t = mountTarget(host);
-  if (!t.canPersist) return null;
-  return { label: t.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen', onSelect: () => onToggle() };
 }
