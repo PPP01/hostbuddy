@@ -1,5 +1,5 @@
 <script>
-  import { ACTIONS, actionMenuItems, hostActions, isSmbServer, pinMenuItem, persistMenuItem } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, failureApplies, hostActions, isSmbServer, pinMenuItem, persistMenuItem } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
 
@@ -7,10 +7,10 @@
 
   const smbServer = $derived(isSmbServer(host));
   const st = $derived(actions.stateFor(host.alias));
-  const hasError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
+  const hasError = $derived(st.error !== '' && failureApplies(host, st));
 
   $effect(() => {
-    if (!host.mounted && !st.busy && st.failedAction !== '') actions.clear(host.alias);
+    if (!failureApplies(host, st) && !st.busy && st.failedAction !== '') actions.clear(host.alias);
   });
   const toggleAction = $derived(host.mounted ? 'unmount' : 'mount');
   const toggleDef = $derived(ACTIONS[toggleAction]);

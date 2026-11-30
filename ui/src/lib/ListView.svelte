@@ -3,6 +3,7 @@
   import TabbedList from './TabbedList.svelte';
   import HostLine from './HostLine.svelte';
   import SmbLine from './SmbLine.svelte';
+  import FolderMountItem from './FolderMountItem.svelte';
 
   let {
     view,
@@ -23,7 +24,9 @@
 <div class="list">
   <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
     {#snippet mountedRow(host)}
-      {#if host.kind === 'smb'}
+      {#if host.kind === 'ssh-folder'}
+        <FolderMountItem {host} {actions} />
+      {:else if host.kind === 'smb'}
         <SmbLine {host} {actions} {buttonStyle} />
       {:else}
         <HostLine

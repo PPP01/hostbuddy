@@ -43,8 +43,9 @@ export function createApi(fetchImpl = fetch) {
   return {
     hosts: () => request('/api/hosts'),
     keys: () => request('/api/keys'),
-    mount: (alias, creds) => request('/api/mount', 'POST', { alias, ...credsBody(creds) }),
-    unmount: (alias, lazy = false) => request('/api/unmount', 'POST', withLazy({ alias }, lazy)),
+    // path: nur ein Ordner des Hosts (Teilmount); ohne path der ganze Host.
+    mount: (alias, creds, path) => request('/api/mount', 'POST', { alias, ...credsBody(creds), ...(path ? { path } : {}) }),
+    unmount: (alias, lazy = false, path) => request('/api/unmount', 'POST', { ...withLazy({ alias }, lazy), ...(path ? { path } : {}) }),
     addHost: (input) => request('/api/hosts', 'POST', input),
     createGroup: (name) => request('/api/groups', 'POST', { name }),
     renameGroup: (name, newName) => request('/api/groups/rename', 'POST', { name, newName }),

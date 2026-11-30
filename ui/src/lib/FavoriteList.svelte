@@ -1,5 +1,5 @@
 <script>
-  import { folderMenuItems } from './viewModel.js';
+  import { folderMenuItems, folderMountState } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import PathActions from './PathActions.svelte';
 
@@ -26,6 +26,7 @@
 {:else}
   <ul class="favorites">
     {#each favorites as path (path)}
+      {@const folder = folderMountState(host, path)}
       <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <li class="row" oncontextmenu={(e) => menu(e, path)}>
@@ -39,8 +40,24 @@
         >
           ★
         </button>
+        <button
+          type="button"
+          class="star anchor"
+          class:on={folder.persistent}
+          title={folder.persistent ? 'Nicht mehr dauerhaft' : 'Dauerhaft einhängen (bei jeder Anmeldung)'}
+          aria-label={`Dauerhaft: ${path}`}
+          aria-pressed={folder.persistent}
+          {disabled}
+          onclick={() => actions.run(host.alias, 'persist', { ...(path === '/' ? {} : { path }), persistent: !folder.persistent, mounted: folder.mounted })}
+        >
+          <span aria-hidden="true">⚓&#xFE0E;</span>
+        </button>
+        <span class="dot" class:mounted={folder.mounted} title={folder.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
         <code class="path">{path}</code>
         <PathActions {host} {path} {actions} {buttonStyle} />
+        {#if folder.mounted && folder.mountpoint}
+          <span class="mountpoint">Eingehängt unter <code>{folder.mountpoint}</code></span>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -84,6 +101,37 @@
   .star:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  /* Anker: aus = blass, an = kräftiges Blau (wie bei den Samba-Freigaben). */
+  .star.anchor {
+    color: var(--muted);
+    opacity: 0.4;
+  }
+
+  .star.anchor.on {
+    color: var(--accent);
+    opacity: 1;
+  }
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .dot.mounted {
+    background: var(--ok);
+  }
+
+  .mountpoint {
+    flex-basis: 100%;
+    padding-left: 2rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
 
   .empty {

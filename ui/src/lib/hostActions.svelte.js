@@ -1,6 +1,6 @@
 import { aliasKey, entryFromAlias, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
 
-const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '' });
+const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
 
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
 export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin } = {}) {
@@ -31,16 +31,19 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
 
   function call(alias, action, opts) {
     if (action === 'pin') return api.setPinned(entryFromAlias(alias), opts.pinned);
-    if (action === 'persist') return api.setPersistent(entryFromAlias(alias), opts.persistent);
+    if (action === 'persist') {
+      const entry = opts.path ? { kind: 'ssh', alias, path: opts.path } : entryFromAlias(alias);
+      return api.setPersistent(entry, opts.persistent);
+    }
     const smb = parseSmbAlias(alias);
     if (smb) return callSmb(smb, action, opts);
     switch (action) {
       case 'mount':
-        return api.mount(alias);
+        return api.mount(alias, undefined, opts.path);
       case 'unmount':
-        return api.unmount(alias, false);
+        return api.unmount(alias, false, opts.path);
       case 'lazyUnmount':
-        return api.unmount(alias, true);
+        return api.unmount(alias, true, opts.path);
       case 'favorite':
         return api.setFavorite(alias, opts.path, opts.favorite);
       case 'code':
@@ -87,7 +90,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         // Ein fehlgeschlagenes Neuladen ist kein Fehler der Aktion.
       }
       states[key] = { ...EMPTY, note };
-      if (opts.persistent && !opts.mounted) await run(alias, 'mount', { persistent: true, carryNote: note });
+      if (opts.persistent && !opts.mounted) await run(alias, 'mount', { persistent: true, carryNote: note, ...(opts.path ? { path: opts.path } : {}) });
       return;
     }
 
@@ -120,16 +123,19 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
         if (smb) {
           onLogin?.({ ...base, kind: 'smb', host: smb.host, share: smb.share });
         } else {
-          onLogin?.({ ...base, kind: 'ssh', alias });
+          onLogin?.({ ...base, kind: 'ssh', alias, ...(opts.path ? { path: opts.path } : {}) });
         }
         return;
       }
+      // Bei einem Ordner merkt sich der Zustand den Pfad: »Erneut versuchen« und »Trotzdem lösen« treffen dann den Ordner.
       const failedAction = action === 'unmount' || action === 'lazyUnmount' ? action : '';
+      const failedPath = failedAction && opts.path ? opts.path : '';
       states[key] = {
         ...EMPTY,
         error: err.message || 'Unbekannter Fehler',
         errorCode: err.code || '',
-        failedAction
+        failedAction,
+        failedPath
       };
       return;
     }

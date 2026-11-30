@@ -2,6 +2,7 @@
   import { findEntry, sameAlias, smbEntries, isSmbServer } from './viewModel.js';
   import TabbedList from './TabbedList.svelte';
   import HostListItem from './HostListItem.svelte';
+  import FolderMountItem from './FolderMountItem.svelte';
   import HostPanel from './HostPanel.svelte';
 
   let {
@@ -98,13 +99,17 @@
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
       {#snippet mountedRow(host)}
-        <HostListItem
-          {host}
-          label={host.kind === 'smb' || isSmbServer(host) ? host.title : host.alias}
-          selected={sameAlias(host.alias, selectedAlias)}
-          {actions}
-          onSelect={select}
-        />
+        {#if host.kind === 'ssh-folder'}
+          <FolderMountItem {host} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
+        {:else}
+          <HostListItem
+            {host}
+            label={host.kind === 'smb' || isSmbServer(host) ? host.title : host.alias}
+            selected={sameAlias(host.alias, selectedAlias)}
+            {actions}
+            onSelect={select}
+          />
+        {/if}
       {/snippet}
       {#snippet row(host, handle, menuExtra)}
         <HostListItem

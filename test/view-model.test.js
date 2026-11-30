@@ -26,6 +26,8 @@ import {
   needsLogin,
   orderedCodeModes,
   pathActions,
+  folderMountState,
+  failureApplies,
   resolveTheme,
   sameAlias,
   smbEndpoint,
@@ -149,15 +151,78 @@ describe('viewModel', () => {
         toggleFavorite: () => toggled++
       });
     assert.deepEqual(make({ mounted: true }, false).map((i) => i.label), [
-      'Code', 'Dateien', 'Remote', 'Terminal', '★ Als Favorit setzen'
+      'Code', 'Dateien', 'Remote', 'Terminal', 'Einhängen', '★ Als Favorit setzen'
     ]);
     const unmounted = make({ mounted: false }, true);
-    assert.deepEqual(unmounted.map((i) => i.label), ['Remote', 'Terminal', '★ Als Favorit entfernen']);
+    assert.deepEqual(unmounted.map((i) => i.label), ['Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen']);
     unmounted[0].onSelect();
     assert.deepEqual(runs, ['remote']);
     assert.equal(toggled, 0);
-    unmounted[2].onSelect();
+    unmounted[3].onSelect();
     assert.equal(toggled, 1);
+  });
+
+  it('folderMountState unterscheidet eingehängt, abgedeckt und dauerhaft', () => {
+    const host = {
+      alias: 'fhem',
+      mounted: false,
+      mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem@opt-fhem' }],
+      persistentPaths: ['/opt/fhem']
+    };
+    assert.deepEqual(folderMountState(host, '/opt/fhem'), {
+      mounted: true, covered: false, persistent: true, mountpoint: '/m/fhem@opt-fhem'
+    });
+    assert.deepEqual(folderMountState(host, '/opt/fhem/conf'), { mounted: false, covered: true, persistent: false });
+    assert.deepEqual(folderMountState(host, '/opt/fhemx'), { mounted: false, covered: false, persistent: false });
+    assert.equal(folderMountState({ ...host, mounted: true }, '/etc').covered, true);
+    assert.deepEqual(folderMountState({ alias: 'x', mounted: false }, '/a'), { mounted: false, covered: false, persistent: false });
+  });
+
+  it('folderMountState behandelt den Pfad / als Ganz-Host', () => {
+    const host = { alias: 'fhem', mounted: true, mountpoint: '/m/fhem', persistent: true, mounts: [] };
+    assert.deepEqual(folderMountState(host, '/'), { mounted: true, covered: true, persistent: true, mountpoint: '/m/fhem' });
+    assert.deepEqual(folderMountState({ alias: 'fhem', mounted: false }, '/'), { mounted: false, covered: false, persistent: false });
+    assert.deepEqual(pathActions(host, '/'), ['code', 'files', 'remote', 'terminal', 'unmount']);
+    assert.deepEqual(pathActions({ alias: 'fhem', mounted: false }, '/'), ['remote', 'terminal', 'mount']);
+  });
+
+  it('failureApplies: ein Fehler gilt, solange sein Mount (Host oder Ordner) noch besteht', () => {
+    const host = { mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    assert.equal(failureApplies(host, { failedAction: '' }), true);
+    assert.equal(failureApplies(host, { failedAction: 'unmount', failedPath: '/opt/fhem' }), true);
+    assert.equal(failureApplies(host, { failedAction: 'unmount', failedPath: '/opt/weg' }), false);
+    assert.equal(failureApplies(host, { failedAction: 'unmount', failedPath: '' }), false);
+    assert.equal(failureApplies({ ...host, mounted: true }, { failedAction: 'unmount', failedPath: '' }), true);
+  });
+
+  it('pathActions mit Pfad bietet Einhängen/Aushängen und Dateien/Code nach Abdeckung', () => {
+    const host = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    assert.deepEqual(pathActions({ alias: 'fhem', mounted: false }, '/opt/fhem'), ['remote', 'terminal', 'mount']);
+    assert.deepEqual(pathActions(host, '/opt/fhem'), ['code', 'files', 'remote', 'terminal', 'unmount']);
+    assert.deepEqual(pathActions(host, '/opt/fhem/conf'), ['code', 'files', 'remote', 'terminal', 'mount']);
+    assert.deepEqual(pathActions({ alias: 'fhem', mounted: true }, '/etc'), ['code', 'files', 'remote', 'terminal', 'mount']);
+    assert.deepEqual(pathActions({ kind: 'smb', mounted: true }, '/x'), []);
+  });
+
+  it('mountedItems führt Teilmounts als eigene Einträge mit eindeutigem key', () => {
+    const fhem = {
+      alias: 'fhem',
+      mounted: true,
+      mounts: [{ path: '/opt/b', mountpoint: '/m/fhem@opt-b' }, { path: '/opt/a', mountpoint: '/m/fhem@opt-a' }],
+      persistentPaths: ['/opt/a']
+    };
+    const only = { alias: 'nur', title: 'Nur', mounted: false, mounts: [{ path: '/srv', mountpoint: '/m/nur@srv' }], persistentPaths: [] };
+    const items = mountedItems([{ name: '', hosts: [fhem, only] }], [], 'compact');
+    assert.deepEqual(items.map((i) => i.key ?? i.alias), ['fhem', 'fhem:/opt/a', 'fhem:/opt/b', 'nur:/srv']);
+    const a = items.find((i) => i.key === 'fhem:/opt/a');
+    assert.equal(a.kind, 'ssh-folder');
+    assert.equal(a.alias, 'fhem');
+    assert.equal(a.path, '/opt/a');
+    assert.equal(a.mounted, true);
+    assert.equal(a.persistent, true);
+    assert.equal(a.title, 'fhem / /opt/a');
+    assert.equal(items.find((i) => i.key === 'nur:/srv').title, 'Nur / /srv');
+    assert.equal(items.find((i) => i.key === 'fhem:/opt/b').persistent, false);
   });
 
   it('mountedHosts', () => {

@@ -229,3 +229,26 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[3].body), { alias: 'myhost' });
   });
 });
+
+describe('createApi mit path (Teilmounts)', () => {
+  function capture() {
+    const calls = [];
+    const api = createApi(async (url, init = {}) => {
+      calls.push({ url, body: init.body });
+      return new Response('{}', { status: 200 });
+    });
+    return { api, calls };
+  }
+
+  it('mount und unmount senden path nur, wenn gesetzt', async () => {
+    const { api, calls } = capture();
+    await api.mount('fhem', undefined, '/opt/fhem');
+    await api.mount('fhem');
+    await api.unmount('fhem', true, '/opt/fhem');
+    await api.unmount('fhem', false);
+    assert.equal(calls[0].body, '{"alias":"fhem","path":"/opt/fhem"}');
+    assert.equal(calls[1].body, '{"alias":"fhem"}');
+    assert.equal(calls[2].body, '{"alias":"fhem","lazy":true,"path":"/opt/fhem"}');
+    assert.equal(calls[3].body, '{"alias":"fhem"}');
+  });
+});

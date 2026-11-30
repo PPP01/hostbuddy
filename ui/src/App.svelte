@@ -129,6 +129,7 @@
       kind: 'ssh',
       mode: req.mode,
       alias: req.alias,
+      ...(req.path ? { path: req.path } : {}),
       hasPassword: req.hasPassword ?? false,
       error: req.error || '',
       ...(req.persistent ? { persistent: true } : {})
@@ -219,7 +220,7 @@
         }
       } else {
         // SSH-Authentifizierung
-        note = (await api.mount(req.alias, { password: creds.password, save: creds.save }))?.note ?? '';
+        note = (await api.mount(req.alias, { password: creds.password, save: creds.save }, req.path))?.note ?? '';
       }
     } catch (err) {
       if (needsLogin(err)) throw err;

@@ -189,3 +189,70 @@ describe('createHostActions', () => {
     });
   });
 });
+
+describe('createHostActions mit path (Teilmounts)', () => {
+  function makePathApi() {
+    const calls = [];
+    return {
+      calls,
+      mount: (alias, creds, path) => { calls.push({ fn: 'mount', alias, creds, path }); return Promise.resolve({}); },
+      unmount: (alias, lazy, path) => { calls.push({ fn: 'unmount', alias, lazy, path }); return Promise.resolve({}); },
+      setPersistent: (entry, persistent) => { calls.push({ fn: 'setPersistent', entry, persistent }); return Promise.resolve({ ok: true }); },
+      open: (alias, kind, opts) => { calls.push({ fn: 'open', alias, kind, opts }); return Promise.resolve({}); }
+    };
+  }
+
+  it('mount, unmount und lazyUnmount reichen path an die API', async () => {
+    const api = makePathApi();
+    const ha = createHostActions(api, () => Promise.resolve());
+    await ha.run('fhem', 'mount', { path: '/opt/fhem' });
+    await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
+    await ha.run('fhem', 'lazyUnmount', { path: '/opt/fhem' });
+    await ha.run('fhem', 'mount');
+    assert.deepEqual(api.calls, [
+      { fn: 'mount', alias: 'fhem', creds: undefined, path: '/opt/fhem' },
+      { fn: 'unmount', alias: 'fhem', lazy: false, path: '/opt/fhem' },
+      { fn: 'unmount', alias: 'fhem', lazy: true, path: '/opt/fhem' },
+      { fn: 'mount', alias: 'fhem', creds: undefined, path: undefined }
+    ]);
+  });
+
+  it('persist mit path setzt den Ordner-Eintrag und hängt danach denselben Ordner ein', async () => {
+    const api = makePathApi();
+    const ha = createHostActions(api, () => Promise.resolve());
+    await ha.run('fhem', 'persist', { path: '/opt/fhem', persistent: true, mounted: false });
+    assert.deepEqual(api.calls, [
+      { fn: 'setPersistent', entry: { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, persistent: true },
+      { fn: 'mount', alias: 'fhem', creds: undefined, path: '/opt/fhem' }
+    ]);
+    api.calls.length = 0;
+    await ha.run('fhem', 'persist', { persistent: true, mounted: true });
+    assert.deepEqual(api.calls, [{ fn: 'setPersistent', entry: { kind: 'ssh', alias: 'fhem' }, persistent: true }]);
+  });
+
+  it('ein Fehler beim Aushängen eines Ordners merkt den Pfad, damit Wiederholen und »Trotzdem lösen« den Ordner treffen', async () => {
+    const api = makePathApi();
+    api.unmount = () => Promise.reject(Object.assign(new Error('busy'), { code: 'BUSY' }));
+    const ha = createHostActions(api, () => Promise.resolve());
+    await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
+    assert.equal(ha.stateFor('fhem').error, 'busy');
+    assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
+    assert.equal(ha.stateFor('fhem').failedPath, '/opt/fhem');
+    await ha.run('fhem', 'unmount');
+    assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
+    assert.equal(ha.stateFor('fhem').failedPath, '');
+  });
+
+  it('fehlende Anmeldung beim Einhängen eines Ordners öffnet den Dialog mit path', async () => {
+    const api = makePathApi();
+    api.mount = () => Promise.reject(Object.assign(new Error('Anmeldung erforderlich.'), { code: 'AUTH_REQUIRED' }));
+    const logins = [];
+    const ha = createHostActions(api, () => Promise.resolve(), { onLogin: (req) => logins.push(req) });
+    await ha.run('fhem', 'mount', { path: '/opt/fhem' });
+    assert.equal(logins.length, 1);
+    assert.equal(logins[0].kind, 'ssh');
+    assert.equal(logins[0].alias, 'fhem');
+    assert.equal(logins[0].path, '/opt/fhem');
+    assert.equal(logins[0].mode, 'auth');
+  });
+});

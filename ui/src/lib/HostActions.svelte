@@ -1,18 +1,18 @@
 <script>
-  import { hostActions } from './viewModel.js';
+  import { failureApplies, hostActions } from './viewModel.js';
   import ActionButton from './ActionButton.svelte';
 
   let { host, actions, buttonStyle = 'both', detail = '' } = $props();
 
   const st = $derived(actions.stateFor(host.alias));
-  const showError = $derived(st.error !== '' && (st.failedAction === '' || host.mounted));
+  const showError = $derived(st.error !== '' && failureApplies(host, st));
   const errorText = $derived(
     st.errorCode === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : st.error
   );
 
   // Ein Aushänge-Fehler gilt nur, solange der Server eingehängt ist – danach endgültig verwerfen.
   $effect(() => {
-    if (!host.mounted && !st.busy && st.failedAction !== '') actions.clear(host.alias);
+    if (!failureApplies(host, st) && !st.busy && st.failedAction !== '') actions.clear(host.alias);
   });
 </script>
 
@@ -39,11 +39,11 @@
       <span title={st.error}>{errorText}</span>
       {#if st.failedAction}
         <div class="retry">
-          <button type="button" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount')}>
+          <button type="button" disabled={st.busy} onclick={() => actions.run(host.alias, 'unmount', st.failedPath ? { path: st.failedPath } : {})}>
             ↻ Erneut versuchen
           </button>
           {#if st.errorCode === 'BUSY' || st.errorCode === 'TIMEOUT'}
-            <button type="button" class="danger" disabled={st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount')}>
+            <button type="button" class="danger" disabled={st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount', st.failedPath ? { path: st.failedPath } : {})}>
               Trotzdem lösen
             </button>
             <span class="hint">Der Ordner wird sofort getrennt, offene Dateien können Daten verlieren.</span>

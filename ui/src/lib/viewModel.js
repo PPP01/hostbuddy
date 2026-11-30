@@ -50,10 +50,48 @@ export function hostActions(host) {
     : ['remote', 'terminal', 'mount', 'password'];
 }
 
-export function pathActions(host) {
+// Zustand eines Ordners bei einem SSH-Host: eingehängt (eigener Teilmount), abgedeckt (Ganz-Host oder
+// Teilmount eines Vorfahren) und dauerhaft (Anker).
+export function folderMountState(host, path) {
+  // »/« ist der ganze Host: Zustand, Anker und Mountpunkt kommen vom Host-Eintrag.
+  if (path === '/') {
+    return {
+      mounted: Boolean(host?.mounted),
+      covered: Boolean(host?.mounted),
+      persistent: Boolean(host?.persistent),
+      ...(host?.mounted && host?.mountpoint ? { mountpoint: host.mountpoint } : {})
+    };
+  }
+  const mounts = host?.mounts ?? [];
+  const own = mounts.find((m) => m.path === path);
+  const covered = Boolean(host?.mounted) || mounts.some((m) => path.startsWith(`${m.path}/`));
+  return {
+    mounted: own !== undefined,
+    covered,
+    persistent: (host?.persistentPaths ?? []).includes(path),
+    ...(own ? { mountpoint: own.mountpoint } : {})
+  };
+}
+
+// Ein fehlgeschlagenes Aushängen gilt nur, solange sein Mount (der Host oder der Ordner `failedPath`) noch besteht.
+export function failureApplies(host, st) {
+  if (st.failedAction === '') return true;
+  if (st.failedPath) return (host.mounts ?? []).some((m) => m.path === st.failedPath);
+  return Boolean(host.mounted);
+}
+
+// Ohne path die Aktionen aller Ordner eines Hosts; mit path zusätzlich Einhängen/Aushängen des Ordners.
+export function pathActions(host, path) {
   if (isSmbServer(host)) return [];
   if (host.kind === 'smb') return [];
-  return host.mounted ? ['code', 'files', 'remote', 'terminal'] : ['remote', 'terminal'];
+  if (path === undefined) return host.mounted ? ['code', 'files', 'remote', 'terminal'] : ['remote', 'terminal'];
+  const state = folderMountState(host, path);
+  return [
+    ...(state.mounted || state.covered ? ['code', 'files'] : []),
+    'remote',
+    'terminal',
+    state.mounted ? 'unmount' : 'mount'
+  ];
 }
 
 export function orderedCodeModes(defaultMode) {
@@ -69,9 +107,9 @@ export function isFavoritePath(host, path) {
   return Array.isArray(host?.favorites) && host.favorites.includes(path);
 }
 
-export function folderMenuItems({ host, isFavorite, run, toggleFavorite }) {
+export function folderMenuItems({ host, path, isFavorite, run, toggleFavorite }) {
   return [
-    ...actionMenuItems(pathActions(host), run),
+    ...actionMenuItems(pathActions(host, path), run),
     { label: isFavorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => toggleFavorite() }
   ];
 }
@@ -303,12 +341,29 @@ export function mountedItems(groups, smbData, mode) {
   const seen = new Set();
   const result = [];
   const push = (host) => {
-    const key = aliasKey(host.alias);
+    const key = host.key ?? aliasKey(host.alias);
     if (seen.has(key)) return;
     seen.add(key);
     result.push(host);
   };
   mountedHosts(groups).filter((h) => !isSmbServer(h)).forEach(push);
+  // Teilmounts: je eingehängtem Ordner eine eigene Zeile; Aktionen laufen mit Host-Alias plus path.
+  for (const group of groups) {
+    for (const host of group.hosts) {
+      for (const m of host.mounts ?? []) {
+        push({
+          ...host,
+          kind: 'ssh-folder',
+          key: `${aliasKey(host.alias)}:${m.path}`,
+          path: m.path,
+          mountpoint: m.mountpoint,
+          mounted: true,
+          persistent: (host.persistentPaths ?? []).includes(m.path),
+          title: `${host.title ?? host.alias} / ${m.path}`
+        });
+      }
+    }
+  }
   if (mode === 'single') {
     smbEntries(smbData ?? []).flatMap((e) => e.hosts.filter((h) => h.mounted)).forEach(push);
   } else {

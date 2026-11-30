@@ -8,8 +8,8 @@
 </script>
 
 <div class="path-actions">
-  {#each pathActions(host) as action (action)}
-    <ActionButton {action} {buttonStyle} detail={path} disabled={busy} onclick={() => actions.run(host.alias, action, { path })} />
+  {#each pathActions(host, path) as action (action)}
+    <ActionButton {action} {buttonStyle} detail={path} primary={action === 'mount'} disabled={busy} onclick={() => actions.run(host.alias, action, { path })} />
   {/each}
 </div>
 

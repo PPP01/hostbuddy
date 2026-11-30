@@ -143,7 +143,7 @@
   {#if mounted.length > 0}
     <div class="mounted-block">
       <MountedSection hosts={mounted}>
-        {#each mounted as host (host.alias)}
+        {#each mounted as host (host.key ?? host.alias)}
           {@render mountedRow(host)}
         {/each}
       </MountedSection>

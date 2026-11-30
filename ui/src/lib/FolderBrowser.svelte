@@ -1,7 +1,8 @@
 <script>
   import { onMount } from 'svelte';
-  import { folderMenuItems, isFavoritePath } from './viewModel.js';
+  import { folderMenuItems, folderMountState, isFavoritePath } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
+  import ActionButton from './ActionButton.svelte';
 
   let { host, api, actions, buttonStyle = 'both', disabled = false, startOpen = false } = $props();
 
@@ -93,6 +94,7 @@
       <ul>
         {#each node.dirs as dir (dir.path)}
           {@const fav = isFavoritePath(host, dir.path)}
+          {@const mountedHere = folderMountState(host, dir.path).mounted}
           <li>
             <!-- Tastatur-Alternative: der »⋯«-Knopf -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -106,7 +108,16 @@
               >
                 {nodes[dir.path]?.open ? '▾' : '▸'}
               </button>
+              {#if mountedHere}<span class="dot" role="img" title="Eingehängt" aria-label="Eingehängt"></span>{/if}
               <span class="name">{dir.name}</span>
+              <ActionButton
+                action={mountedHere ? 'unmount' : 'mount'}
+                {buttonStyle}
+                detail={dir.path}
+                primary={!mountedHere}
+                disabled={disabled || actions.stateFor(host.alias).busy}
+                onclick={() => actions.run(host.alias, mountedHere ? 'unmount' : 'mount', { path: dir.path })}
+              />
               <button
                 type="button"
                 class="star"
@@ -198,6 +209,14 @@
     min-width: 0;
     font-family: monospace;
     overflow-wrap: anywhere;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
   }
 
   .arrow,
