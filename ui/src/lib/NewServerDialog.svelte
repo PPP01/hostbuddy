@@ -1,4 +1,6 @@
 <script>
+  import { portFromInput } from './viewModel.js';
+
   let {
     open = false,
     groups = [],
@@ -11,7 +13,7 @@
   let alias = $state('');
   let hostName = $state('');
   let user = $state('');
-  let port = $state('');
+  let portInput = $state('');
   let identityFile = $state('');
   let group = $state('');
   let submitting = $state(false);
@@ -21,7 +23,7 @@
     alias = '';
     hostName = '';
     user = '';
-    port = '';
+    portInput = '';
     identityFile = '';
     group = '';
     error = '';
@@ -32,11 +34,12 @@
     submitting = true;
     error = '';
     try {
+      const port = portFromInput(portInput);
       const payload = {
         alias: alias.trim(),
         hostName: hostName.trim(),
         ...(user.trim() ? { user: user.trim() } : {}),
-        ...(port.trim() ? { port: Number(port.trim()) } : {}),
+        ...(port !== undefined ? { port } : {}),
         ...(identityFile ? { identityFile } : {}),
         ...(group ? { group } : {})
       };
@@ -74,7 +77,7 @@
 
         <label>
           <span>Port</span>
-          <input type="number" min="1" max="65535" bind:value={port} disabled={submitting} placeholder="22" />
+          <input type="number" min="1" max="65535" bind:value={portInput} disabled={submitting} placeholder="22" />
         </label>
 
         <label>

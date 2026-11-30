@@ -51,7 +51,8 @@ import {
   configLocked,
   favoriteAction,
   persistAction,
-  rowTarget
+  rowTarget,
+  portFromInput
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -788,5 +789,20 @@ describe('targetMenuItems', () => {
     assert.deepEqual(rowTarget(whole), mountTarget(fhem));
     assert.deepEqual(rowTarget(row), mountTarget(fhem, '/opt/a'));
     assert.equal(rowTarget(row).covered, true, 'Ganz-Host-Mount zählt');
+  });
+});
+
+describe('portFromInput', () => {
+  it('liest Zahl und Zahlstring', () => {
+    assert.equal(portFromInput(2222), 2222);
+    assert.equal(portFromInput('2222'), 2222);
+    assert.equal(portFromInput(' 2222 '), 2222);
+  });
+
+  it('liefert bei leerer Eingabe undefined', () => {
+    assert.equal(portFromInput(null), undefined);
+    assert.equal(portFromInput(undefined), undefined);
+    assert.equal(portFromInput(''), undefined);
+    assert.equal(portFromInput('  '), undefined);
   });
 });

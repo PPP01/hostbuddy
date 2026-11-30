@@ -448,3 +448,9 @@ export function initialTab(stored, pinnedCount) {
   if (TABS.some((t) => t.id === stored)) return stored;
   return pinnedCount > 0 ? 'pinned' : 'all';
 }
+
+// Port aus einem <input type="number">: Svelte liefert Zahl oder null, leer = undefined.
+export function portFromInput(value) {
+  const text = String(value ?? '').trim();
+  return text === '' ? undefined : Number(text);
+}
