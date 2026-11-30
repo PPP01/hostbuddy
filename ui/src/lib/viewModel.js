@@ -1,5 +1,9 @@
 // Reine Ansichtslogik ohne Svelte und Runes (lädt auch unter node --test).
 
+import { KIND, KIND_TABLE, aliasKey, endpointLabel, isFavoritePath, kindOf, mountTarget } from './mountTarget.js';
+
+export { aliasKey, endpointLabel, isFavoritePath };
+
 export const NARROW_QUERY = '(max-width: 799px)';
 
 export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 };
@@ -22,54 +26,24 @@ export const ACTIONS = {
   password: { icon: '🔑', label: 'Passwort…', title: 'Passwort verwalten' }
 };
 
-export function endpointLabel(host) {
-  const userPart = host.user ? `${host.user}@` : '';
-  const hostPart = host.hostName || host.alias;
-  const portPart = host.port && host.port !== 22 ? `:${host.port}` : '';
-  return `${userPart}${hostPart}${portPart}`;
-}
-
-export function aliasKey(alias) {
-  return String(alias).toLowerCase();
-}
-
 export function sameAlias(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
   return aliasKey(a) === aliasKey(b);
 }
 
-export function isSmbServer(host) {
-  return host?.kind === 'smb-server';
-}
-
 export function hostActions(host) {
-  if (isSmbServer(host)) return ['password'];
-  if (host.kind === 'smb') return host.mounted ? ['code', 'files', 'unmount'] : ['mount'];
-  return host.mounted
-    ? ['code', 'files', 'remote', 'terminal', 'unmount', 'password']
-    : ['remote', 'terminal', 'mount', 'password'];
+  return mountTarget(host).actions;
 }
 
 // Zustand eines Ordners bei einem SSH-Host: eingehängt (eigener Teilmount), abgedeckt (Ganz-Host oder
-// Teilmount eines Vorfahren) und dauerhaft (Anker).
+// Teilmount eines Vorfahren) und dauerhaft (Anker). »/« ist der ganze Host (siehe mountTarget).
 export function folderMountState(host, path) {
-  // »/« ist der ganze Host: Zustand, Anker und Mountpunkt kommen vom Host-Eintrag.
-  if (path === '/') {
-    return {
-      mounted: Boolean(host?.mounted),
-      covered: Boolean(host?.mounted),
-      persistent: Boolean(host?.persistent),
-      ...(host?.mounted && host?.mountpoint ? { mountpoint: host.mountpoint } : {})
-    };
-  }
-  const mounts = host?.mounts ?? [];
-  const own = mounts.find((m) => m.path === path);
-  const covered = Boolean(host?.mounted) || mounts.some((m) => path.startsWith(`${m.path}/`));
+  const t = mountTarget(host, path);
   return {
-    mounted: own !== undefined,
-    covered,
-    persistent: (host?.persistentPaths ?? []).includes(path),
-    ...(own ? { mountpoint: own.mountpoint } : {})
+    mounted: t.mounted,
+    covered: t.covered,
+    persistent: t.persistent,
+    ...(t.mountLocation ? { mountpoint: t.mountLocation } : {})
   };
 }
 
@@ -85,18 +59,12 @@ export function folderErrorApplies(path, st) {
   return st.error !== '' && st.failedPath === path;
 }
 
-// Ohne path die Aktionen aller Ordner eines Hosts; mit path zusätzlich Einhängen/Aushängen des Ordners.
+// Ohne path die Aktionen aller Ordner eines Hosts; mit path die Ordner-Aktionen der Tabelle (Ordnerzeile in
+// Favoriten und Baum) – auch für »/«, dort mit dem Zustand des ganzen Hosts.
 export function pathActions(host, path) {
-  if (isSmbServer(host)) return [];
-  if (host.kind === 'smb') return [];
+  if (kindOf(host) !== KIND.SSH) return [];
   if (path === undefined) return host.mounted ? ['code', 'files', 'remote', 'terminal'] : ['remote', 'terminal'];
-  const state = folderMountState(host, path);
-  return [
-    ...(state.mounted || state.covered ? ['code', 'files'] : []),
-    'remote',
-    'terminal',
-    state.mounted ? 'unmount' : 'mount'
-  ];
+  return KIND_TABLE[KIND.SSH_FOLDER].actions(mountTarget(host, path));
 }
 
 export function orderedCodeModes(defaultMode) {
@@ -106,10 +74,6 @@ export function orderedCodeModes(defaultMode) {
 
 export function actionMenuItems(keys, run) {
   return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
-}
-
-export function isFavoritePath(host, path) {
-  return Array.isArray(host?.favorites) && host.favorites.includes(path);
 }
 
 export function folderMenuItems({ host, path, isFavorite, run, toggleFavorite }) {
@@ -240,14 +204,6 @@ export function loginErrorText(err) {
   return err.message;
 }
 
-export function smbShareKey(host, share) {
-  return `${host}/${share}`.toLowerCase();
-}
-
-export function smbEndpoint(server) {
-  return server.user ? `${server.user}@${server.host}` : server.host;
-}
-
 // SMB-Freigaben als Pseudo-Hosts: Alias »host/share« (SSH-Aliase enthalten nie einen Schrägstrich).
 export function smbAlias(host, share) {
   return `${host}/${share}`;
@@ -351,20 +307,21 @@ export function mountedItems(groups, smbData, mode) {
     seen.add(key);
     result.push(host);
   };
-  mountedHosts(groups).filter((h) => !isSmbServer(h)).forEach(push);
+  mountedHosts(groups).filter((h) => kindOf(h) !== KIND.SMB_SERVER).forEach(push);
   // Teilmounts: je eingehängtem Ordner eine eigene Zeile; Aktionen laufen mit Host-Alias plus path.
   for (const group of groups) {
     for (const host of group.hosts) {
       for (const m of host.mounts ?? []) {
+        const folder = mountTarget(host, m.path);
         push({
           ...host,
-          kind: 'ssh-folder',
-          key: `${aliasKey(host.alias)}:${m.path}`,
+          kind: KIND.SSH_FOLDER,
+          key: folder.key,
           path: m.path,
           mountpoint: m.mountpoint,
           mounted: true,
-          persistent: (host.persistentPaths ?? []).includes(m.path),
-          title: `${host.title ?? host.alias} / ${m.path}`
+          persistent: folder.persistent,
+          title: folder.label
         });
       }
     }
@@ -374,13 +331,13 @@ export function mountedItems(groups, smbData, mode) {
   } else {
     for (const group of groups) {
       for (const host of group.hosts) {
-        if (isSmbServer(host) && host.mountedCount > 0) {
+        if (kindOf(host) === KIND.SMB_SERVER && host.mountedCount > 0) {
           push({ ...host, title: `${host.host} · ${host.mountedCount} eingehängt` });
         }
       }
     }
   }
-  const label = (h) => h.title ?? h.alias;
+  const label = (h) => mountTarget(h).label;
   return result.sort((a, b) => label(a).localeCompare(label(b), 'de'));
 }
 
@@ -432,7 +389,7 @@ export function resolveEntries(entries, groups, smbServers) {
       if (server) result.push({ entry, host: smbShareHost(server, entry.share) });
     } else {
       const host = findHostInGroups(groups, entry.alias);
-      if (host && !isSmbServer(host)) result.push({ entry, host });
+      if (host && kindOf(host) !== KIND.SMB_SERVER) result.push({ entry, host });
     }
   }
   return result;
@@ -441,7 +398,7 @@ export function resolveEntries(entries, groups, smbServers) {
 export function matchesQuery(host, query, shareNames = []) {
   const needle = String(query ?? '').trim().toLowerCase();
   if (!needle) return true;
-  const fields = [host.alias, host.hostName, host.user, host.host, host.share, ...(isSmbServer(host) ? shareNames : [])];
+  const fields = [host.alias, host.hostName, host.user, host.host, host.share, ...(kindOf(host) === KIND.SMB_SERVER ? shareNames : [])];
   return fields.some((f) => typeof f === 'string' && f.toLowerCase().includes(needle));
 }
 
@@ -450,7 +407,7 @@ export function filterGroups(groups, query, smbServers) {
   const result = [];
   for (const group of groups) {
     const hosts = group.hosts.filter((host) => {
-      const server = isSmbServer(host) ? findSmbData(smbServers, host.host) : undefined;
+      const server = kindOf(host) === KIND.SMB_SERVER ? findSmbData(smbServers, host.host) : undefined;
       const shareNames = server ? [...(server.shares ?? []).map((s) => s.name), ...(server.favorites ?? [])] : [];
       return matchesQuery(host, query, shareNames);
     });
@@ -484,11 +441,13 @@ export function initialTab(stored, pinnedCount) {
 }
 
 export function pinMenuItem(host, onToggle) {
-  if (isSmbServer(host)) return null;
-  return { label: host.pinned ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => onToggle() };
+  const t = mountTarget(host);
+  if (!t.canPin) return null;
+  return { label: t.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => onToggle() };
 }
 
 export function persistMenuItem(host, onToggle) {
-  if (isSmbServer(host)) return null;
-  return { label: host.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen', onSelect: () => onToggle() };
+  const t = mountTarget(host);
+  if (!t.canPersist) return null;
+  return { label: t.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen', onSelect: () => onToggle() };
 }

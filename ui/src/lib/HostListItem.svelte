@@ -1,11 +1,12 @@
 <script>
-  import { ACTIONS, actionMenuItems, failureApplies, hostActions, isSmbServer, pinMenuItem, persistMenuItem } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, failureApplies, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
+  import { KIND, kindOf } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
 
   let { host, label, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
 
-  const smbServer = $derived(isSmbServer(host));
+  const smbServer = $derived(kindOf(host) === KIND.SMB_SERVER);
   const st = $derived(actions.stateFor(host.alias));
   const hasError = $derived(st.error !== '' && failureApplies(host, st));
 
@@ -36,7 +37,7 @@
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
     <span class="dot" class:mounted={host.mounted} title={host.mounted ? 'Eingehängt' : 'Nicht eingehängt'}></span>
-    {#if smbServer || host.kind === 'smb'}<SmbIcon decorative />{/if}
+    {#if smbServer || kindOf(host) === KIND.SMB_SHARE}<SmbIcon decorative />{/if}
     <span class="alias">{label ?? (smbServer ? (host.title ?? host.host) : host.alias)}</span>
     {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
     {#if hasError}

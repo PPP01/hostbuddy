@@ -31,13 +31,10 @@ import {
   folderErrorApplies,
   resolveTheme,
   sameAlias,
-  smbEndpoint,
-  smbShareKey,
   smbAlias,
   parseSmbAlias,
   smbEntries,
   findEntry,
-  isSmbServer,
   smbServerRows,
   smbBrowserOpenByDefault,
   smbPanelSections,
@@ -58,6 +55,7 @@ import {
   pinMenuItem,
   persistMenuItem
 } from '../ui/src/lib/viewModel.js';
+import { KIND, kindOf } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
 
 const groups = [
@@ -372,12 +370,6 @@ describe('SMB-Helfer', () => {
     assert.equal(loginErrorText({}), '');
     assert.equal(loginErrorText({ message: '' }), '');
   });
-
-  it('smbShareKey und smbEndpoint', () => {
-    assert.equal(smbShareKey('NAS.local', 'Meine Fotos'), 'nas.local/meine fotos');
-    assert.equal(smbEndpoint({ host: 'nas', user: 'max' }), 'max@nas');
-    assert.equal(smbEndpoint({ host: 'nas' }), 'nas');
-  });
 });
 
 describe('SMB-Pseudo-Hosts', () => {
@@ -432,10 +424,10 @@ describe('SMB-Server als Einträge', () => {
   const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', user: 'max', mounted: true, mountedCount: 1 };
   const data = [{ host: 'nas', user: 'max', favorites: ['Musik'], shares: [{ name: 'Filme', mounted: true, mountpoint: '/m/Filme' }, { name: 'Musik', mounted: false }] }];
 
-  it('isSmbServer und Aktionen', () => {
-    assert.equal(isSmbServer(server), true);
-    assert.equal(isSmbServer({ kind: 'smb' }), false);
-    assert.equal(isSmbServer(undefined), false);
+  it('kindOf und Aktionen', () => {
+    assert.equal(kindOf(server), KIND.SMB_SERVER);
+    assert.notEqual(kindOf({ kind: 'smb' }), KIND.SMB_SERVER);
+    assert.notEqual(kindOf(undefined), KIND.SMB_SERVER);
     assert.deepEqual(hostActions({ kind: 'smb-server' }), ['password']);
     assert.deepEqual(pathActions({ kind: 'smb-server' }), []);
     assert.deepEqual(hostActions({ kind: 'smb', mounted: false }), ['mount']);

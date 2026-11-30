@@ -1,5 +1,6 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem, persistMenuItem } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
+  import { KIND, kindOf } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -28,7 +29,7 @@
   }
 </script>
 
-{#if isSmbServer(host)}
+{#if kindOf(host) === KIND.SMB_SERVER}
   {#key host.alias}
     <SmbServerPanel
       {host}
@@ -79,7 +80,7 @@
     <div class="actions">
       <HostActions {host} {actions} {buttonStyle} />
     </div>
-    {#if host.kind !== 'smb'}
+    {#if kindOf(host) !== KIND.SMB_SHARE}
       <section class="favorites">
         <h3>Favoriten</h3>
         <FavoriteList {host} {actions} {buttonStyle} {disabled} />

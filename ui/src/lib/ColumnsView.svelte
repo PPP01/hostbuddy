@@ -1,5 +1,6 @@
 <script>
-  import { findEntry, sameAlias, smbEntries, isSmbServer } from './viewModel.js';
+  import { findEntry, sameAlias, smbEntries } from './viewModel.js';
+  import { KIND, kindOf } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
   import HostListItem from './HostListItem.svelte';
   import FolderMountItem from './FolderMountItem.svelte';
@@ -99,12 +100,12 @@
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
       {#snippet mountedRow(host)}
-        {#if host.kind === 'ssh-folder'}
+        {#if kindOf(host) === KIND.SSH_FOLDER}
           <FolderMountItem {host} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
         {:else}
           <HostListItem
             {host}
-            label={host.kind === 'smb' || isSmbServer(host) ? host.title : host.alias}
+            label={kindOf(host) === KIND.SSH ? host.alias : host.title}
             selected={sameAlias(host.alias, selectedAlias)}
             {actions}
             onSelect={select}
@@ -116,7 +117,7 @@
           {host}
           {handle}
           {menuExtra}
-          label={host.kind === 'smb' ? host.title : undefined}
+          label={kindOf(host) === KIND.SMB_SHARE ? host.title : undefined}
           selected={sameAlias(host.alias, selectedAlias)}
           {actions}
           onSelect={select}

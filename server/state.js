@@ -841,6 +841,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
       ? { ...host, group: inGroup ? groupName : '', hasPassword: passwordSet.has(passwordKey('smb', host.host)) }
       : {
           ...host,
+          kind: 'ssh',
           group: inGroup ? groupName : '',
           mounted: Boolean(mount),
           ...(mount ? { mountpoint: mount.mountpoint } : {}),

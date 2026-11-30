@@ -1,6 +1,6 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { actionMenuItems, hostActions, smbEndpoint, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import SmbIcon from './SmbIcon.svelte';
@@ -103,7 +103,7 @@
     {host.title ?? host.host}
     <span class="server-actions"><HostActions {host} {actions} {buttonStyle} /></span>
   </h2>
-  <p class="endpoint">{smbEndpoint(host)}</p>
+  <p class="endpoint">{endpointLabel(host)}</p>
   {#if editMode}
     <div class="tools">
       <button

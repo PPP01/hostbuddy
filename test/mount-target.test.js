@@ -1,0 +1,198 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { KIND, KIND_TABLE, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
+import { mountedItems, smbShareHost } from '../ui/src/lib/viewModel.js';
+import { buildSmbHosts } from '../server/smb.js';
+
+// Ein SMB-Server, wie ihn der Server in die Ansicht legt.
+const [nasServer] = buildSmbHosts([{ host: 'nas', user: 'max', domain: '' }], [{ host: 'nas', share: 'Filme' }]);
+const nasData = {
+  host: 'nas',
+  user: 'max',
+  favorites: ['Filme'],
+  persistentShares: ['Filme'],
+  shares: [
+    { name: 'Filme', mounted: true, mountpoint: '/m/nas-Filme', linkPath: '~/mnt/nas-Filme' },
+    { name: 'Musik', mounted: true, mountpoint: '/m/nas-Musik' },
+    { name: 'Zeug', mounted: false }
+  ]
+};
+
+describe('KIND und kindOf', () => {
+  it('KIND benennt die vier Arten und ist eingefroren', () => {
+    assert.deepEqual(KIND, { SSH: 'ssh', SSH_FOLDER: 'ssh-folder', SMB_SHARE: 'smb', SMB_SERVER: 'smb-server' });
+    assert.equal(Object.isFrozen(KIND), true);
+    assert.deepEqual(Object.keys(KIND_TABLE).sort(), Object.values(KIND).sort());
+  });
+
+  it('kindOf: fehlendes kind ist SSH, sonst die Art des Eintrags', () => {
+    assert.equal(kindOf({ alias: 'web' }), KIND.SSH);
+    assert.equal(kindOf(undefined), KIND.SSH);
+    assert.equal(kindOf({ kind: 'ssh', alias: 'web' }), KIND.SSH);
+    assert.equal(kindOf({ kind: 'ssh-folder' }), KIND.SSH_FOLDER);
+    assert.equal(kindOf(smbShareHost(nasData, 'Filme')), KIND.SMB_SHARE);
+    assert.equal(kindOf(nasServer), KIND.SMB_SERVER);
+  });
+});
+
+describe('actions je Art (Erwartungen aus hostActions/pathActions)', () => {
+  it('SSH-Host', () => {
+    assert.deepEqual(mountTarget({ mounted: true }).actions, ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+    assert.deepEqual(mountTarget({ mounted: false }).actions, ['remote', 'terminal', 'mount', 'password']);
+    assert.deepEqual(mountTarget({ alias: 'a', mounted: true }).actions, ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+  });
+
+  it('Ordner eines SSH-Hosts: Einhängen/Aushängen, Dateien/Code nach Abdeckung', () => {
+    const host = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    assert.deepEqual(mountTarget({ alias: 'fhem', mounted: false }, '/opt/fhem').actions, ['remote', 'terminal', 'mount']);
+    assert.deepEqual(mountTarget(host, '/opt/fhem').actions, ['code', 'files', 'remote', 'terminal', 'unmount']);
+    assert.deepEqual(mountTarget(host, '/opt/fhem/conf').actions, ['code', 'files', 'remote', 'terminal', 'mount']);
+    assert.deepEqual(mountTarget({ alias: 'fhem', mounted: true }, '/etc').actions, ['code', 'files', 'remote', 'terminal', 'mount']);
+    assert.deepEqual(
+      KIND_TABLE[KIND.SSH_FOLDER].actions({ mounted: false, covered: false }),
+      ['remote', 'terminal', 'mount']
+    );
+  });
+
+  it('SMB-Freigabe', () => {
+    assert.deepEqual(mountTarget(smbShareHost(nasData, 'Filme')).actions, ['code', 'files', 'unmount']);
+    assert.deepEqual(mountTarget(smbShareHost(nasData, 'Zeug')).actions, ['mount']);
+    assert.deepEqual(mountTarget({ kind: 'smb', mounted: false }).actions, ['mount']);
+    assert.deepEqual(mountTarget({ kind: 'smb', mounted: true }).actions, ['code', 'files', 'unmount']);
+  });
+
+  it('SMB-Server', () => {
+    assert.deepEqual(mountTarget(nasServer).actions, ['password']);
+    assert.deepEqual(mountTarget({ kind: 'smb-server' }).actions, ['password']);
+  });
+});
+
+describe('label: eine Regel je Art', () => {
+  it('SSH-Host: title ?? alias', () => {
+    assert.equal(mountTarget({ alias: 'web' }).label, 'web');
+    assert.equal(mountTarget({ alias: 'web', title: 'Webserver' }).label, 'Webserver');
+    assert.equal(KIND_TABLE[KIND.SSH].label({ alias: 'web' }), 'web');
+  });
+
+  it('Teilmount: <titel> / <pfad>, auch für die Zeile in »Eingehängt«', () => {
+    assert.equal(mountTarget({ alias: 'fhem' }, '/opt/a').label, 'fhem / /opt/a');
+    assert.equal(mountTarget({ alias: 'nur', title: 'Nur' }, '/srv').label, 'Nur / /srv');
+    const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/a', mountpoint: '/m/fhem.opt-a' }], persistentPaths: [] };
+    const [row] = mountedItems([{ name: '', hosts: [fhem] }], [], 'compact');
+    assert.equal(mountTarget(row).label, 'fhem / /opt/a');
+  });
+
+  it('SMB-Freigabe: <server> / <freigabe>', () => {
+    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).label, 'nas / Filme');
+    assert.equal(KIND_TABLE[KIND.SMB_SHARE].label({ kind: 'smb', host: 'nas', share: 'Meine Fotos' }), 'nas / Meine Fotos');
+  });
+
+  it('SMB-Server: title ?? host (kompakte »Eingehängt«-Zeile behält ihren Text)', () => {
+    assert.equal(mountTarget(nasServer).label, 'nas');
+    const g = [{ name: '', hosts: [{ ...nasServer, mountedCount: 2 }] }];
+    const [row] = mountedItems(g, [], 'compact');
+    assert.equal(mountTarget(row).label, 'nas · 2 eingehängt');
+  });
+});
+
+describe('Zustand, Ort und Fähigkeiten', () => {
+  const fhem = {
+    kind: 'ssh',
+    alias: 'Fhem',
+    hostName: 'fhem.local',
+    user: 'pi',
+    mounted: false,
+    mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
+    persistentPaths: ['/opt/fhem'],
+    favorites: ['/opt/fhem', '/'],
+    pinned: true,
+    persistent: false
+  };
+
+  it('key, alias, path und endpoint', () => {
+    const host = mountTarget(fhem);
+    assert.equal(host.key, 'fhem');
+    assert.equal(host.alias, 'Fhem');
+    assert.equal(host.path, undefined);
+    assert.equal(host.endpoint, 'pi@fhem.local');
+    const folder = mountTarget(fhem, '/opt/fhem');
+    assert.equal(folder.kind, KIND.SSH_FOLDER);
+    assert.equal(folder.key, 'fhem:/opt/fhem');
+    assert.equal(folder.alias, 'Fhem');
+    assert.equal(folder.path, '/opt/fhem');
+    assert.equal(folder.endpoint, 'pi@fhem.local');
+    // Freigaben: key ohne Groß-/Kleinschreibung (ersetzt smbShareKey).
+    assert.equal(mountTarget(smbShareHost({ host: 'NAS.local', shares: [] }, 'Meine Fotos')).key, 'nas.local/meine fotos');
+    // Server: endpoint wie bisher smbEndpoint – user@host bzw. host.
+    assert.equal(mountTarget(nasServer).endpoint, 'max@nas');
+    const [anon] = buildSmbHosts([{ host: 'nas', user: '', domain: '' }], []);
+    assert.equal(mountTarget(anon).endpoint, 'nas');
+    assert.equal(mountTarget(anon).key, 'smb:nas');
+  });
+
+  it('mounted, covered, persistent und favorite', () => {
+    const folder = mountTarget(fhem, '/opt/fhem');
+    assert.deepEqual([folder.mounted, folder.covered, folder.persistent, folder.favorite], [true, false, true, true]);
+    const sub = mountTarget(fhem, '/opt/fhem/conf');
+    assert.deepEqual([sub.mounted, sub.covered, sub.persistent, sub.favorite], [false, true, false, false]);
+    const host = mountTarget(fhem);
+    assert.deepEqual([host.mounted, host.covered, host.persistent, host.favorite], [false, false, false, true]);
+    const share = mountTarget(smbShareHost(nasData, 'Filme'));
+    assert.deepEqual([share.mounted, share.covered, share.persistent, share.favorite], [true, true, true, true]);
+    const server = mountTarget(nasServer);
+    assert.deepEqual([server.mounted, server.persistent, server.favorite], [true, false, false]);
+  });
+
+  it('mountLocation: linkPath ?? mountpoint, nur wenn eingehängt', () => {
+    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).mountLocation, '~/mnt/nas-Filme');
+    assert.equal(mountTarget(smbShareHost(nasData, 'Musik')).mountLocation, '/m/nas-Musik');
+    assert.equal(mountTarget(smbShareHost(nasData, 'Zeug')).mountLocation, undefined);
+    assert.equal(mountTarget({ alias: 'web', mounted: true, mountpoint: '/m/web' }).mountLocation, '/m/web');
+    assert.equal(mountTarget({ alias: 'web', mounted: false }).mountLocation, undefined);
+    assert.equal(mountTarget(fhem, '/opt/fhem').mountLocation, '/m/fhem.opt-fhem');
+    assert.equal(mountTarget(fhem, '/opt/fhem/conf').mountLocation, undefined);
+    assert.equal(mountTarget(nasServer).mountLocation, undefined);
+  });
+
+  it('icon, canPin und canPersist je Art', () => {
+    const caps = (t) => [t.kind, t.icon, t.canPin, t.canPersist];
+    assert.deepEqual(caps(mountTarget(fhem)), ['ssh', null, true, true]);
+    assert.deepEqual(caps(mountTarget(fhem, '/opt/fhem')), ['ssh-folder', null, false, true]);
+    assert.deepEqual(caps(mountTarget(smbShareHost(nasData, 'Filme'))), ['smb', 'smb', true, true]);
+    assert.deepEqual(caps(mountTarget(nasServer)), ['smb-server', 'smb', false, false]);
+  });
+
+  it('Teilmount-Zeile aus »Eingehängt« ist derselbe Ordner wie im Baum', () => {
+    const [, row] = mountedItems([{ name: '', hosts: [{ ...fhem, mounted: true, mountpoint: '/m/fhem' }] }], [], 'compact');
+    const t = mountTarget(row);
+    assert.equal(t.kind, KIND.SSH_FOLDER);
+    assert.equal(t.key, 'fhem:/opt/fhem');
+    assert.equal(t.path, '/opt/fhem');
+    assert.equal(t.mounted, true);
+    assert.equal(t.persistent, true);
+    assert.equal(t.favorite, true);
+    assert.equal(t.mountLocation, '/m/fhem.opt-fhem');
+    assert.deepEqual(t.actions, mountTarget(fhem, '/opt/fhem').actions);
+  });
+});
+
+describe('»/« ist der ganze Host (Review-Focus 3)', () => {
+  it('mountTarget(h, "/") gleicht mountTarget(h)', () => {
+    const host = {
+      kind: 'ssh',
+      alias: 'fhem',
+      mounted: true,
+      mountpoint: '/m/fhem',
+      persistent: true,
+      pinned: false,
+      favorites: ['/'],
+      mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
+      persistentPaths: ['/opt/fhem']
+    };
+    assert.deepEqual(mountTarget(host, '/'), mountTarget(host));
+    assert.equal(mountTarget(host, '/').kind, KIND.SSH);
+    assert.equal(mountTarget(host, '/').path, undefined);
+    const idle = { alias: 'fhem', mounted: false, favorites: ['/'] };
+    assert.deepEqual(mountTarget(idle, '/'), mountTarget(idle));
+  });
+});

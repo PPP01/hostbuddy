@@ -171,6 +171,13 @@ describe('buildView', () => {
     assert.deepEqual(view.groups[2].hosts[0].favorites, []);
     assert.deepEqual(view.groups[2].hosts.map((h) => h.alias), ['alpha', 'zeta']);
   });
+
+  it('benennt die Art: SSH-Hosts »ssh«, SMB-Server behalten »smb-server«', () => {
+    const smbHosts = [{ kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: false, mountedCount: 0 }];
+    const view = buildView([{ alias: 'web', sourceFile: 'c' }], { seeded: true, groups: [], hostGroup: {}, favorites: {} }, [], smbHosts);
+    const kinds = Object.fromEntries(view.groups.flatMap((g) => g.hosts).map((h) => [h.alias, h.kind]));
+    assert.deepEqual(kinds, { web: 'ssh', 'smb:nas': 'smb-server' });
+  });
 });
 
 describe('Einstellungen und Zuklappen', () => {

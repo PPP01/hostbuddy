@@ -1,4 +1,5 @@
 import { aliasKey, entryFromAlias, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
+import { KIND, kindOf } from './mountTarget.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
 
@@ -75,7 +76,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       const h = opts.host;
       if (!h) return;
       const base = { mode: 'store', hasPassword: h.hasPassword ?? false };
-      if (h.kind === 'smb-server') {
+      if (kindOf(h) === KIND.SMB_SERVER) {
         onLogin?.({ ...base, kind: 'smb', host: h.host, user: h.user || '', domain: h.domain || '' });
       } else {
         onLogin?.({ ...base, kind: 'ssh', alias });

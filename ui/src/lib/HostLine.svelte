@@ -1,5 +1,6 @@
 <script>
-  import { actionMenuItems, endpointLabel, hostActions, isSmbServer, pinMenuItem, persistMenuItem, smbEndpoint } from './viewModel.js';
+  import { actionMenuItems, endpointLabel, hostActions, pinMenuItem, persistMenuItem } from './viewModel.js';
+  import { KIND, kindOf } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
@@ -27,7 +28,7 @@
   let browserOpen = $state(false);
   let sharesOpen = $state(false);
 
-  const smbServer = $derived(isSmbServer(host));
+  const smbServer = $derived(kindOf(host) === KIND.SMB_SERVER);
 
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 
@@ -50,7 +51,7 @@
     {#if smbServer}
       <SmbIcon decorative />
       <strong class="alias">{label ?? host.title ?? host.host}</strong>
-      <span class="endpoint">{smbEndpoint(host)}</span>
+      <span class="endpoint">{endpointLabel(host)}</span>
       <HostActions {host} {actions} {buttonStyle} />
       <button
         type="button"
