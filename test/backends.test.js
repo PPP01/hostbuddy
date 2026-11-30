@@ -1,19 +1,21 @@
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createBackends, DEFAULT_CIFS_HELPER } from '../server/backends.js';
+import { makeTempHome } from './helpers.js';
 
 const SSHFS = (home) => `nas:/ ${home}/mnt/nas fuse.sshfs rw 0 0`;
 
-function tmpHome() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'backends-test-'));
-}
-
 describe('createBackends', () => {
+  let home;
+  let cleanup;
+  beforeEach(() => {
+    ({ home, cleanup } = makeTempHome());
+  });
+  afterEach(() => cleanup());
+
   it('verdrahtet SSH unter home/mnt und SMB unter SSM_CIFS_MOUNT_ROOT', () => {
-    const home = tmpHome();
     fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
     const procText = [SSHFS(home), '//srv/daten /x/srv/daten cifs rw 0 0'].join('\n');
     const { mounts, smb, mountsBase } = createBackends({
@@ -29,7 +31,6 @@ describe('createBackends', () => {
   });
 
   it('übergibt den Helfer aus SSM_CIFS_HELPER an sudo', async () => {
-    const home = tmpHome();
     fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
     let mounted = false;
     const calls = [];
@@ -49,7 +50,6 @@ describe('createBackends', () => {
   });
 
   it('nimmt ohne env DEFAULT_CIFS_HELPER', async () => {
-    const home = tmpHome();
     fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
     let mounted = false;
     const calls = [];
@@ -70,7 +70,6 @@ describe('createBackends', () => {
   });
 
   it('reicht run auch an das SSH-Backend durch', async () => {
-    const home = tmpHome();
     let mounted = false;
     const calls = [];
     const { mounts } = createBackends({

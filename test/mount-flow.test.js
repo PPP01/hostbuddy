@@ -127,7 +127,7 @@ describe('mountWith', () => {
     assert.deepEqual(cleanups(log), ['cleanup /m/x']);
   });
 
-  it('prüft die Regeln der Reihe nach vor runFailure; die erste Treffer-Regel gewinnt', async () => {
+  it('prüft die Regeln der Reihe nach mit dem Ergebnis von runFailure; die erste Treffer-Regel gewinnt', async () => {
     const seen = [];
     const rules = [
       (r, failure) => { seen.push(['erste', failure.code]); return null; },

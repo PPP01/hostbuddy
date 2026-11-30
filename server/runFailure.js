@@ -5,8 +5,8 @@ import { makeCodedError, redactSecret } from './errors.js';
  * Liefert null bei Erfolg (Exit 0 ohne spawnError, ohne Zeitüberschreitung), sonst einen Error mit .code:
  * TIMEOUT (timedOut oder Exit 124), NOT_INSTALLED (Programm fehlt) oder MOUNT_FAILED mit der bereinigten
  * Ausgabe (stderr, sonst stdout, sonst spawnError, sonst fallback).
- * Werkzeugspezifische Regeln (Anmeldung, Host-Schlüssel, Helfer-Exitcodes …) prüft der Aufrufer vorher oder
- * nachher am Ergebnis.
+ * Werkzeugspezifische Regeln (Anmeldung, Host-Schlüssel, Helfer-Exitcodes …) prüft der Aufrufer nachher, mit dem
+ * Ergebnis von runFailure.
  */
 export function runFailure(res, { tool, missingHint, secret, fallback, timeoutMessage }) {
   if (res.timedOut || res.code === 124) return makeCodedError('TIMEOUT', timeoutMessage);

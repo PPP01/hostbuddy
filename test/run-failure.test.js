@@ -9,6 +9,7 @@ import { createSmb } from '../server/smb.js';
 import { createRemote } from '../server/remote.js';
 import { createAutomountService } from '../server/automountService.js';
 import { classifyError } from '../server/automount.js';
+import { makeTempHome } from './helpers.js';
 
 const OPTS = {
   tool: 'werkzeug',
@@ -52,8 +53,9 @@ const ENOENT_CASES = {
   'CIFS-Helfer (Einhängen)': () => createSmb({
     base: '/b', mountRoot: '/r', readProcMounts: () => '', probe: async () => true, run: async () => ENOENT
   }).mount({ host: 'nas', share: 'daten' }),
-  'CIFS-Helfer (Aushängen)': () => createSmb({
-    base: '/tmp/ssm-rf-base', mountRoot: '/r',
+  // Das SMB-Backend gleicht beim Aushängen die Links unter base ab und legt base dabei an.
+  'CIFS-Helfer (Aushängen)': (home) => createSmb({
+    base: home, mountRoot: '/r',
     readProcMounts: () => '//nas/daten /r/nas/daten cifs rw 0 0\n', probe: async () => true, run: async () => ENOENT
   }).unmount({ host: 'nas', share: 'daten' }),
   smbclient: () => createSmb({
@@ -64,25 +66,35 @@ const ENOENT_CASES = {
 describe('Fehlendes Programm je Werkzeug', () => {
   for (const [name, call] of Object.entries(ENOENT_CASES)) {
     it(`${name}: NOT_INSTALLED, permanent`, async () => {
-      const err = await call().then(() => null, (e) => e);
-      assert.equal(err?.code, 'NOT_INSTALLED');
-      assert.equal(classifyError(err), 'permanent');
+      const { home, cleanup } = makeTempHome();
+      try {
+        const err = await call(home).then(() => null, (e) => e);
+        assert.equal(err?.code, 'NOT_INSTALLED');
+        assert.equal(classifyError(err), 'permanent');
+      } finally {
+        cleanup();
+      }
     });
   }
 });
 
 describe('sudo-Verweigerung beim SMB-Aushängen', () => {
   it('liefert NOT_INSTALLED wie beim Einhängen', async () => {
-    const mk = (run) => createSmb({
-      base: '/tmp/ssm-rf-base', mountRoot: '/r',
-      readProcMounts: () => '//nas/daten /r/nas/daten cifs rw 0 0\n', probe: async () => true, run
-    });
-    const denied = async () => ({ code: 1, signal: null, stdout: '', stderr: 'sudo: a password is required\n', timedOut: false });
-    const un = await mk(denied).unmount({ host: 'nas', share: 'daten' }).catch((e) => e);
-    const mo = await createSmb({ base: '/b', mountRoot: '/r', readProcMounts: () => '', probe: async () => true, run: denied })
-      .mount({ host: 'nas', share: 'daten' }).catch((e) => e);
-    assert.equal(un.code, 'NOT_INSTALLED');
-    assert.equal(un.message, mo.message);
+    const { home, cleanup } = makeTempHome();
+    try {
+      const mk = (run) => createSmb({
+        base: home, mountRoot: '/r',
+        readProcMounts: () => '//nas/daten /r/nas/daten cifs rw 0 0\n', probe: async () => true, run
+      });
+      const denied = async () => ({ code: 1, signal: null, stdout: '', stderr: 'sudo: a password is required\n', timedOut: false });
+      const un = await mk(denied).unmount({ host: 'nas', share: 'daten' }).catch((e) => e);
+      const mo = await createSmb({ base: '/b', mountRoot: '/r', readProcMounts: () => '', probe: async () => true, run: denied })
+        .mount({ host: 'nas', share: 'daten' }).catch((e) => e);
+      assert.equal(un.code, 'NOT_INSTALLED');
+      assert.equal(un.message, mo.message);
+    } finally {
+      cleanup();
+    }
   });
 });
 
