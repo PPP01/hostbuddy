@@ -411,6 +411,41 @@ describe('visibleError', () => {
     assert.equal(ha.visibleError(mountTarget(fhem, '/srv')), null);
   });
 
+  it('Review-Focus 3: Favorit »/« – Aushänge-Fehler steht am Host, Wiederholen trifft den Host, Öffnen »/«', async () => {
+    const fhem = { alias: 'fhem', mounted: true, favorites: ['/'], mounts: [] };
+    const { api, findHost } = setup([fhem]);
+    const calls = [];
+    api.unmount = (alias, lazy, path) => {
+      calls.push(['unmount', alias, lazy, path]);
+      return Promise.reject(Object.assign(new Error('target is busy'), { code: 'BUSY' }));
+    };
+    api.open = (alias, kind, opts) => { calls.push(['open', alias, kind, opts.path]); return Promise.resolve({}); };
+    const ha = createHostActions(api, async () => { ha.discardStale(); }, { findHost });
+    const root = mountTarget(fhem, '/');
+
+    await ha.runAt(root, 'unmount');
+    const busy = { text: 'target is busy', code: 'BUSY' };
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), busy);
+    assert.equal(ha.visibleError(root), null);
+    // Der Host ist weiter eingehängt: der Fehler bleibt auch nach dem Neuladen der Ansicht stehen.
+    ha.discardStale();
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), busy);
+    assert.equal(ha.visibleError(root), null);
+
+    // Wie HostActions: »Erneut versuchen« und »Trotzdem lösen« nehmen den Pfad aus failedPath – hier keiner.
+    const st = ha.stateFor('fhem');
+    const retryOpts = st.failedPath ? { path: st.failedPath } : {};
+    await ha.run('fhem', 'unmount', retryOpts);
+    await ha.run('fhem', 'lazyUnmount', retryOpts);
+    await ha.runAt(root, 'files');
+    assert.deepEqual(calls, [
+      ['unmount', 'fhem', false, undefined],
+      ['unmount', 'fhem', false, undefined],
+      ['unmount', 'fhem', true, undefined],
+      ['open', 'fhem', 'files', '/']
+    ]);
+  });
+
   it('veralteter Aushänge-Fehler: sofort ausgeblendet, nach dem Neuladen einer Aktion verworfen', async () => {
     const fhem = { alias: 'fhem', mounted: true, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
     const nas = { alias: 'nas', mounted: true, mounts: [] };
