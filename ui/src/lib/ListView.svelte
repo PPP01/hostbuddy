@@ -1,7 +1,7 @@
 <script>
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
-  import HostLine from './HostLine.svelte';
+  import ListRow from './ListRow.svelte';
 
   let {
     view,
@@ -20,7 +20,7 @@
 </script>
 
 {#snippet line(host, target, handle, menuExtra)}
-  <HostLine {host} {target} {handle} {menuExtra} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
+  <ListRow {host} {target} {handle} {menuExtra} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
 {/snippet}
 
 <div class="list">
