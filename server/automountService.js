@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { CONTROL_CHARS_RE } from './paths.js';
 
 const MAIN_UNIT = 'ssh-mounter-automount.service';
 const FAILED_UNIT = 'ssh-mounter-automount-failed.service';
@@ -7,7 +8,7 @@ const TIMEOUT_MS = 10000;
 
 // systemd expandiert %-Specifier und $VAR auch in Anführungszeichen; Steuerzeichen würden Zeilen einschleusen.
 const quoteExec = (p) => {
-  if (/[\x00-\x1f\x7f]/.test(p)) throw new Error('Der Projektpfad enthält Steuerzeichen.');
+  if (CONTROL_CHARS_RE.test(p)) throw new Error('Der Projektpfad enthält Steuerzeichen.');
   return `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, () => '$$')}"`;
 };
 

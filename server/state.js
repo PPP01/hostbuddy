@@ -1,11 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeRemotePath, parseFolderPath } from './paths.js';
+import { CONTROL_CHARS_RE, normalizeRemotePath, parseFolderPath } from './paths.js';
 import { makeCodedError } from './errors.js';
 import { isValidHost, isValidCredField, isValidShare } from './smb.js';
-
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
 export const SMB_DEFAULT_GROUP = 'Samba';
 
@@ -234,22 +232,25 @@ export const STATE_FIELDS = {
 // Felder, die Mutationen nicht neu berechnen, sondern selbst setzen.
 const GROUP_FIELDS = ['seeded', 'groups', 'hostGroup'];
 
-/** Normalisiert einen Rohzustand (z. B. aus state.json) feldweise über STATE_FIELDS; Fehlendes wird zur Voreinstellung. */
-export function normalizeState(raw) {
+// Normalisiert die Felder aus STATE_FIELDS außer `skip`; Fehlendes wird zur Voreinstellung.
+function normalizeFields(raw, skip = []) {
   const src = isPlainObject(raw) ? raw : {};
   const ctx = { settings: normalizeSettings(src.settings) };
   const out = {};
   for (const [field, normalize] of Object.entries(STATE_FIELDS)) {
-    out[field] = normalize(src[field], ctx);
+    if (!skip.includes(field)) out[field] = normalize(src[field], ctx);
   }
   return out;
 }
 
+/** Normalisiert einen Rohzustand (z. B. aus state.json) feldweise über STATE_FIELDS; Fehlendes wird zur Voreinstellung. */
+export function normalizeState(raw) {
+  return normalizeFields(raw);
+}
+
 // Übernimmt alle Felder außer Gruppenfeldern als normalisierte Kopien; fehlende Teile wie Voreinstellungen behandeln.
 function carry(state) {
-  const out = normalizeState(state);
-  for (const field of GROUP_FIELDS) delete out[field];
-  return out;
+  return normalizeFields(state, GROUP_FIELDS);
 }
 
 export function emptyState() {
@@ -257,10 +258,10 @@ export function emptyState() {
 }
 
 /** Die drei Eintragslisten des Zustands (Gleichheit nach entryKey). */
-export const ENTRY_LISTS = ['pinned', 'persistent', 'recent'];
+const ENTRY_LISTS = ['pinned', 'persistent', 'recent'];
 
 /** Behält in allen Eintragslisten nur Einträge, für die das Prädikat wahr ist; gibt einen neuen Zustand zurück. */
-export function filterEntries(state, predicate) {
+function filterEntries(state, predicate) {
   const out = { ...state };
   for (const list of ENTRY_LISTS) out[list] = state[list].filter(predicate);
   return out;
@@ -270,7 +271,7 @@ export function filterEntries(state, predicate) {
  * Nimmt einen bereits normalisierten Eintrag in eine Liste (pinned/persistent) auf oder entfernt ihn (neu ans Ende).
  * Ordner-Einträge (path gesetzt) lehnt die Funktion ab, außer allowFolder ist wahr.
  */
-export function setEntryMembership(state, list, entry, on, { allowFolder = false } = {}) {
+function setEntryMembership(state, list, entry, on, { allowFolder = false } = {}) {
   if (!allowFolder && entry.path !== undefined) {
     throw makeCodedError('INVALID', 'Ordner lassen sich nicht anheften.');
   }
@@ -666,7 +667,7 @@ export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
     throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
   }
   const smb = normalizeSmbServers(state.smb);
-  if (smb.some((s) => s.host.toLowerCase() === host.toLowerCase())) {
+  if (findSmbServer(smb, host)) {
     throw makeCodedError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
   }
   const key = smbKey(host);
@@ -681,23 +682,23 @@ export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
 
 export function updateSmbServer(state, host, { user = '', domain = '' } = {}) {
   const smb = normalizeSmbServers(state.smb);
-  const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
-  if (index < 0) {
+  const current = findSmbServer(smb, host);
+  if (!current) {
     throw makeCodedError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
   }
   if (!isValidCredField(user) || !isValidCredField(domain)) {
     throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
   }
-  return { ...state, ...carry(state), smb: smb.map((s, i) => (i === index ? { host: s.host, user, domain } : s)) };
+  return { ...state, ...carry(state), smb: smb.map((s) => (s === current ? { host: s.host, user, domain } : s)) };
 }
 
 export function removeSmbServer(state, host) {
   const smb = normalizeSmbServers(state.smb);
-  const index = typeof host === 'string' ? smb.findIndex((s) => s.host.toLowerCase() === host.toLowerCase()) : -1;
-  if (index < 0) {
+  const current = findSmbServer(smb, host);
+  if (!current) {
     throw makeCodedError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
   }
-  const key = smbKey(smb[index].host);
+  const key = smbKey(current.host);
   const hostGroup = {};
   for (const [k, v] of Object.entries(state.hostGroup)) {
     if (k.toLowerCase() !== key) hostGroup[k] = v;
@@ -715,7 +716,7 @@ export function removeSmbServer(state, host) {
     ...filterEntries(carried, (e) => !ofServer(e)),
     hostGroup,
     order,
-    smb: smb.filter((_, i) => i !== index),
+    smb: smb.filter((s) => s !== current),
     passwords
   };
 }

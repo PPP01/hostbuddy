@@ -1,6 +1,8 @@
 import path from 'node:path';
 
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+/** Steuerzeichen (\x00-\x1f, \x7f); gemeinsam für Pfade, Namen und Zustandswerte. */
+// eslint-disable-next-line no-control-regex
+export const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
 /**
  * Normalisiert einen absoluten Remote-Pfad oder liefert null bei ungültigen Pfaden.

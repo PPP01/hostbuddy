@@ -7,14 +7,11 @@ import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 import { runFailure } from './runFailure.js';
 import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
+import { CONTROL_CHARS_RE } from './paths.js';
 
 // SMB-Freigaben über CIFS-Kernel-Mounts: Validierung, Parsing, Symlinks.
 // Host-, Freigaben- und Zugangsdatennamen gelangen in Befehle und Pfade –
 // deshalb werden sie streng geprüft.
-
-// Steuerzeichen (\x00-\x1f, \x7f)
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f]/;
 
 /** Hostname oder IPv4: 1–253 Byte, nur [A-Za-z0-9.-], kein führendes/endendes `.` oder `-`, kein `..`. */
 export function isValidHost(host) {
@@ -29,7 +26,7 @@ export function isValidHost(host) {
 export function isValidShare(name) {
   if (typeof name !== 'string') return false;
   if (Buffer.byteLength(name) < 1 || Buffer.byteLength(name) > 80) return false;
-  if (CONTROL.test(name) || /[/\\|,]/.test(name)) return false;
+  if (CONTROL_CHARS_RE.test(name) || /[/\\|,]/.test(name)) return false;
   if (name === '.' || name === '..') return false;
   return !name.startsWith('-');
 }
@@ -39,14 +36,14 @@ export function isValidCredField(value) {
   if (typeof value !== 'string') return false;
   if (Buffer.byteLength(value) > 64) return false;
   if (value !== value.trim()) return false;
-  return !CONTROL.test(value) && !/[/\\;@%,="']/.test(value);
+  return !CONTROL_CHARS_RE.test(value) && !/[/\\;@%,="']/.test(value);
 }
 
 /** Passwort: 1–254 Byte, keine Steuerzeichen (kein Zeilenumbruch, da stdin zeilenweise gelesen wird). */
 export function isValidPassword(value) {
   if (typeof value !== 'string') return false;
   if (Buffer.byteLength(value) < 1 || Buffer.byteLength(value) > 254) return false;
-  return !CONTROL.test(value);
+  return !CONTROL_CHARS_RE.test(value);
 }
 
 /**
