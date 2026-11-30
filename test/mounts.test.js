@@ -208,6 +208,57 @@ describe('Teilmounts: mount und unmount', () => {
     const { mounts } = setup('fhem:/ /m/fhem fuse.sshfs rw 0 0\n');
     await assert.rejects(() => mounts.unmount('fhem', { path: '/nicht/da' }), { code: 'NOT_MOUNTED' });
   });
+
+  it('liest /proc/mounts vor sshfs genau einmal und danach einmal frisch', async () => {
+    for (const remotePath of [undefined, '/opt/fhem']) {
+      let reads = 0;
+      let readsBeforeExec;
+      let mounted = '';
+      const mounts = makeMounts(
+        async (cmd, args) => {
+          readsBeforeExec = reads;
+          mounted = `${args[0]} ${args[1]} fuse.sshfs rw 0 0\n`;
+          return result();
+        },
+        { readProcMounts: () => { reads += 1; return mounted; } }
+      );
+      await mounts.mount('fhem', { path: remotePath });
+      assert.equal(readsBeforeExec, 1, String(remotePath));
+      assert.equal(reads, 2, String(remotePath));
+    }
+  });
+
+  it('wählt den Mountpunkt aus der Belegung zu Beginn, auch wenn sich /proc/mounts danach ändert', async () => {
+    // Zweite Lesung: ein anderer Prozess hat denselben Ordner inzwischen eingehängt (Astra, Befund 1).
+    const tables = ['', 'fhem:/opt/fhem /m/fhem.opt-fhem fuse.sshfs rw 0 0\n'];
+    let reads = 0;
+    const dirs = [];
+    const mounts = makeMounts(async () => result(), {
+      readProcMounts: () => tables[Math.min(reads++, tables.length - 1)],
+      mkdir: async (p) => { dirs.push(p); }
+    });
+    const info = await mounts.mount('fhem', { path: '/opt/fhem' });
+    assert.deepEqual(dirs, ['/m/fhem.opt-fhem']);
+    assert.equal(info.mountpoint, '/m/fhem.opt-fhem');
+  });
+
+  it('räumt den eigenen Ordner auf, wenn nach sshfs ein Eintrag an einem anderen Mountpunkt steht', async () => {
+    // Zeitüberschreitung; inzwischen hat ein anderer Prozess denselben Ordner unter fhem.opt-fhem-2 eingehängt.
+    for (const res of [result({ code: null, timedOut: true }), result()]) {
+      let proc = '';
+      const rmdirs = [];
+      const mounts = makeMounts(
+        async () => {
+          proc = 'fhem:/opt/fhem /m/fhem.opt-fhem-2 fuse.sshfs rw 0 0\n';
+          return res;
+        },
+        { readProcMounts: () => proc, rmdir: async (p) => { rmdirs.push(p); } }
+      );
+      const info = await mounts.mount('fhem', { path: '/opt/fhem' });
+      assert.equal(info.mountpoint, '/m/fhem.opt-fhem-2');
+      assert.deepEqual(rmdirs, ['/m/fhem.opt-fhem']);
+    }
+  });
 });
 
 describe('sshfsArgs mit Pfad', () => {

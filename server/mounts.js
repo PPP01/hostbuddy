@@ -155,10 +155,9 @@ export function createMounts(deps) {
   /**
    * Mountpunkt für mountWith; läuft erst, wenn findMounted nichts gefunden hat. Ganz-Host: Ordner unter dem Alias –
    * liegt dort schon ein anderer Eintrag (auch ein Teilmount <host>.<slug>, der so heißt wie ein Alias mit Punkt),
-   * ist er belegt. Teilmount: erster freier Ordner <alias>.<slug>.
+   * ist er belegt. Teilmount: erster freier Ordner <alias>.<slug>. entries ist die Belegung zu Beginn des Auftrags.
    */
-  async function mountpointFor(alias, partialPath) {
-    const entries = parseProcMounts(readProcMounts(), base);
+  async function mountpointFor(entries, alias, partialPath) {
     if (partialPath !== undefined) return path.join(base, freeFolderName(entries, partialMountName(alias, partialPath)));
     const taken = entries.find((e) => e.folder.toLowerCase() === alias.toLowerCase());
     if (taken) throw occupiedError(taken.mountpoint, taken);
@@ -173,12 +172,19 @@ export function createMounts(deps) {
     const partialPath = parsed.path;
     const hasPassword = typeof password === 'string' && password.length > 0;
     const runOpts = { timeoutMs: 15000, env: { LC_ALL: 'C' }, ...(hasPassword ? { input: password + '\n' } : {}) };
+    // Belegung zu Beginn: der erste findMounted-Aufruf liest /proc/mounts, »schon eingehängt?« und die
+    // Mountpunkt-Wahl sehen dieselbe Tabelle. Die Nachprüfung nach sshfs liest frisch.
+    let atStart;
     return mountWith({
       queue,
       key: alias,
-      findMounted: () => findMount(list(), alias, partialPath),
+      findMounted: () => {
+        const entries = parseProcMounts(readProcMounts(), base);
+        atStart ??= entries;
+        return findMount(toSshfsMounts(entries), alias, partialPath);
+      },
       // Belegte Mountpunkte meldet bzw. umgeht mountpointFor.
-      mountpoint: () => mountpointFor(alias, partialPath),
+      mountpoint: () => mountpointFor(atStart, alias, partialPath),
       before: mkdir,
       exec: (mountpoint) => runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts),
       rules: sshfsRules({ alias, hasPassword }),

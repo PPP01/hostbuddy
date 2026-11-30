@@ -81,6 +81,17 @@ describe('mountWith', () => {
     }
   });
 
+  it('räumt den eigenen Mountpunkt auf, wenn die Nachprüfung einen Eintrag an einem anderen Mountpunkt findet', async () => {
+    const elsewhere = { name: 'x', mountpoint: '/m/x-2' };
+    for (const result of [res(), res({ code: null, timedOut: true }), res({ code: 124 })]) {
+      const { spec, log } = mountBackend({ result });
+      const find = spec.findMounted;
+      spec.findMounted = () => (find() ? elsewhere : undefined);
+      assert.equal(await mountWith(spec), elsewhere);
+      assert.deepEqual(cleanups(log), ['cleanup /m/x']);
+    }
+  });
+
   it('meldet bei Zeitüberschreitung ohne Eintrag TIMEOUT und räumt genau einmal auf', async () => {
     const { spec, log } = mountBackend({ result: res({ code: null, timedOut: true }), mountedAfterExec: false });
     await assert.rejects(mountWith(spec), (e) => e.code === 'TIMEOUT' && e.message === 'Zeit abgelaufen.');

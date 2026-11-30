@@ -32,6 +32,7 @@ function firstError(rules, res, failure) {
  * Ein belegter Mountpunkt ist Sache der Art (mountpoint bzw. before), ebenso alle Eingaben von exec.
  * Die Regeln sehen nur fehlgeschlagene Ergebnisse, zusammen mit der allgemeinen Auswertung durch runFailure.
  * cleanup läuft bei jedem Fehler ab exec genau einmal; Fehler davor (mountpoint, before) räumen nichts auf.
+ * Findet die Nachprüfung den Eintrag an einem anderen Mountpunkt, läuft cleanup für den eigenen ebenfalls.
  */
 export function mountWith(spec) {
   return spec.queue.enqueue(spec.key, async () => {
@@ -47,7 +48,11 @@ export function mountWith(spec) {
       // Nach Erfolg und nach Zeitüberschreitung zählt /proc/mounts: ein langsamer Mount kann doch noch stehen.
       if (!failure || failure.code === 'TIMEOUT') {
         const mounted = spec.findMounted();
-        if (mounted) return mounted;
+        if (mounted) {
+          // Steht der Eintrag woanders (ein anderer Prozess war schneller), bleibt der eigene Ordner nicht liegen.
+          if (mounted.mountpoint !== mountpoint) await spec.cleanup?.(mountpoint);
+          return mounted;
+        }
       }
       if (failure) throw firstError(spec.rules, res, failure);
       throw makeCodedError('MOUNT_FAILED', `Mountpunkt ${mountpoint} erscheint nach dem Einhängen nicht in /proc/mounts.`);

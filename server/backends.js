@@ -19,7 +19,7 @@ export function createBackends({
   readProcMounts = procMountsReader(env) ?? readSystemProcMounts
 }) {
   const mountsBase = path.join(home, 'mnt');
-  const mounts = createMounts({ base: mountsBase, readProcMounts });
+  const mounts = createMounts({ base: mountsBase, readProcMounts, run });
   const smb = createSmb({
     base: mountsBase,
     mountRoot: env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${uid}`,

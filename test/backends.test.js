@@ -68,4 +68,24 @@ describe('createBackends', () => {
     assert.equal(entry.mountpoint, '/run/ssm-cifs/mnt/4711/srv/daten');
     assert.deepEqual(calls, [['sudo', '-n', DEFAULT_CIFS_HELPER, 'mount', 'srv', 'daten']]);
   });
+
+  it('reicht run auch an das SSH-Backend durch', async () => {
+    const home = tmpHome();
+    let mounted = false;
+    const calls = [];
+    const { mounts } = createBackends({
+      home,
+      env: { SSM_SMB_PROBE: '0' },
+      uid: 1,
+      run: async (cmd, args) => {
+        calls.push([cmd, ...args.slice(0, 2)]);
+        mounted = true;
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      readProcMounts: () => (mounted ? SSHFS(home) : '')
+    });
+    const entry = await mounts.mount('nas');
+    assert.equal(entry.mountpoint, path.join(home, 'mnt', 'nas'));
+    assert.deepEqual(calls, [['sshfs', 'nas:/', path.join(home, 'mnt', 'nas')]]);
+  });
 });
