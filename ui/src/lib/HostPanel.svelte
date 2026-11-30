@@ -1,5 +1,5 @@
 <script>
-  import { endpointLabel, targetMenuItems } from './viewModel.js';
+  import { favoriteAction, persistAction } from './viewModel.js';
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
@@ -25,10 +25,6 @@
   } = $props();
 
   const target = $derived(mountTarget(host));
-
-  function hostMenu(event) {
-    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts)));
-  }
 </script>
 
 {#if target.kind === KIND.SMB_SERVER}
@@ -50,20 +46,16 @@
   <div class="panel">
     <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <h2 oncontextmenu={hostMenu}>
-      <StatusDot mounted={host.mounted} size="lg" />
+    <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
+      <StatusDot mounted={target.mounted} size="lg" />
       {target.label}
-      <FavoriteToggle on={host.pinned} label={target.label} onToggle={() => actions.run(host.alias, 'pin', { pinned: !host.pinned })} />
-      <PersistToggle
-        on={host.persistent}
-        label={target.label}
-        onToggle={() => actions.run(host.alias, 'persist', { persistent: !host.persistent, mounted: host.mounted })}
-      />
+      <FavoriteToggle on={target.favorite} label={target.label} onToggle={() => actions.runAt(target, ...favoriteAction(target))} />
+      <PersistToggle on={target.persistent} label={target.label} onToggle={() => actions.runAt(target, ...persistAction(target))} />
     </h2>
-    <p class="endpoint">{endpointLabel(host)}</p>
+    <p class="endpoint">{target.endpoint}</p>
     <MountLocation {target} />
     <div class="actions">
-      <HostActions {host} {actions} {buttonStyle} />
+      <HostActions {target} {actions} {buttonStyle} />
     </div>
     {#if target.kind !== KIND.SMB_SHARE}
       <section class="favorites">

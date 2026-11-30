@@ -1,10 +1,12 @@
-import { aliasKey, entryFromAlias, failureApplies, folderErrorApplies, needsLogin, loginErrorText, parseSmbAlias } from './viewModel.js';
+import { aliasKey, entryFromAlias, failureApplies, folderErrorApplies, needsLogin, loginErrorText, parseSmbAlias, targetMenuItems } from './viewModel.js';
 import { KIND, kindOf } from './mountTarget.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
 
 // Bei diesen Aktionen meint path »/« den ganzen Host; beim Öffnen und bei Favoriten ist »/« ein echter Ordner.
 const WHOLE_HOST_ACTIONS = new Set(['mount', 'unmount', 'lazyUnmount', 'persist']);
+
+const withPath = (path, opts = {}) => (path ? { ...opts, path } : opts);
 
 function withoutRootPath(action, opts) {
   if (opts.path !== '/' || !WHOLE_HOST_ACTIONS.has(action)) return opts;
@@ -13,8 +15,8 @@ function withoutRootPath(action, opts) {
 }
 
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
-// `findHost(alias)` liefert den aktuellen Eintrag (Host oder Freigabe); daran misst sich, ob ein
-// fehlgeschlagenes Aushängen noch gilt.
+// `findHost(alias)` liefert den aktuellen Eintrag (Host, Freigabe oder Server); daran misst sich, ob ein
+// fehlgeschlagenes Aushängen noch gilt, und »Passwort…« holt sich dort Benutzer und Domain.
 export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost } = {}) {
   const states = $state({});
 
@@ -76,10 +78,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
 
   function call(alias, action, opts) {
     if (action === 'pin') return api.setPinned(entryFromAlias(alias), opts.pinned);
-    if (action === 'persist') {
-      const entry = opts.path ? { kind: 'ssh', alias, path: opts.path } : entryFromAlias(alias);
-      return api.setPersistent(entry, opts.persistent);
-    }
+    if (action === 'persist') return api.setPersistent(entryFromAlias(alias, opts.path), opts.persistent);
     const smb = parseSmbAlias(alias);
     if (smb) return callSmb(smb, action, opts);
     switch (action) {
@@ -108,7 +107,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
 
     // Passwort-Aktion: Dialog öffnen, kein API-Aufruf, kein busy-Zustand.
     if (action === 'password') {
-      const h = opts.host;
+      const h = findHost?.(alias);
       if (!h) return;
       const base = { mode: 'store', hasPassword: h.hasPassword ?? false };
       if (kindOf(h) === KIND.SMB_SERVER) {
@@ -132,7 +131,7 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       }
       await refresh();
       states[key] = { ...EMPTY, note };
-      if (opts.persistent && !opts.mounted) await run(alias, 'mount', { persistent: true, carryNote: note, ...(opts.path ? { path: opts.path } : {}) });
+      if (opts.persistent && !opts.mounted) await run(alias, 'mount', withPath(opts.path, { persistent: true, carryNote: note }));
       return;
     }
 
@@ -158,15 +157,9 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
       if (action === 'code') onCodeOpenFailed?.();
       if (action === 'mount' && needsLogin(err)) {
         // Anmeldung fehlt: Dialog öffnen statt Fehlerkasten; kein Neuladen nötig.
-        const smb = parseSmbAlias(alias);
         states[key] = { ...EMPTY, note: opts.carryNote ?? '' };
-        const errorMsg = loginErrorText(err);
-        const base = { mode: 'auth', error: errorMsg, ...(opts.persistent ? { persistent: true } : {}) };
-        if (smb) {
-          onLogin?.({ ...base, kind: 'smb', host: smb.host, share: smb.share });
-        } else {
-          onLogin?.({ ...base, kind: 'ssh', alias, ...(opts.path ? { path: opts.path } : {}) });
-        }
+        const base = { mode: 'auth', error: loginErrorText(err), ...(opts.persistent ? { persistent: true } : {}) };
+        onLogin?.({ ...base, ...entryFromAlias(alias, opts.path) });
         return;
       }
       // Bei einem Ordner merkt sich der Zustand den Pfad: »Erneut versuchen« und »Trotzdem lösen« treffen dann den Ordner.
@@ -185,10 +178,15 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     states[key] = { ...states[key], busy: false };
   }
 
-  // Führt eine Aktion mit einem vollständigen Host-Objekt aus; übergibt host immer als opts.
-  function runFor(host, action, opts = {}) {
-    return run(host.alias, action, { ...opts, host });
+  // Führt eine Aktion am Ziel aus: sein Alias plus sein roher Pfad (»/« bildet run je nach Aktion ab).
+  function runAt(target, action, opts = {}) {
+    return run(target.alias, action, withPath(target.path, opts));
   }
 
-  return { stateFor, visibleError, discardStale, run, runFor };
+  // Kontextmenü eines Ziels; jede Aktion läuft über runAt. `extra`: weitere Menüpunkte.
+  function menuFor(target, extra = []) {
+    return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra });
+  }
+
+  return { stateFor, visibleError, discardStale, run, runAt, menuFor };
 }

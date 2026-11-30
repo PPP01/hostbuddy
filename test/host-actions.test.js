@@ -59,19 +59,25 @@ describe('createHostActions', () => {
   it('password-Aktion ruft onLogin mit mode store und macht keinen API-Aufruf', async () => {
     const api = makeApi();
     const logins = [];
-    const ha = createHostActions(api, () => Promise.resolve(), { onLogin: (req) => logins.push(req) });
-
     const smbServerHost = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', user: 'max', domain: 'WORK', hasPassword: true };
-    await ha.runFor(smbServerHost, 'password');
+    const sshHost = { alias: 'meinserver', hasPassword: false };
+    const hosts = [smbServerHost, sshHost];
+    const findHost = (alias) => hosts.find((h) => h.alias === alias);
+    const ha = createHostActions(api, () => Promise.resolve(), { onLogin: (req) => logins.push(req), findHost });
+
+    await ha.runAt(mountTarget(smbServerHost), 'password');
     assert.equal(api.calls.length, 0, 'Kein API-Aufruf bei password-Aktion');
     assert.equal(logins.length, 1);
     assert.deepEqual(logins[0], { kind: 'smb', mode: 'store', host: 'nas', user: 'max', domain: 'WORK', hasPassword: true });
 
-    const sshHost = { alias: 'meinserver', hasPassword: false };
-    await ha.runFor(sshHost, 'password');
+    await ha.runAt(mountTarget(sshHost), 'password');
     assert.equal(api.calls.length, 0, 'Noch immer kein API-Aufruf');
     assert.equal(logins.length, 2);
     assert.deepEqual(logins[1], { kind: 'ssh', mode: 'store', alias: 'meinserver', hasPassword: false });
+
+    // Ohne bekannten Eintrag kein Dialog.
+    await ha.run('unbekannt', 'password');
+    assert.equal(logins.length, 2);
   });
 
   it('SSH mount mit AUTH_REQUIRED ruft onLogin mit mode auth', async () => {
@@ -264,6 +270,51 @@ describe('createHostActions mit path (Teilmounts)', () => {
       { fn: 'unmount', alias: 'fhem', lazy: false, path: undefined },
       { fn: 'setPersistent', entry: { kind: 'ssh', alias: 'fhem' }, persistent: true },
       { fn: 'open', alias: 'fhem', kind: 'remote', opts: { path: '/', mode: undefined } }
+    ]);
+  });
+
+  it('runAt führt die Aktion am Target aus: Alias plus roher Pfad', async () => {
+    const api = makePathApi();
+    api.setFavorite = (alias, path, favorite) => { api.calls.push({ fn: 'setFavorite', alias, path, favorite }); return Promise.resolve({}); };
+    api.smbMount = (host, share) => { api.calls.push({ fn: 'smbMount', host, share }); return Promise.resolve({}); };
+    const ha = createHostActions(api, () => Promise.resolve());
+    const fhem = { alias: 'fhem', mounted: true, favorites: ['/'], mounts: [] };
+    await ha.runAt(mountTarget(fhem, '/opt/fhem'), 'mount');
+    await ha.runAt(mountTarget(fhem), 'unmount');
+    await ha.runAt(mountTarget(fhem, '/'), 'unmount');
+    await ha.runAt(mountTarget(fhem, '/'), 'remote');
+    await ha.runAt(mountTarget(fhem, '/'), 'favorite', { favorite: false });
+    await ha.runAt(mountTarget(fhem, '/opt/fhem'), 'persist', { persistent: false, mounted: false });
+    await ha.runAt(mountTarget({ kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false }), 'mount');
+    assert.deepEqual(api.calls, [
+      { fn: 'mount', alias: 'fhem', creds: undefined, path: '/opt/fhem' },
+      { fn: 'unmount', alias: 'fhem', lazy: false, path: undefined },
+      { fn: 'unmount', alias: 'fhem', lazy: false, path: undefined },
+      { fn: 'open', alias: 'fhem', kind: 'remote', opts: { path: '/', mode: undefined } },
+      { fn: 'setFavorite', alias: 'fhem', path: '/', favorite: false },
+      { fn: 'setPersistent', entry: { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, persistent: false },
+      { fn: 'smbMount', host: 'nas', share: 'Filme' }
+    ]);
+  });
+
+  it('menuFor: Kontextmenü eines Ziels, jede Aktion läuft über runAt', async () => {
+    const api = makePathApi();
+    api.setFavorite = (alias, path, favorite) => { api.calls.push({ fn: 'setFavorite', alias, path, favorite }); return Promise.resolve({}); };
+    const ha = createHostActions(api, () => Promise.resolve());
+    const fhem = { alias: 'fhem', mounted: false, favorites: ['/srv'], mounts: [], persistentPaths: [] };
+    const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
+    const items = ha.menuFor(mountTarget(fhem, '/srv'), extra);
+    assert.deepEqual(items.map((i) => i.label), [
+      'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
+    ]);
+    await items[2].onSelect();
+    await items[3].onSelect();
+    assert.deepEqual(api.calls, [
+      { fn: 'mount', alias: 'fhem', creds: undefined, path: '/srv' },
+      { fn: 'setFavorite', alias: 'fhem', path: '/srv', favorite: false }
+    ]);
+    assert.deepEqual(ha.menuFor(mountTarget(fhem)).map((i) => i.label), [
+      'Remote', 'Terminal', 'Einhängen', 'Passwort…', '★ Als Favorit setzen', '⚓ Dauerhaft einhängen'
     ]);
   });
 

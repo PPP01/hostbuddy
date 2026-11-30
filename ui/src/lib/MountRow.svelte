@@ -1,5 +1,5 @@
 <script>
-  import { targetMenuItems } from './viewModel.js';
+  import { persistAction } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
@@ -7,13 +7,11 @@
   import StatusDot from './parts/StatusDot.svelte';
   import MountLocation from './parts/MountLocation.svelte';
 
-  // Eine Zeile für Favoriten-Ordner (path = roher Favoritenpfad, auch »/«) und SMB-Freigaben (ohne path).
-  // host ist das Objekt, aus dem target stammt; favorite: { on, removeOnly, onToggle }.
+  // Eine Zeile für Favoriten-Ordner (auch »/«) und SMB-Freigaben; Aktionen laufen am target.
+  // favorite: { on, removeOnly, onToggle }.
   let {
     target,
-    host,
     actions,
-    path,
     label = target.label,
     buttonStyle = 'both',
     disabled = false,
@@ -21,31 +19,21 @@
     mono = false
   } = $props();
 
-  const folder = $derived(path !== undefined);
-
-  // Der rohe Pfad geht unverändert an actions.run.
-  function run(key, opts = {}) {
-    return actions.run(host.alias, key, folder ? { ...opts, path } : opts);
-  }
-
-  function menu(event) {
-    openContextMenu(event, targetMenuItems(target, run));
-  }
 </script>
 
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<li class="row" oncontextmenu={menu}>
+<li class="row" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
   <FavoriteToggle on={favorite.on} {label} {disabled} removeOnly={favorite.removeOnly} onToggle={favorite.onToggle} />
   <PersistToggle
     on={target.persistent}
     {label}
     {disabled}
-    onToggle={() => run('persist', { persistent: !target.persistent, mounted: target.mounted })}
+    onToggle={() => actions.runAt(target, ...persistAction(target))}
   />
   <StatusDot mounted={target.mounted} />
   {#if mono}<code class="name">{label}</code>{:else}<span class="name">{label}</span>{/if}
-  <HostActions {host} {actions} {path} {buttonStyle} {disabled} detail={label} />
+  <HostActions {target} {actions} {buttonStyle} {disabled} detail={label} />
   <MountLocation {target} />
 </li>
 

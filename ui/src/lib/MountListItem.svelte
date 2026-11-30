@@ -1,36 +1,27 @@
 <script>
-  import { ACTIONS, targetMenuItems } from './viewModel.js';
+  import { ACTIONS } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
   import StatusDot from './parts/StatusDot.svelte';
   import PersistMark from './parts/PersistMark.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
-  // Seitenleistenzeile der Spaltenansicht für alle Arten. host ist das Objekt, aus dem target stammt (»Passwort…«
-  // braucht den ganzen Eintrag); eine Teilmount-Zeile führt ihre Aktionen mit target.path aus.
-  // handle: Ziehgriff der sortierbaren Zone; menuExtra: weitere Menüpunkte (Verlauf).
-  let { target, host, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
+  // Seitenleistenzeile der Spaltenansicht für alle Arten; Aktionen laufen am target (eine Teilmount-Zeile mit
+  // target.path). handle: Ziehgriff der sortierbaren Zone; menuExtra: weitere Menüpunkte (Verlauf).
+  let { target, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
   const error = $derived(actions.visibleError(target));
 
-  function run(key, opts = {}) {
-    return actions.runFor(host, key, target.path === undefined ? opts : { ...opts, path: target.path });
-  }
-
   function toggle() {
     onSelect(target.alias);
-    run(target.toggle);
-  }
-
-  function menu(event) {
-    openContextMenu(event, targetMenuItems(target, run, { extra: menuExtra }));
+    actions.runAt(target, target.toggle);
   }
 </script>
 
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="item" class:selected oncontextmenu={menu}>
+<div class="item" class:selected oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}>
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(target.alias)}>
     <StatusDot mounted={target.mounted} />

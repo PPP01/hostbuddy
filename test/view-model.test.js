@@ -51,6 +51,8 @@ import {
   TABS,
   initialTab,
   targetMenuItems,
+  favoriteAction,
+  persistAction,
   rowTarget
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
@@ -512,6 +514,8 @@ describe('Favoriten, Verlauf und Filter in der Ansicht', () => {
     assert.equal(entryAlias({ kind: 'smb', host: 'nas', share: 'Filme' }), 'nas/Filme');
     assert.deepEqual(entryFromAlias('nas/Filme'), { kind: 'smb', host: 'nas', share: 'Filme' });
     assert.deepEqual(entryFromAlias('docker1'), { kind: 'ssh', alias: 'docker1' });
+    assert.deepEqual(entryFromAlias('docker1', '/etc'), { kind: 'ssh', alias: 'docker1', path: '/etc' });
+    assert.deepEqual(entryFromAlias('nas/Filme', '/x'), { kind: 'smb', host: 'nas', share: 'Filme' });
   });
 
   it('withPinnedShares ordnet Freigaben dem Server zu', () => {
@@ -700,6 +704,21 @@ describe('targetMenuItems', () => {
     assert.deepEqual(calls, [['pin', { pinned: false }]]);
     const notLoaded = smbShareHost({ host: 'nas' }, 'Musik');
     assert.deepEqual(labels(targetMenuItems(mountTarget(notLoaded), () => {})), ['Einhängen', '★ Als Favorit setzen', '⚓ Dauerhaft einhängen']);
+  });
+
+  it('favoriteAction und persistAction: Stern und Anker je Art', () => {
+    const fhem = { alias: 'fhem', mounted: true, pinned: true, persistent: false, favorites: ['/srv'], mounts: [], persistentPaths: ['/srv'] };
+    assert.deepEqual(favoriteAction(mountTarget(fhem)), ['pin', { pinned: false }]);
+    assert.deepEqual(favoriteAction(mountTarget(fhem, '/srv')), ['favorite', { favorite: false }]);
+    assert.deepEqual(favoriteAction(mountTarget(fhem, '/etc')), ['favorite', { favorite: true }]);
+    assert.deepEqual(favoriteAction(mountTarget(fhem, '/')), ['favorite', { favorite: true }]);
+    assert.deepEqual(persistAction(mountTarget(fhem)), ['persist', { persistent: true, mounted: true }]);
+    assert.deepEqual(persistAction(mountTarget(fhem, '/srv')), ['persist', { persistent: false, mounted: false }]);
+    const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: true };
+    assert.equal(favoriteAction(mountTarget(server)), null);
+    assert.equal(persistAction(mountTarget(server)), null);
+    const share = smbShareHost({ host: 'nas', favorites: [] }, 'Filme');
+    assert.deepEqual(favoriteAction(mountTarget(share)), ['pin', { pinned: true }]);
   });
 
   it('SMB-Server: nur Passwort, weder Stern noch Anker', () => {

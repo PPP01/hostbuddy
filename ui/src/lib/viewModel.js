@@ -68,21 +68,28 @@ export function actionMenuItems(keys, run) {
   return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
 }
 
-const starItem = (on, onSelect) => ({ label: on ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect });
+// Stern eines Ziels als [Aktion, Optionen]: ein Ordner (Baum, Ordner-Favorit, Teilmount in »Eingehängt«)
+// schaltet seinen Ordner-Favoriten, ein Eintrag heftet sich an (`pin`); ohne Stern null.
+export function favoriteAction(target) {
+  if (target.kind === KIND.SSH_FOLDER) return ['favorite', { favorite: !target.favorite }];
+  return target.canPin ? ['pin', { pinned: !target.favorite }] : null;
+}
+
+// Anker eines Ziels als [Aktion, Optionen]; ohne Anker null.
+export function persistAction(target) {
+  return target.canPersist ? ['persist', { persistent: !target.persistent, mounted: target.mounted }] : null;
+}
 
 // Kontextmenü eines Ziels: seine Aktionen, der Stern und der Anker, danach `extra` (z. B. »Aus Verlauf
-// entfernen«). Ein Ordner (Baum, Ordner-Favorit, Teilmount in »Eingehängt«) setzt mit dem Stern seinen
-// Ordner-Favoriten, ein Eintrag heftet sich an (`pin`). `run(key, opts?)` führt die Aktion für das Ziel aus.
+// entfernen«). `run(key, opts?)` führt die Aktion für das Ziel aus.
 export function targetMenuItems(target, run, { extra = [] } = {}) {
-  let star = null;
-  if (target.kind === KIND.SSH_FOLDER) star = starItem(target.favorite, () => run('favorite', { favorite: !target.favorite }));
-  else if (target.canPin) star = starItem(target.favorite, () => run('pin', { pinned: !target.favorite }));
-  const anchor = target.canPersist
-    ? {
-        label: target.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen',
-        onSelect: () => run('persist', { persistent: !target.persistent, mounted: target.mounted })
-      }
-    : null;
+  const fav = favoriteAction(target);
+  const star = fav && { label: target.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen', onSelect: () => run(...fav) };
+  const persist = persistAction(target);
+  const anchor = persist && {
+    label: target.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen',
+    onSelect: () => run(...persist)
+  };
   return [...actionMenuItems(target.actions, run), star, anchor, ...extra].filter(Boolean);
 }
 
@@ -358,9 +365,11 @@ export function entryAlias(entry) {
   return entry.kind === 'smb' ? smbAlias(entry.host, entry.share) : entry.alias;
 }
 
-export function entryFromAlias(alias) {
+// Eintrag zu einem Alias; `path` (nur SSH) macht daraus den Eintrag eines Ordners.
+export function entryFromAlias(alias, path) {
   const smb = parseSmbAlias(alias);
-  return smb ? { kind: 'smb', host: smb.host, share: smb.share } : { kind: 'ssh', alias };
+  if (smb) return { kind: 'smb', host: smb.host, share: smb.share };
+  return path ? { kind: 'ssh', alias, path } : { kind: 'ssh', alias };
 }
 
 // Ergänzt je SMB-Server `favorites` aus den angehefteten SMB-Einträgen (in Reihenfolge von `pinned`)

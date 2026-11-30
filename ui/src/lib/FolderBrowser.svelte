@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { targetMenuItems } from './viewModel.js';
+  import { favoriteAction } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionBar from './parts/ActionBar.svelte';
@@ -62,13 +62,7 @@
     }
   }
 
-  function toggleFavorite(folder) {
-    actions.run(host.alias, 'favorite', { path: folder.path, favorite: !folder.favorite });
-  }
-
-  function menu(event, folder) {
-    openContextMenu(event, targetMenuItems(folder, (key, opts) => actions.run(host.alias, key, { ...opts, path: folder.path })));
-  }
+  const menu = (event, folder) => openContextMenu(event, actions.menuFor(folder));
 </script>
 
 {#snippet level(path)}
@@ -106,12 +100,12 @@
               <ActionBar
                 keys={[folder.toggle]}
                 {disabled}
-                busy={actions.stateFor(host.alias).busy}
+                busy={actions.stateFor(folder.alias).busy}
                 detail={dir.path}
                 {buttonStyle}
-                onRun={(key) => actions.run(host.alias, key, { path: dir.path })}
+                onRun={(key) => actions.runAt(folder, key)}
               />
-              <FavoriteToggle on={folder.favorite} label={dir.path} {disabled} onToggle={() => toggleFavorite(folder)} />
+              <FavoriteToggle on={folder.favorite} label={dir.path} {disabled} onToggle={() => actions.runAt(folder, ...favoriteAction(folder))} />
               <button
                 type="button"
                 class="more"

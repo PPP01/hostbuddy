@@ -28,7 +28,7 @@
   let browserOpen = $state(false);
   let sharesOpen = $state(false);
 
-  const line = $derived({ target, host, actions, buttonStyle, handle, menuExtra });
+  const line = $derived({ target, actions, buttonStyle, handle, menuExtra });
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 </script>
 

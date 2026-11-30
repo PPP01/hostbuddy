@@ -95,13 +95,12 @@
   }
 </script>
 
-{#snippet item(host, target, handle, menuExtra)}
+{#snippet item(target, handle, menuExtra)}
   <MountListItem
     {target}
-    {host}
     {handle}
     {menuExtra}
-    selected={sameAlias(host.alias, selectedAlias)}
+    selected={sameAlias(target.alias, selectedAlias)}
     {actions}
     onSelect={select}
   />
@@ -110,11 +109,11 @@
 <div class="columns" class:dragging bind:this={containerEl}>
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
-      {#snippet mountedRow(host, target)}
-        {@render item(host, target)}
+      {#snippet mountedRow(_host, target)}
+        {@render item(target)}
       {/snippet}
       {#snippet row(host, handle, menuExtra)}
-        {@render item(host, mountTarget(host), handle, menuExtra)}
+        {@render item(mountTarget(host), handle, menuExtra)}
       {/snippet}
     </TabbedList>
   </div>

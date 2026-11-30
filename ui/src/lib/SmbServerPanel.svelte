@@ -1,6 +1,6 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { endpointLabel, targetMenuItems, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { favoriteAction, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
@@ -56,10 +56,6 @@
     return onLoad?.(server);
   }
 
-  function serverMenu(event) {
-    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts)));
-  }
-
   function toggleBrowser() {
     browserOpen = !browserOpen;
     if (browserOpen && !sharesKnown) reload();
@@ -67,26 +63,26 @@
 </script>
 
 {#snippet shareRow(row)}
+  {@const share = mountTarget(row.host)}
   <MountRow
-    target={mountTarget(row.host)}
-    host={row.host}
+    target={share}
     {actions}
     label={row.name}
     {buttonStyle}
     {disabled}
-    favorite={{ on: row.favorite, onToggle: () => actions.run(row.host.alias, 'pin', { pinned: !row.favorite }) }}
+    favorite={{ on: row.favorite, onToggle: () => actions.runAt(share, ...favoriteAction(share)) }}
   />
 {/snippet}
 
 <div class="panel">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <h2 oncontextmenu={serverMenu}>
-    <StatusDot mounted={host.mounted} size="lg" />
+  <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
+    <StatusDot mounted={target.mounted} size="lg" />
     <SmbIcon decorative />
     {target.label}
-    <span class="server-actions"><HostActions {host} {actions} {buttonStyle} /></span>
+    <span class="server-actions"><HostActions {target} {actions} {buttonStyle} /></span>
   </h2>
-  <p class="endpoint">{endpointLabel(host)}</p>
+  <p class="endpoint">{target.endpoint}</p>
   {#if editMode}
     <div class="tools">
       <button

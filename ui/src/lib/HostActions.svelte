@@ -1,24 +1,23 @@
 <script>
-  import { mountTarget } from './mountTarget.js';
   import ActionBar from './parts/ActionBar.svelte';
 
-  // path: roher Ordnerpfad eines SSH-Hosts (Favoriten-Zeile), sonst der Eintrag selbst.
-  let { host, actions, path, buttonStyle = 'both', detail = '', disabled = false } = $props();
+  // Knöpfe, Hinweis und Fehler eines Ziels (Eintrag oder Ordner, auch »/«).
+  let { target, actions, buttonStyle = 'both', detail = '', disabled = false } = $props();
 
-  const target = $derived(mountTarget(host, path));
-  const opts = $derived(path === undefined ? {} : { path });
-  const st = $derived(actions.stateFor(host.alias));
+  const st = $derived(actions.stateFor(target.alias));
   const error = $derived(actions.visibleError(target));
   const errorText = $derived(
     error?.code === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : error?.text
   );
+  // »Erneut versuchen« und »Trotzdem lösen« treffen den Ordner, dessen Aushängen fehlschlug, sonst den Host.
+  const retryOpts = $derived(st.failedPath ? { path: st.failedPath } : {});
 </script>
 
 <div class="host-actions">
-  <ActionBar keys={target.actions} busy={st.busy} {disabled} {detail} {buttonStyle} onRun={(key) => actions.runFor(host, key, opts)} />
+  <ActionBar keys={target.actions} busy={st.busy} {disabled} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
 
   <!-- Der Hinweis gehört dem Host, nicht den Ordnerzeilen darunter. -->
-  {#if st.note && path === undefined}
+  {#if st.note && target.path === undefined}
     <p class="note-warn">{st.note}</p>
   {/if}
 
@@ -27,11 +26,11 @@
       <span title={error.text}>{errorText}</span>
       {#if st.failedAction}
         <div class="retry">
-          <button type="button" class="btn" disabled={disabled || st.busy} onclick={() => actions.run(host.alias, 'unmount', st.failedPath ? { path: st.failedPath } : {})}>
+          <button type="button" class="btn" disabled={disabled || st.busy} onclick={() => actions.run(target.alias, 'unmount', retryOpts)}>
             ↻ Erneut versuchen
           </button>
           {#if error.code === 'BUSY' || error.code === 'TIMEOUT'}
-            <button type="button" class="btn danger" disabled={disabled || st.busy} onclick={() => actions.run(host.alias, 'lazyUnmount', st.failedPath ? { path: st.failedPath } : {})}>
+            <button type="button" class="btn danger" disabled={disabled || st.busy} onclick={() => actions.run(target.alias, 'lazyUnmount', retryOpts)}>
               Trotzdem lösen
             </button>
             <span class="hint">Der Ordner wird sofort getrennt, offene Dateien können Daten verlieren.</span>
