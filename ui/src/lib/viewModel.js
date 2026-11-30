@@ -97,6 +97,13 @@ export function targetMenuItems(target, run, { toggleFavorite, isFavorite, extra
   return [...actionMenuItems(keys, run), star, anchor, ...extra].filter(Boolean);
 }
 
+// Kontextmenü einer Zeile in Seitenleiste oder Liste: die Teilmount-Zeile hat das Ordnermenü (Stern = Ordner-
+// Favorit), jede andere Zeile das Menü ihres Eintrags plus `extra` (z. B. »Aus Verlauf entfernen«).
+export function rowMenuItems(target, run, extra = []) {
+  if (target.kind !== KIND.SSH_FOLDER) return targetMenuItems(target, run, { extra });
+  return targetMenuItems(target, run, { toggleFavorite: () => run('favorite', { favorite: !target.favorite }) });
+}
+
 export function mountedHosts(groups) {
   const seen = new Set();
   const result = [];
@@ -353,6 +360,13 @@ export function mountedItems(groups, smbData, mode) {
   }
   const label = (h) => mountTarget(h).label;
   return result.sort((a, b) => label(a).localeCompare(label(b), 'de'));
+}
+
+// Woraus eine Zeile aus »Eingehängt« ihr Ziel bildet (mountTarget(host, path)): eine Teilmount-Zeile steht für den
+// Ordner `path` ihres echten Hosts – mit dessen Zustand, auch einem Ganz-Host-Mount –, jede andere für sich selbst.
+export function rowSource(groups, row) {
+  const host = kindOf(row) === KIND.SSH_FOLDER ? findHostInGroups(groups, row.alias) : undefined;
+  return host ? { host, path: row.path } : { host: row, path: undefined };
 }
 
 export function findEntry(groups, entries, alias) {

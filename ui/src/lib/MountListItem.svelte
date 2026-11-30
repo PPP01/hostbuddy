@@ -1,53 +1,57 @@
 <script>
-  import { ACTIONS, targetMenuItems } from './viewModel.js';
-  import { KIND, mountTarget } from './mountTarget.js';
+  import { ACTIONS, rowMenuItems } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import SmbIcon from './SmbIcon.svelte';
   import StatusDot from './parts/StatusDot.svelte';
   import PersistMark from './parts/PersistMark.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
-  let { host, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
+  // Seitenleistenzeile der Spaltenansicht für alle Arten. host ist das Objekt, aus dem target stammt (»Passwort…«
+  // braucht den ganzen Eintrag); eine Teilmount-Zeile führt ihre Aktionen mit target.path aus.
+  // handle: Ziehgriff der sortierbaren Zone; menuExtra: weitere Menüpunkte (Verlauf).
+  let { target, host, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
 
-  const target = $derived(mountTarget(host));
-  const smbServer = $derived(target.kind === KIND.SMB_SERVER);
-  const st = $derived(actions.stateFor(host.alias));
+  const st = $derived(actions.stateFor(target.alias));
   const error = $derived(actions.visibleError(target));
-  const toggleAction = $derived(host.mounted ? 'unmount' : 'mount');
-  const toggleDef = $derived(ACTIONS[toggleAction]);
+  // Ein-/Aushängen, wo die Art es kennt (der SMB-Server nicht).
+  const toggleKey = $derived(target.actions.find((key) => key === 'mount' || key === 'unmount'));
 
-  function toggle() {
-    onSelect(host.alias);
-    actions.run(host.alias, toggleAction);
+  function run(key, opts = {}) {
+    return actions.runFor(host, key, target.path === undefined ? opts : { ...opts, path: target.path });
   }
 
-  function hostMenu(event) {
-    openContextMenu(event, targetMenuItems(target, (key, opts) => actions.runFor(host, key, opts), { extra: menuExtra }));
+  function toggle() {
+    onSelect(target.alias);
+    run(toggleKey);
+  }
+
+  function menu(event) {
+    openContextMenu(event, rowMenuItems(target, run, menuExtra));
   }
 </script>
 
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="item" class:selected oncontextmenu={hostMenu}>
+<div class="item" class:selected oncontextmenu={menu}>
   {@render handle?.()}
-  <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(host.alias)}>
-    <StatusDot mounted={host.mounted} />
+  <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(target.alias)}>
+    <StatusDot mounted={target.mounted} />
     {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{target.label}</span>
-    {#if host.persistent}<PersistMark />{/if}
+    {#if target.persistent}<PersistMark />{/if}
     <ErrorMark text={error?.text} />
   </button>
-  {#if !smbServer}
-  <button
-    type="button"
-    class="toggle"
-    title={`${target.label}: ${toggleDef.title}`}
-    aria-label={`${target.label}: ${toggleDef.title}`}
-    disabled={st.busy}
-    onclick={toggle}
-  >
-    <span aria-hidden="true">{toggleDef.icon}</span>
-  </button>
+  {#if toggleKey}
+    <button
+      type="button"
+      class="toggle"
+      title={`${target.label}: ${ACTIONS[toggleKey].title}`}
+      aria-label={`${target.label}: ${ACTIONS[toggleKey].title}`}
+      disabled={st.busy}
+      onclick={toggle}
+    >
+      <span aria-hidden="true">{ACTIONS[toggleKey].icon}</span>
+    </button>
   {/if}
 </div>
 

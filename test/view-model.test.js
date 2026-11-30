@@ -51,7 +51,9 @@ import {
   reorderPinned,
   TABS,
   initialTab,
-  targetMenuItems
+  targetMenuItems,
+  rowMenuItems,
+  rowSource
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -716,5 +718,31 @@ describe('targetMenuItems', () => {
     const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
     assert.deepEqual(labels(targetMenuItems(mountTarget(server), () => {})), ['Passwort…']);
     assert.deepEqual(labels(targetMenuItems(mountTarget(server), () => {}, { extra })), ['Passwort…', 'Aus Verlauf entfernen']);
+  });
+
+  it('rowMenuItems: Teilmount mit Ordnermenü und Ordner-Stern, sonst Eintragsmenü plus extra', () => {
+    const host = { alias: 'fhem', mounted: false, favorites: ['/opt/a'], mounts: [{ path: '/opt/a', mountpoint: '/m/x' }] };
+    const { calls, run } = recorder();
+    const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
+    const folder = rowMenuItems(mountTarget(host, '/opt/a'), run, extra);
+    assert.deepEqual(labels(folder), ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', '⚓ Dauerhaft einhängen']);
+    folder[5].onSelect();
+    assert.deepEqual(calls, [['favorite', { favorite: false }]]);
+    assert.deepEqual(labels(rowMenuItems(mountTarget(host), run, extra)), [
+      'Remote', 'Terminal', 'Einhängen', 'Passwort…', '★ Als Favorit setzen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
+    ]);
+  });
+
+  it('rowSource: Teilmount-Zeile steht für den Ordner ihres echten Hosts, alles andere für sich selbst', () => {
+    const fhem = { alias: 'fhem', mounted: true, mountpoint: '/m/fhem', mounts: [{ path: '/opt/a', mountpoint: '/m/x' }], persistentPaths: [] };
+    const g = [{ name: '', hosts: [fhem] }];
+    const [whole, row] = mountedItems(g, [], 'compact');
+    assert.deepEqual(rowSource(g, whole), { host: fhem, path: undefined });
+    assert.deepEqual(rowSource(g, row), { host: fhem, path: '/opt/a' });
+    const target = mountTarget(fhem, '/opt/a');
+    assert.equal(target.label, mountTarget(row).label);
+    assert.equal(target.covered, true, 'Ganz-Host-Mount zählt');
+    // Unbekannter Host: die Zeile bleibt ihr eigenes Ziel.
+    assert.deepEqual(rowSource([], row), { host: row, path: undefined });
   });
 });

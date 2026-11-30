@@ -1,9 +1,8 @@
 <script>
-  import { findEntry, sameAlias, smbEntries } from './viewModel.js';
-  import { KIND, kindOf } from './mountTarget.js';
+  import { findEntry, rowSource, sameAlias, smbEntries } from './viewModel.js';
+  import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
-  import HostListItem from './HostListItem.svelte';
-  import FolderMountItem from './FolderMountItem.svelte';
+  import MountListItem from './MountListItem.svelte';
   import HostPanel from './HostPanel.svelte';
 
   let {
@@ -96,30 +95,27 @@
   }
 </script>
 
+{#snippet item(host, path, handle, menuExtra)}
+  <MountListItem
+    target={mountTarget(host, path)}
+    {host}
+    {handle}
+    {menuExtra}
+    selected={sameAlias(host.alias, selectedAlias)}
+    {actions}
+    onSelect={select}
+  />
+{/snippet}
+
 <div class="columns" class:dragging bind:this={containerEl}>
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
-      {#snippet mountedRow(host)}
-        {#if kindOf(host) === KIND.SSH_FOLDER}
-          <FolderMountItem {host} selected={sameAlias(host.alias, selectedAlias)} {actions} onSelect={select} />
-        {:else}
-          <HostListItem
-            {host}
-            selected={sameAlias(host.alias, selectedAlias)}
-            {actions}
-            onSelect={select}
-          />
-        {/if}
+      {#snippet mountedRow(row)}
+        {@const source = rowSource(view.groups, row)}
+        {@render item(source.host, source.path)}
       {/snippet}
       {#snippet row(host, handle, menuExtra)}
-        <HostListItem
-          {host}
-          {handle}
-          {menuExtra}
-          selected={sameAlias(host.alias, selectedAlias)}
-          {actions}
-          onSelect={select}
-        />
+        {@render item(host, undefined, handle, menuExtra)}
       {/snippet}
     </TabbedList>
   </div>
