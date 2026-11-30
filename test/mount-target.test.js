@@ -35,7 +35,7 @@ describe('KIND und kindOf', () => {
   });
 });
 
-describe('actions je Art (Erwartungen aus hostActions/pathActions)', () => {
+describe('actions je Art', () => {
   it('SSH-Host', () => {
     assert.deepEqual(mountTarget({ mounted: true }).actions, ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
     assert.deepEqual(mountTarget({ mounted: false }).actions, ['remote', 'terminal', 'mount', 'password']);

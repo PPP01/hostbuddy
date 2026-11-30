@@ -31,22 +31,6 @@ export function sameAlias(a, b) {
   return aliasKey(a) === aliasKey(b);
 }
 
-export function hostActions(host) {
-  return mountTarget(host).actions;
-}
-
-// Zustand eines Ordners bei einem SSH-Host: eingehängt (eigener Teilmount), abgedeckt (Ganz-Host oder
-// Teilmount eines Vorfahren) und dauerhaft (Anker). »/« hat den Zustand des ganzen Hosts (siehe mountTarget).
-export function folderMountState(host, path) {
-  const t = mountTarget(host, path);
-  return {
-    mounted: t.mounted,
-    covered: t.covered,
-    persistent: t.persistent,
-    ...(t.mountLocation ? { mountpoint: t.mountLocation } : {})
-  };
-}
-
 // Ein fehlgeschlagenes Aushängen gilt nur, solange sein Mount (der Host oder der Ordner `failedPath`) noch besteht.
 export function failureApplies(host, st) {
   if (st.failedAction === '') return true;
@@ -64,7 +48,7 @@ export function orderedCodeModes(defaultMode) {
   return first ? [first, ...CODE_MODES.filter((m) => m !== first)] : [...CODE_MODES];
 }
 
-export function actionMenuItems(keys, run) {
+function actionMenuItems(keys, run) {
   return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
 }
 
@@ -93,7 +77,7 @@ export function targetMenuItems(target, run, { extra = [] } = {}) {
   return [...actionMenuItems(target.actions, run), star, anchor, ...extra].filter(Boolean);
 }
 
-export function mountedHosts(groups) {
+function mountedHosts(groups) {
   const seen = new Set();
   const result = [];
   for (const group of groups) {
@@ -260,7 +244,7 @@ export function smbEntries(smb) {
   });
 }
 
-function findSmbData(smbData, host) {
+export function findSmbData(smbData, host) {
   return (smbData ?? []).find((s) => s.host.toLowerCase() === String(host).toLowerCase());
 }
 
@@ -282,7 +266,7 @@ export function smbServerRows(serverHost, smbData, { browserOpen = false } = {})
   for (const [key, name] of names) {
     const share = shares.find((s) => s.name.toLowerCase() === key);
     const host = smbShareHost(data, name, share);
-    rows.push({ name, favorite: favoriteKeys.has(key), mounted: host.mounted, host, ...(share?.mountpoint ? { mountpoint: share.mountpoint } : {}) });
+    rows.push({ name, favorite: favoriteKeys.has(key), mounted: host.mounted, host });
   }
   const order = (r) => (r.favorite ? favorites.findIndex((f) => f.toLowerCase() === r.name.toLowerCase()) : Infinity);
   return rows.sort((a, b) => {

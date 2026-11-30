@@ -12,19 +12,15 @@ import {
   DEFAULT_SETTINGS,
   GENERIC_AUTH_MESSAGE,
   NARROW_QUERY,
-  actionMenuItems,
   aliasKey,
   effectiveView,
   endpointLabel,
   findHostInGroups,
-  hostActions,
   isFavoritePath,
   isKeyboardTriggered,
   loginErrorText,
-  mountedHosts,
   needsLogin,
   orderedCodeModes,
-  folderMountState,
   failureApplies,
   folderErrorApplies,
   resolveTheme,
@@ -91,9 +87,9 @@ describe('viewModel', () => {
     assert.equal(aliasKey('AlPha'), 'alpha');
   });
 
-  it('hostActions', () => {
-    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
-    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'terminal', 'mount', 'password']);
+  it('Host-Aktionen (mountTarget(...).actions)', () => {
+    assert.deepEqual(mountTarget({ mounted: true }).actions, ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+    assert.deepEqual(mountTarget({ mounted: false }).actions, ['remote', 'terminal', 'mount', 'password']);
   });
 
   it('ACTIONS', () => {
@@ -118,9 +114,10 @@ describe('viewModel', () => {
     assert.equal(CODE_MODES[0].label, 'Im ssh-mounter-Fenster ersetzen');
   });
 
-  it('actionMenuItems beschriftet und ruft run mit dem Schlüssel', () => {
+  it('Aktions-Menüpunkte beschriften und rufen run mit dem Schlüssel', () => {
     const calls = [];
-    const items = actionMenuItems(['code', 'terminal'], (k) => calls.push(k));
+    const target = { kind: 'ssh', actions: ['code', 'terminal'], canPin: false, canPersist: false };
+    const items = targetMenuItems(target, (k) => calls.push(k));
     assert.deepEqual(items.map((i) => i.label), ['Code', 'Terminal']);
     items[1].onSelect();
     assert.deepEqual(calls, ['terminal']);
@@ -133,26 +130,32 @@ describe('viewModel', () => {
     assert.equal(isFavoritePath({}, '/srv'), false);
   });
 
-  it('folderMountState unterscheidet eingehängt, abgedeckt und dauerhaft', () => {
+  // Ordnerzustand aus mountTarget, in der Form des früheren folderMountState.
+  const folderState = (host, path) => {
+    const t = mountTarget(host, path);
+    return { mounted: t.mounted, covered: t.covered, persistent: t.persistent, ...(t.mountLocation ? { mountpoint: t.mountLocation } : {}) };
+  };
+
+  it('Ordnerzustand unterscheidet eingehängt, abgedeckt und dauerhaft', () => {
     const host = {
       alias: 'fhem',
       mounted: false,
       mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
       persistentPaths: ['/opt/fhem']
     };
-    assert.deepEqual(folderMountState(host, '/opt/fhem'), {
+    assert.deepEqual(folderState(host, '/opt/fhem'), {
       mounted: true, covered: false, persistent: true, mountpoint: '/m/fhem.opt-fhem'
     });
-    assert.deepEqual(folderMountState(host, '/opt/fhem/conf'), { mounted: false, covered: true, persistent: false });
-    assert.deepEqual(folderMountState(host, '/opt/fhemx'), { mounted: false, covered: false, persistent: false });
-    assert.equal(folderMountState({ ...host, mounted: true }, '/etc').covered, true);
-    assert.deepEqual(folderMountState({ alias: 'x', mounted: false }, '/a'), { mounted: false, covered: false, persistent: false });
+    assert.deepEqual(folderState(host, '/opt/fhem/conf'), { mounted: false, covered: true, persistent: false });
+    assert.deepEqual(folderState(host, '/opt/fhemx'), { mounted: false, covered: false, persistent: false });
+    assert.equal(folderState({ ...host, mounted: true }, '/etc').covered, true);
+    assert.deepEqual(folderState({ alias: 'x', mounted: false }, '/a'), { mounted: false, covered: false, persistent: false });
   });
 
-  it('folderMountState behandelt den Pfad / als Ganz-Host', () => {
+  it('Ordnerzustand von »/« ist der des ganzen Hosts', () => {
     const host = { alias: 'fhem', mounted: true, mountpoint: '/m/fhem', persistent: true, mounts: [] };
-    assert.deepEqual(folderMountState(host, '/'), { mounted: true, covered: true, persistent: true, mountpoint: '/m/fhem' });
-    assert.deepEqual(folderMountState({ alias: 'fhem', mounted: false }, '/'), { mounted: false, covered: false, persistent: false });
+    assert.deepEqual(folderState(host, '/'), { mounted: true, covered: true, persistent: true, mountpoint: '/m/fhem' });
+    assert.deepEqual(folderState({ alias: 'fhem', mounted: false }, '/'), { mounted: false, covered: false, persistent: false });
     assert.deepEqual(mountTarget(host, '/').actions, ['code', 'files', 'remote', 'terminal', 'unmount']);
     assert.deepEqual(mountTarget({ alias: 'fhem', mounted: false }, '/').actions, ['remote', 'terminal', 'mount']);
   });
@@ -204,8 +207,8 @@ describe('viewModel', () => {
     assert.equal(rowTarget(items.find((i) => i.key === 'fhem:/opt/b')).persistent, false);
   });
 
-  it('mountedHosts', () => {
-    const list = mountedHosts(groups);
+  it('eingehängte Hosts: einmal je Alias, sortiert', () => {
+    const list = mountedItems(groups, [], 'compact').map((r) => r.host);
     assert.deepEqual(list.map((h) => h.alias), ['Alpha', 'zeta']);
     assert.equal(list[0].group, 'G2');
   });
@@ -375,12 +378,12 @@ describe('SMB-Pseudo-Hosts', () => {
 
   it('hostActions und endpointLabel kennen SMB', () => {
     const [{ hosts }] = smbEntries(smb);
-    assert.deepEqual(hostActions(hosts[0]), ['code', 'files', 'unmount']);
-    assert.deepEqual(hostActions(hosts[1]), ['mount']);
+    assert.deepEqual(mountTarget(hosts[0]).actions, ['code', 'files', 'unmount']);
+    assert.deepEqual(mountTarget(hosts[1]).actions, ['mount']);
     assert.equal(endpointLabel(hosts[0]), 'max@nas');
     const anon = smbEntries([{ host: 'nas', shares: [{ name: 'A' }] }]);
     assert.equal(endpointLabel(anon[0].hosts[0]), 'nas');
-    assert.deepEqual(hostActions({ alias: 'a', mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+    assert.deepEqual(mountTarget({ alias: 'a', mounted: true }).actions, ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
   });
 
   it('findEntry findet SSH- und SMB-Hosts', () => {
@@ -400,8 +403,8 @@ describe('SMB-Server als Einträge', () => {
     assert.equal(kindOf(server), KIND.SMB_SERVER);
     assert.notEqual(kindOf({ kind: 'smb' }), KIND.SMB_SERVER);
     assert.notEqual(kindOf(undefined), KIND.SMB_SERVER);
-    assert.deepEqual(hostActions({ kind: 'smb-server' }), ['password']);
-    assert.deepEqual(hostActions({ kind: 'smb', mounted: false }), ['mount']);
+    assert.deepEqual(mountTarget({ kind: 'smb-server' }).actions, ['password']);
+    assert.deepEqual(mountTarget({ kind: 'smb', mounted: false }).actions, ['mount']);
     assert.equal(parseSmbAlias('smb:nas'), null);
   });
 
@@ -412,7 +415,7 @@ describe('SMB-Server als Einträge', () => {
     assert.equal(rows[1].host.kind, 'smb');
     assert.equal(rows[1].host.pinned, false);
     assert.equal(rows[0].host.pinned, true);
-    assert.equal(rows[1].mountpoint, '/m/Filme');
+    assert.equal(rows[1].host.mountpoint, '/m/Filme');
   });
 
   it('smbServerRows mit Browser, Waisen-Favorit und Schreibweise', () => {
@@ -471,15 +474,15 @@ describe('SMB-Server als Einträge', () => {
     assert.deepEqual(new Set(all), new Set(rows));
   });
 
-  it('hostActions enthält password für SSH-Hosts und SMB-Server, nicht für Freigaben', () => {
+  it('Aktionen enthalten password für SSH-Hosts und SMB-Server, nicht für Freigaben', () => {
     // SSH-Hosts: password wird angehängt
-    assert.deepEqual(hostActions({ mounted: false }), ['remote', 'terminal', 'mount', 'password']);
-    assert.deepEqual(hostActions({ mounted: true }), ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
+    assert.deepEqual(mountTarget({ mounted: false }).actions, ['remote', 'terminal', 'mount', 'password']);
+    assert.deepEqual(mountTarget({ mounted: true }).actions, ['code', 'files', 'remote', 'terminal', 'unmount', 'password']);
     // SMB-Server: nur password
-    assert.deepEqual(hostActions({ kind: 'smb-server' }), ['password']);
+    assert.deepEqual(mountTarget({ kind: 'smb-server' }).actions, ['password']);
     // SMB-Freigaben: unverändert
-    assert.deepEqual(hostActions({ kind: 'smb', mounted: false }), ['mount']);
-    assert.deepEqual(hostActions({ kind: 'smb', mounted: true }), ['code', 'files', 'unmount']);
+    assert.deepEqual(mountTarget({ kind: 'smb', mounted: false }).actions, ['mount']);
+    assert.deepEqual(mountTarget({ kind: 'smb', mounted: true }).actions, ['code', 'files', 'unmount']);
   });
 
   it('smbEntries übernimmt hasPassword und linkPath aus buildSmbView', () => {

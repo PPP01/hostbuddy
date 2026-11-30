@@ -1,6 +1,6 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { favoriteAction, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { favoriteAction, findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
@@ -28,7 +28,7 @@
   let loginHint = $state(false);
   let loadError = $state('');
 
-  const data = $derived(smb.find((s) => s.host.toLowerCase() === host.host.toLowerCase()));
+  const data = $derived(findSmbData(smb, host.host));
   const sharesKnown = $derived(data?.loaded === true);
   const rows = $derived(smbServerRows(host, smb, { browserOpen }));
   const sections = $derived(smbPanelSections(rows));
@@ -74,6 +74,14 @@
   />
 {/snippet}
 
+{#snippet shareList(list)}
+  <ul class="rows">
+    {#each list as row (row.host.alias.toLowerCase())}
+      {@render shareRow(row)}
+    {/each}
+  </ul>
+{/snippet}
+
 <div class="panel">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
@@ -111,22 +119,14 @@
     {#if favoriteRows.length === 0}
       <p class="empty">Noch keine Favoriten – im Browser mit ☆ setzen.</p>
     {:else}
-      <ul class="rows">
-        {#each favoriteRows as row (row.host.alias.toLowerCase())}
-          {@render shareRow(row)}
-        {/each}
-      </ul>
+      {@render shareList(favoriteRows)}
     {/if}
   </section>
 
   {#if mountedRows.length > 0}
     <section class="part">
       <h3>Eingehängt</h3>
-      <ul class="rows">
-        {#each mountedRows as row (row.host.alias.toLowerCase())}
-          {@render shareRow(row)}
-        {/each}
-      </ul>
+      {@render shareList(mountedRows)}
     </section>
   {/if}
 
@@ -149,11 +149,7 @@
       </button>
     </div>
     {#if shareRows.length > 0}
-      <ul class="rows">
-        {#each shareRows as row (row.host.alias.toLowerCase())}
-          {@render shareRow(row)}
-        {/each}
-      </ul>
+      {@render shareList(shareRows)}
     {:else if browserOpen && !loading && !loginHint}
       <p class="empty">{sharesKnown ? 'Keine weiteren Freigaben.' : 'Noch keine Freigaben geladen – mit ↻ laden.'}</p>
     {/if}
