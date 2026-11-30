@@ -240,6 +240,30 @@ describe('HTTP-Schnittstelle', () => {
     }
   });
 
+  it('HEAD auf statische Datei liefert Header ohne Inhalt', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const get = await fetch(`${baseUrl}/assets/x.js`, { headers: { Cookie: cookie } });
+      const orig = fs.createReadStream;
+      let streams = 0;
+      fs.createReadStream = (...args) => { streams += 1; return orig(...args); };
+      let head;
+      try {
+        head = await fetch(`${baseUrl}/assets/x.js`, { method: 'HEAD', headers: { Cookie: cookie } });
+      } finally {
+        fs.createReadStream = orig;
+      }
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get('content-type'), get.headers.get('content-type'));
+      assert.equal(await head.text(), '');
+      assert.equal(streams, 0, 'HEAD darf keinen Dateistream öffnen');
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('sperrt Änderungen bei complete: false und speichert nicht unnötig', async () => {
     const h = makeHarness({
       hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: false },

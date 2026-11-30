@@ -127,7 +127,8 @@ export function main() {
   server = http.createServer((req, res) => {
     Promise.resolve()
       .then(() => appHandler(req, res))
-      .catch(() => {
+      .catch((err) => {
+        console.error(err?.stack || err?.message || err);
         if (res.headersSent) {
           res.destroy();
         } else {

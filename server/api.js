@@ -833,7 +833,7 @@ export function createApp(deps) {
     }]
   ]);
 
-  function serveStatic(res, reqPath) {
+  function serveStatic(res, reqPath, { headOnly = false } = {}) {
     let decoded;
     try {
       decoded = decodeURIComponent(reqPath === '/' ? '/index.html' : reqPath);
@@ -865,7 +865,14 @@ export function createApp(deps) {
     const ext = path.extname(realFile).toLowerCase();
     const contentType = CONTENT_TYPES[ext] ?? 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': contentType });
-    fs.createReadStream(realFile).pipe(res);
+    if (headOnly) {
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream(realFile);
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
   }
 
   return async (req, res) => {
@@ -929,7 +936,7 @@ export function createApp(deps) {
     }
 
     if (method === 'GET' || method === 'HEAD') {
-      serveStatic(res, urlPath);
+      serveStatic(res, urlPath, { headOnly: method === 'HEAD' });
       return;
     }
 
