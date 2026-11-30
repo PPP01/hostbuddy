@@ -1180,7 +1180,6 @@ describe('SMB-Routen', () => {
     };
     await withHarness({ smb }, async ({ post, get }) => {
       await post('/api/smb/shares', { host: 'nas' });
-      loaded.add('nas');
       assert.equal((await (await get('/api/smb')).json()).servers[0].loaded, true);
       assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 200);
       assert.equal((await post('/api/smb/servers', { host: 'nas' })).status, 200);

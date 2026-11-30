@@ -57,7 +57,10 @@
     };
   });
 
+  // Läuft schon ein Laden (auch das automatische), nicht erneut: App.svelte würde den zweiten Aufruf
+  // sofort verwerfen, und dessen finally setzte `loading` zu früh zurück.
   async function reload() {
+    if (loading) return;
     loginHint = false;
     loadError = '';
     loading = true;

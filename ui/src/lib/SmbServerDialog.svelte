@@ -18,18 +18,20 @@
     e.preventDefault();
     submitting = true;
     error = '';
+    const name = host.trim();
     try {
-      const name = host.trim();
       await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim() });
-      reset();
-      submitting = false;
-      onClose();
-      await onCreated(name);
     } catch (err) {
       error = err.message || 'Server konnte nicht angelegt werden.';
+      return;
     } finally {
       submitting = false;
     }
+    // Die Folgeaktion (Freigaben laden) gehört nicht mehr zum Absenden: Ein erneut geöffneter
+    // Dialog darf sich nicht vom Ende dieser Aktion entsperren lassen.
+    reset();
+    onClose();
+    await onCreated(name);
   }
 </script>
 
