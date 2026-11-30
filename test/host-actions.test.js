@@ -243,6 +243,28 @@ describe('createHostActions mit path (Teilmounts)', () => {
     assert.equal(ha.stateFor('fhem').failedPath, '');
   });
 
+  it('path »/« ist bei Ein-/Aushängen und Dauerhaft der ganze Host, beim Öffnen ein Ordner', async () => {
+    const api = makePathApi();
+    api.unmount = (alias, lazy, path) => {
+      api.calls.push({ fn: 'unmount', alias, lazy, path });
+      return Promise.reject(Object.assign(new Error('busy'), { code: 'BUSY' }));
+    };
+    const ha = createHostActions(api, () => Promise.resolve());
+    await ha.run('fhem', 'mount', { path: '/' });
+    await ha.run('fhem', 'unmount', { path: '/' });
+    // Der Fehler gehört zum ganzen Host, nicht zu einem Ordner »/«.
+    assert.equal(ha.stateFor('fhem').failedPath, '');
+    assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
+    await ha.run('fhem', 'persist', { path: '/', persistent: true, mounted: true });
+    await ha.run('fhem', 'remote', { path: '/' });
+    assert.deepEqual(api.calls, [
+      { fn: 'mount', alias: 'fhem', creds: undefined, path: undefined },
+      { fn: 'unmount', alias: 'fhem', lazy: false, path: undefined },
+      { fn: 'setPersistent', entry: { kind: 'ssh', alias: 'fhem' }, persistent: true },
+      { fn: 'open', alias: 'fhem', kind: 'remote', opts: { path: '/', mode: undefined } }
+    ]);
+  });
+
   it('fehlende Anmeldung beim Einhängen eines Ordners öffnet den Dialog mit path', async () => {
     const api = makePathApi();
     api.mount = () => Promise.reject(Object.assign(new Error('Anmeldung erforderlich.'), { code: 'AUTH_REQUIRED' }));

@@ -1,5 +1,5 @@
 <script>
-  import { ACTIONS, actionMenuItems } from './viewModel.js';
+  import { ACTIONS, actionMenuItems, folderErrorApplies } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
 
   // Ein eingehängter Ordner (Teilmount) im Bereich »Eingehängt«: Aktionen laufen mit Host-Alias plus path.
@@ -32,7 +32,7 @@
     <span class="dot" title="Eingehängt"></span>
     <span class="alias">{host.title}</span>
     {#if host.persistent}<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>{/if}
-    {#if st.error !== ''}
+    {#if folderErrorApplies(host.path, st)}
       <span class="err-mark" title={st.error} role="img" aria-label={`Fehler: ${st.error}`}>!</span>
     {/if}
   </button>

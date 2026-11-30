@@ -2,6 +2,15 @@ import { aliasKey, entryFromAlias, needsLogin, loginErrorText, parseSmbAlias } f
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
 
+// Bei diesen Aktionen meint path »/« den ganzen Host; beim Öffnen und bei Favoriten ist »/« ein echter Ordner.
+const WHOLE_HOST_ACTIONS = new Set(['mount', 'unmount', 'lazyUnmount', 'persist']);
+
+function withoutRootPath(action, opts) {
+  if (opts.path !== '/' || !WHOLE_HOST_ACTIONS.has(action)) return opts;
+  const { path: _root, ...rest } = opts;
+  return rest;
+}
+
 // Zustand der Server-Aktionen, je aliasKey(alias) – beide Kopien eines Servers teilen ihn.
 export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin } = {}) {
   const states = $state({});
@@ -56,7 +65,8 @@ export function createHostActions(api, onRefresh, { askCodeMode, onCodeOpenStart
     }
   }
 
-  async function run(alias, action, opts = {}) {
+  async function run(alias, action, rawOpts = {}) {
+    const opts = withoutRootPath(action, rawOpts);
     const key = aliasKey(alias);
     if (states[key]?.busy) return;
 

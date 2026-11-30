@@ -48,7 +48,7 @@
           aria-label={`Dauerhaft: ${path}`}
           aria-pressed={folder.persistent}
           {disabled}
-          onclick={() => actions.run(host.alias, 'persist', { ...(path === '/' ? {} : { path }), persistent: !folder.persistent, mounted: folder.mounted })}
+          onclick={() => actions.run(host.alias, 'persist', { path, persistent: !folder.persistent, mounted: folder.mounted })}
         >
           <span aria-hidden="true">⚓&#xFE0E;</span>
         </button>

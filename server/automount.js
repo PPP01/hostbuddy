@@ -12,7 +12,7 @@ import { findHost, parseSshConfig } from './sshconfig.js';
 import { entryKey, loadState } from './state.js';
 import { procMountsReader } from './index.js';
 
-const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED']);
+const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED', 'HOSTKEY_UNKNOWN']);
 const DEFAULT_GRACE_MS = 300000;
 const MEMORY_FILE = 'automount.json';
 
@@ -22,9 +22,6 @@ export function classifyError(err) {
   if (PERMANENT_CODES.has(code)) return 'permanent';
   if (code === 'AUTH_REQUIRED' && !err.keyringCode) return 'permanent';
   if (err?.keyringCode === 'NO_KEYRING') return 'permanent';
-  if (code === 'MOUNT_FAILED' && typeof err.message === 'string' && err.message.includes('Host-Schlüssel unbekannt')) {
-    return 'permanent';
-  }
   return 'transient';
 }
 

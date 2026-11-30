@@ -28,6 +28,7 @@ import {
   pathActions,
   folderMountState,
   failureApplies,
+  folderErrorApplies,
   resolveTheme,
   sameAlias,
   smbEndpoint,
@@ -193,6 +194,13 @@ describe('viewModel', () => {
     assert.equal(failureApplies(host, { failedAction: 'unmount', failedPath: '/opt/weg' }), false);
     assert.equal(failureApplies(host, { failedAction: 'unmount', failedPath: '' }), false);
     assert.equal(failureApplies({ ...host, mounted: true }, { failedAction: 'unmount', failedPath: '' }), true);
+  });
+
+  it('folderErrorApplies: eine Teilmount-Zeile zeigt nur den Fehler ihres eigenen Ordners', () => {
+    assert.equal(folderErrorApplies('/opt/fhem', { error: 'busy', failedPath: '/opt/fhem' }), true);
+    assert.equal(folderErrorApplies('/opt/fhem', { error: 'busy', failedPath: '/opt/anders' }), false);
+    assert.equal(folderErrorApplies('/opt/fhem', { error: 'Host-Fehler', failedPath: '' }), false);
+    assert.equal(folderErrorApplies('/opt/fhem', { error: '', failedPath: '/opt/fhem' }), false);
   });
 
   it('pathActions mit Pfad bietet Einhängen/Aushängen und Dateien/Code nach Abdeckung', () => {

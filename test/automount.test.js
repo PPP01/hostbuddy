@@ -106,8 +106,9 @@ describe('classifyError', () => {
     assert.equal(classifyError(coded('AUTH_REQUIRED', 'x', { keyringCode: 'KEYRING_FAILED' })), 'transient');
     assert.equal(classifyError(coded('AUTH_REQUIRED', 'x', { keyringCode: 'NO_KEYRING' })), 'permanent');
   });
-  it('MOUNT_FAILED nur mit unbekanntem Host-Schlüssel dauerhaft', () => {
-    assert.equal(classifyError(coded('MOUNT_FAILED', 'Host-Schlüssel unbekannt: bitte verbinden')), 'permanent');
+  it('unbekannter Host-Schlüssel ist über seinen Code dauerhaft, nicht über den Meldungstext', () => {
+    assert.equal(classifyError(coded('HOSTKEY_UNKNOWN', 'egal')), 'permanent');
+    assert.equal(classifyError(coded('MOUNT_FAILED', 'Host-Schlüssel unbekannt: bitte verbinden')), 'transient');
     assert.equal(classifyError(coded('MOUNT_FAILED', 'irgendwas')), 'transient');
   });
   it('Rest ist vorübergehend', () => {

@@ -168,6 +168,12 @@ describe('Teilmounts: mount und unmount', () => {
     assert.equal(info.remotePath, '/opt/fhem');
   });
 
+  it('hält einen Teilmount mit gleichem Ordnernamen nicht für den Ganz-Host-Mount eines Alias mit Punkt', async () => {
+    const { mounts, calls } = setup('web:/prod /m/web.prod fuse.sshfs rw 0 0\n');
+    await assert.rejects(() => mounts.mount('web.prod'), (e) => e.code === 'MOUNT_FAILED' && e.message.includes('belegt'));
+    assert.equal(calls.length, 0);
+  });
+
   it('gibt einen vorhandenen Teilmount zurück, ohne sshfs zu starten', async () => {
     const { mounts, calls } = setup('fhem:/opt/fhem /m/fhem.opt-fhem fuse.sshfs rw 0 0\n');
     const info = await mounts.mount('fhem', { path: '/opt/fhem' });
@@ -387,7 +393,15 @@ describe('createMounts', () => {
     });
     await assert.rejects(
       () => noBin.mount('x'),
-      (e) => e.code === 'MOUNT_FAILED' && e.message.includes('sshfs nicht gefunden')
+      (e) => e.code === 'NOT_INSTALLED' && e.message.includes('sshfs nicht gefunden')
+    );
+    await assert.rejects(
+      () => createMounts({
+        base: '/m',
+        readProcMounts: () => 'x:/ /m/x fuse.sshfs rw 0 0\n',
+        run: async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, spawnError: 'ENOENT' })
+      }).unmount('x'),
+      (e) => e.code === 'NOT_INSTALLED' && e.message.includes('fusermount3 nicht gefunden')
     );
   });
 
@@ -578,7 +592,7 @@ describe('mount mit Passwort', () => {
     // »Host key verification failed« mit Passwort → Hinweis mit Alias
     await assert.rejects(
       () => makeHostKey('Host key verification failed.\n').mount('nas', { password: 'geheim' }),
-      (e) => e.code === 'MOUNT_FAILED'
+      (e) => e.code === 'HOSTKEY_UNKNOWN'
         && e.message.includes('nas')
         && e.message.includes('Host-Schlüssel')
     );
@@ -586,7 +600,7 @@ describe('mount mit Passwort', () => {
     // »No ... host key is known« mit Passwort → Hinweis mit Alias
     await assert.rejects(
       () => makeHostKey('No RSA host key is known for nas and you have requested strict checking.\n').mount('nas', { password: 'geheim' }),
-      (e) => e.code === 'MOUNT_FAILED'
+      (e) => e.code === 'HOSTKEY_UNKNOWN'
         && e.message.includes('nas')
         && e.message.includes('Host-Schlüssel')
     );

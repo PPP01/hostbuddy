@@ -1933,6 +1933,12 @@ describe('Favoriten und Verlauf', () => {
       res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, pinned: true });
       assert.equal(res.status, 404);
 
+      // Ein Ordner-Eintrag wird abgelehnt, statt still den ganzen Host anzuheften.
+      res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'docker1', path: '/srv' }, pinned: false });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).code, 'INVALID');
+      assert.deepEqual(h.getState().pinned, [{ kind: 'ssh', alias: 'docker1' }]);
+
       res = await post('/api/pinned', { entry: { kind: 'smb', host: 'NAS.local', share: 'Filme' }, pinned: true });
       assert.equal(res.status, 200);
       assert.deepEqual(h.getState().pinned[1], { kind: 'smb', host: 'nas.local', share: 'Filme' });

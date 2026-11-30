@@ -176,9 +176,10 @@ export function createMounts(deps) {
       if (partialPath === null) {
         const existing = entries.find((e) => e.folder.toLowerCase() === lower);
         if (existing) {
-          const valid = toSshfsMounts([existing]);
-          if (valid.length === 1) {
-            return valid[0];
+          // Nur ein Ganz-Host-Mount zählt; ein Teilmount <host>.<slug> kann denselben Namen tragen wie ein Alias mit Punkt.
+          const [valid] = toSshfsMounts([existing]);
+          if (valid && !valid.partial) {
+            return valid;
           }
           throw makeMountError(
             'MOUNT_FAILED',
@@ -210,7 +211,7 @@ export function createMounts(deps) {
 
       if (res.spawnError === 'ENOENT') {
         await rmdir(mountpoint);
-        throw makeMountError('MOUNT_FAILED', 'sshfs nicht gefunden');
+        throw makeMountError('NOT_INSTALLED', 'sshfs nicht gefunden – Paket sshfs installieren.');
       }
 
       if (res.code !== 0 || res.spawnError) {
@@ -226,7 +227,7 @@ export function createMounts(deps) {
         // Host-Schlüssel unbekannt: bei Passwort-Mounts einen Hinweis geben
         if (hasPassword && /Host key verification failed|No .* host key is known/i.test(res.stderr)) {
           throw makeMountError(
-            'MOUNT_FAILED',
+            'HOSTKEY_UNKNOWN',
             `Host-Schlüssel unbekannt – einmal im Terminal per \`ssh ${alias}\` verbinden und bestätigen.`
           );
         }
@@ -270,7 +271,7 @@ export function createMounts(deps) {
       }
 
       if (res.spawnError === 'ENOENT') {
-        throw makeMountError('MOUNT_FAILED', 'fusermount3 nicht gefunden');
+        throw makeMountError('NOT_INSTALLED', 'fusermount3 nicht gefunden – Paket fuse3 installieren.');
       }
 
       if (res.code !== 0 || res.spawnError) {

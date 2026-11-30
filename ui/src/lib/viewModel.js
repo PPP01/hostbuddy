@@ -80,6 +80,11 @@ export function failureApplies(host, st) {
   return Boolean(host.mounted);
 }
 
+// Eine Teilmount-Zeile zeigt nur den Fehler ihres eigenen Ordners, nicht den des Hosts oder eines anderen Ordners.
+export function folderErrorApplies(path, st) {
+  return st.error !== '' && st.failedPath === path;
+}
+
 // Ohne path die Aktionen aller Ordner eines Hosts; mit path zusätzlich Einhängen/Aushängen des Ordners.
 export function pathActions(host, path) {
   if (isSmbServer(host)) return [];

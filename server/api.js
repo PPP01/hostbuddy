@@ -552,7 +552,7 @@ export function createApp(deps) {
           sendJson(res, 404, { error: 'Unbekannter Host.' });
           return null;
         }
-        return setPinned(s, { kind: 'ssh', alias: host.alias }, body.pinned);
+        return setPinned(s, { ...entry, alias: host.alias }, body.pinned);
       });
     }],
 
@@ -580,7 +580,7 @@ export function createApp(deps) {
           sendJson(res, 404, { error: 'Unbekannter Host.' });
           return null;
         }
-        return setPersistent(s, { kind: 'ssh', alias: host.alias, ...(entry.path !== undefined ? { path: entry.path } : {}) }, body.persistent);
+        return setPersistent(s, { ...entry, alias: host.alias }, body.persistent);
       }, finish);
     }],
 
