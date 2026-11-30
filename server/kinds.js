@@ -1,0 +1,54 @@
+import { findHost } from './sshconfig.js';
+import { findMount } from './mounts.js';
+import { findShare } from './smb.js';
+import { findSmbServer } from './state.js';
+import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
+import { makeCodedError } from './errors.js';
+
+/** Die beiden Mount-Arten; entspricht `entry.kind`. */
+export const KIND = Object.freeze({ SSH: 'ssh', SMB: 'smb' });
+
+// Eine Beschreibung je Art. Jede Funktion delegiert an das Backend bzw. an credentials.js.
+// Ganz-Host heißt bei SSH `path === undefined`. Aushängen braucht keine Konfiguration,
+// daher bekommt `unmount` kein Ziel und arbeitet nur mit den Eingaben und /proc/mounts.
+
+const ssh = {
+  /** Host aus der SSH-Konfiguration oder null. */
+  findTarget: (entry, { hosts }) => findHost(hosts, entry.alias) ?? null,
+  /** Eintrag in kanonischer Schreibweise des Alias; der Pfad bleibt erhalten. */
+  targetEntry: (host, entry) => ({
+    kind: KIND.SSH,
+    alias: host.alias,
+    ...(entry.path === undefined ? {} : { path: entry.path })
+  }),
+  isMounted: (host, entry, { mounts }) => findMount(mounts.list(), host.alias, entry.path) !== undefined,
+  resolveCreds: (host, body, state, secrets) => resolveStoredPassword('ssh', host.alias, body, state, secrets),
+  mount(host, entry, creds, { mounts }) {
+    const opts = {
+      ...(creds.password !== undefined ? { password: creds.password } : {}),
+      ...(entry.path ? { path: entry.path } : {})
+    };
+    return mounts.mount(host.alias, Object.keys(opts).length > 0 ? opts : undefined);
+  },
+  unmount: (entry, { lazy }, { mounts }) => mounts.unmount(entry.alias, { lazy, path: entry.path }),
+  label: (entry) => (entry.path ? `${entry.alias}:${entry.path}` : entry.alias),
+  /** Teilmounts landen nicht im Verlauf; der Verlauf gehört dem Host. */
+  recentEntry: (entry) => (entry.path === undefined ? { kind: KIND.SSH, alias: entry.alias } : null),
+  unknownError: () => makeCodedError('UNKNOWN_HOST', 'Unbekannter Host.')
+};
+
+const smb = {
+  /** Gemerkter SMB-Server oder null. */
+  findTarget: (entry, { state }) => findSmbServer(state.smb ?? [], entry.host) ?? null,
+  targetEntry: (server, entry) => ({ kind: KIND.SMB, host: server.host, share: entry.share }),
+  isMounted: (server, entry, { smb: backend }) => findShare(backend.list(), server.host, entry.share) !== undefined,
+  resolveCreds: (server, body, state, secrets) => resolveSmbCreds(server, body, state, secrets),
+  mount: (server, entry, creds, { smb: backend }) =>
+    backend.mount({ host: server.host, share: entry.share, user: creds.user, domain: creds.domain, password: creds.password }),
+  unmount: (entry, { lazy }, { smb: backend }) => backend.unmount({ host: entry.host, share: entry.share, lazy }),
+  label: (entry) => `${entry.host} / ${entry.share}`,
+  recentEntry: (entry) => ({ kind: KIND.SMB, host: entry.host, share: entry.share }),
+  unknownError: () => makeCodedError('UNKNOWN_SERVER', 'Unbekannter SMB-Server.')
+};
+
+export const MOUNT_KINDS = Object.freeze({ [KIND.SSH]: ssh, [KIND.SMB]: smb });

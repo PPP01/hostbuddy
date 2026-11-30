@@ -199,6 +199,13 @@ export function validateCreds({ user, domain, password } = {}) {
 /** Einheitlicher Schlüssel für Server/Freigabe-Kombination. */
 const entryKey = (host, share) => `${host.toLowerCase()}/${share.toLowerCase()}`;
 
+/** Sucht die eingehängte Freigabe zu Host und Freigabe (ohne Beachtung der Schreibweise). */
+export function findShare(list, host, share) {
+  if (typeof host !== 'string' || typeof share !== 'string') return undefined;
+  const key = entryKey(host, share);
+  return list.find((m) => entryKey(m.host, m.share) === key);
+}
+
 /** AUTH_FAILED oder AUTH_REQUIRED, je nachdem ob ein Passwort vorlag. */
 function authError(password) {
   return password
@@ -311,8 +318,7 @@ export function createSmb(deps = {}) {
   }
 
   function findMounted(host, share) {
-    const key = entryKey(host, share);
-    return list().find((m) => entryKey(m.host, m.share) === key);
+    return findShare(list(), host, share);
   }
 
   function mount({ host, share, user, domain, password } = {}) {

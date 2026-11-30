@@ -174,6 +174,13 @@ export function normalizeSmbServers(raw) {
   return out;
 }
 
+/** Sucht den gemerkten SMB-Server zu einem Host (ohne Beachtung der Schreibweise). */
+export function findSmbServer(list, host) {
+  if (typeof host !== 'string' || !host) return undefined;
+  const lower = host.toLowerCase();
+  return list.find((s) => s.host.toLowerCase() === lower);
+}
+
 // Passwort-Merkzeichen: eindeutige, kleingeschriebene Schlüssel der Form `smb:<host>` oder `<alias>`.
 function normalizePasswords(raw) {
   if (!Array.isArray(raw)) return [];
