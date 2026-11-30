@@ -6,7 +6,7 @@ import path from 'node:path';
 import { makeTempHome } from './helpers.js';
 import { createGuard } from '../server/security.js';
 import { createApp } from '../server/api.js';
-import { normalizeRemotePath } from '../server/state.js';
+import { normalizeRemotePath } from '../server/paths.js';
 
 function makeHarness(overrides = {}) {
   const { home, cleanup } = makeTempHome();

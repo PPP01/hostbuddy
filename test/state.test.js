@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
+import { normalizeRemotePath } from '../server/paths.js';
 import {
-  normalizeRemotePath,
   loadState,
   saveState,
   seedFromHints,

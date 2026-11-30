@@ -9,6 +9,7 @@ import { createAutomountService } from './automountService.js';
 import { createLauncher } from './launch.js';
 import { acquireLock, createIdleWatcher } from './lifecycle.js';
 import { createMounts } from './mounts.js';
+import { procMountsReader } from './procmounts.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
@@ -28,12 +29,6 @@ function buildStartHtml(port, token) {
     '<noscript><button type="submit">ssh-mounter öffnen</button></noscript>' +
     '</form><script>document.getElementById("auth").submit();</script></body></html>'
   );
-}
-
-export function procMountsReader(env = process.env) {
-  const file = env.SSM_PROC_MOUNTS;
-  if (!file) return undefined;
-  return () => fs.readFileSync(file, 'utf8');
 }
 
 export function procMountsNotice(env = process.env) {

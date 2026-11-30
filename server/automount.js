@@ -10,7 +10,7 @@ import { createSmb, defaultProbe } from './smb.js';
 import { run as defaultRun } from './run.js';
 import { findHost, parseSshConfig } from './sshconfig.js';
 import { entryKey, loadState } from './state.js';
-import { procMountsReader } from './index.js';
+import { procMountsReader } from './procmounts.js';
 
 const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED', 'HOSTKEY_UNKNOWN']);
 const DEFAULT_GRACE_MS = 300000;
@@ -121,7 +121,7 @@ export async function runAutomount(deps) {
       } else {
         const host = findHost(loadHosts().hosts, entry.alias);
         if (!host) throw Object.assign(new Error('Unbekannter Host-Alias.'), { code: 'UNKNOWN_HOST' });
-        const alreadyMounted = findMount(mounts.list(), entry.alias, entry.path ?? '/') !== undefined;
+        const alreadyMounted = findMount(mounts.list(), entry.alias, entry.path) !== undefined;
         if (alreadyMounted) {
           outcome = 'skipped';
         } else {

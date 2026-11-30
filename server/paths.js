@@ -1,0 +1,32 @@
+import path from 'node:path';
+
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+
+/**
+ * Normalisiert einen absoluten Remote-Pfad oder liefert null bei ungültigen Pfaden.
+ */
+export function normalizeRemotePath(p) {
+  if (typeof p !== 'string') return null;
+  if (p === '') return '';
+  if (CONTROL_CHARS_RE.test(p) || p.includes('\\')) return null;
+  if (!p.startsWith('/')) return null;
+  const parts = p.split('/');
+  if (parts.includes('..')) return null;
+  const normalized = path.posix.normalize(p);
+  if (normalized.length > 1 && normalized.endsWith('/')) {
+    return normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
+/**
+ * Liest den optionalen Ordnerpfad eines Mounts oder Favoriten. Ganz-Host heißt überall path === undefined:
+ * fehlender Pfad und »/« ergeben { ok: true, path: undefined }, sonst der normalisierte Pfad eines Teilmounts.
+ * Ungültige und leere Pfade ergeben { ok: false }.
+ */
+export function parseFolderPath(raw) {
+  if (raw === undefined) return { ok: true, path: undefined };
+  const normalized = normalizeRemotePath(raw);
+  if (normalized === null || normalized === '') return { ok: false };
+  return { ok: true, path: normalized === '/' ? undefined : normalized };
+}

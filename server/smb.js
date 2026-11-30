@@ -1,7 +1,7 @@
 import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
-import { procMountEntries } from './mounts.js';
+import { procMountEntries } from './procmounts.js';
 import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 

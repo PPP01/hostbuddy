@@ -1,6 +1,6 @@
 import { run as defaultRun } from './run.js';
 import { shellQuote } from './shell.js';
-import { normalizeRemotePath } from './state.js';
+import { normalizeRemotePath } from './paths.js';
 
 export const MAX_ENTRIES = 500;
 

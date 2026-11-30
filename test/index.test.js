@@ -4,7 +4,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { cifsNotice, pathExists, procMountsNotice, procMountsReader } from '../server/index.js';
+import { cifsNotice, pathExists, procMountsNotice } from '../server/index.js';
+import { procMountsReader } from '../server/procmounts.js';
 
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {

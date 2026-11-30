@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { isValidHost, isValidCredField, isValidShare } from './smb.js';
 
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
@@ -92,11 +93,12 @@ export function normalizeEntry(raw) {
   if (raw.kind === 'ssh') {
     const a = raw.alias;
     if (typeof a !== 'string' || a.length < 1 || a.length > 255 || CONTROL_CHARS_RE.test(a) || a.includes('/') || a === '__proto__') return null;
-    if (raw.path === undefined) return { kind: 'ssh', alias: a };
     // Ordner-Eintrag (Teilmount): nur gültige Pfade ungleich »/«.
-    const folder = normalizeRemotePath(raw.path);
-    if (folder === null || folder === '' || folder === '/') return null;
-    return { kind: 'ssh', alias: a, path: folder };
+    const folder = parseFolderPath(raw.path);
+    if (!folder.ok) return null;
+    if (raw.path === undefined) return { kind: 'ssh', alias: a };
+    if (folder.path === undefined) return null;
+    return { kind: 'ssh', alias: a, path: folder.path };
   }
   if (raw.kind === 'smb') {
     if (!isValidHost(raw.host) || !isValidShare(raw.share)) return null;
@@ -240,23 +242,6 @@ function validateGroupName(name) {
 function findKeyInsensitive(obj, alias) {
   const lower = alias.toLowerCase();
   return Object.keys(obj).find((k) => k.toLowerCase() === lower);
-}
-
-/**
- * Normalisiert einen absoluten Remote-Pfad oder liefert null bei ungültigen Pfaden.
- */
-export function normalizeRemotePath(p) {
-  if (typeof p !== 'string') return null;
-  if (p === '') return '';
-  if (CONTROL_CHARS_RE.test(p) || p.includes('\\')) return null;
-  if (!p.startsWith('/')) return null;
-  const parts = p.split('/');
-  if (parts.includes('..')) return null;
-  const normalized = path.posix.normalize(p);
-  if (normalized.length > 1 && normalized.endsWith('/')) {
-    return normalized.slice(0, -1);
-  }
-  return normalized;
 }
 
 // Übernimmt gültige, nicht leere defaultPath-Einträge (Alt-Format) als Favoriten.

@@ -3,34 +3,11 @@ import path from 'node:path';
 import { run as defaultRun } from './run.js';
 import { makeCodedError, redactSecret } from './errors.js';
 import { ALIAS_RE } from './sshconfig.js';
-import { normalizeRemotePath } from './state.js';
-
-export function decodeOctalEscapes(str) {
-  return str.replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
-}
+import { normalizeRemotePath, parseFolderPath } from './paths.js';
+import { procMountEntries } from './procmounts.js';
 
 function makeMountError(code, message) {
   return makeCodedError(code, message);
-}
-
-/**
- * Parst /proc/mounts-Text in dekodierte Einträge.
- * Jede nicht-leere Zeile mit mindestens drei Feldern ergibt { source, mountpoint, fstype }.
- */
-export function procMountEntries(text) {
-  const entries = [];
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const fields = line.split(/\s+/);
-    if (fields.length < 3) continue;
-    entries.push({
-      source: decodeOctalEscapes(fields[0]),
-      mountpoint: decodeOctalEscapes(fields[1]),
-      fstype: fields[2]
-    });
-  }
-  return entries;
 }
 
 /**
@@ -78,11 +55,11 @@ export function partialMountName(alias, remotePath) {
   return `${alias}.${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
 }
 
-/** Sucht den Ganz-Host-Mount (path fehlt oder '/') oder den Teilmount mit genau diesem Pfad. */
-export function findMount(list, alias, path = '/') {
+/** Sucht den Ganz-Host-Mount (path === undefined; »/« wird toleriert) oder den Teilmount mit genau diesem Pfad. */
+export function findMount(list, alias, path) {
   const lower = alias.toLowerCase();
   return list.find(
-    (m) => m.alias.toLowerCase() === lower && (path === '/' ? !m.partial : m.partial === true && m.remotePath === path)
+    (m) => m.alias.toLowerCase() === lower && (path === undefined || path === '/' ? !m.partial : m.partial === true && m.remotePath === path)
   );
 }
 
@@ -110,17 +87,6 @@ export function sshfsArgs(alias, mountpoint, { password = false, path = '/' } = 
     ? `${COMMON_SSHFS_OPTIONS},password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes`
     : `${COMMON_SSHFS_OPTIONS},BatchMode=yes,StrictHostKeyChecking=accept-new`;
   return [`${alias}:${path}`, mountpoint, '-o', opts];
-}
-
-/**
- * Prüft den optionalen Pfad eines Mounts: undefined oder '/' ist der Ganz-Host-Mount (null),
- * sonst der normalisierte Pfad eines Teilmounts. Ungültige Pfade werfen INVALID_PATH.
- */
-function partialPathOf(path) {
-  if (path === undefined) return null;
-  const normalized = normalizeRemotePath(path);
-  if (normalized === null || normalized === '') throw makeMountError('INVALID_PATH', 'Ungültiger Pfad.');
-  return normalized === '/' ? null : normalized;
 }
 
 /**
@@ -164,16 +130,13 @@ export function createMounts(deps) {
   function mount(alias, { password, path: remote } = {}) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
-    let partialPath;
-    try {
-      partialPath = partialPathOf(remote);
-    } catch (err) {
-      return Promise.reject(err);
-    }
+    const parsed = parseFolderPath(remote);
+    if (!parsed.ok) return Promise.reject(makeMountError('INVALID_PATH', 'Ungültiger Pfad.'));
+    const partialPath = parsed.path;
     return enqueue(alias, async () => {
       const lower = alias.toLowerCase();
       const entries = parseProcMounts(readProcMounts(), base);
-      if (partialPath === null) {
+      if (partialPath === undefined) {
         const existing = entries.find((e) => e.folder.toLowerCase() === lower);
         if (existing) {
           // Nur ein Ganz-Host-Mount zählt; ein Teilmount <host>.<slug> kann denselben Namen tragen wie ein Alias mit Punkt.
@@ -193,17 +156,17 @@ export function createMounts(deps) {
 
       const hasPassword = typeof password === 'string' && password.length > 0;
 
-      const folderName = partialPath === null ? alias : freeFolderName(entries, partialMountName(alias, partialPath));
+      const folderName = partialPath === undefined ? alias : freeFolderName(entries, partialMountName(alias, partialPath));
       const mountpoint = path.join(base, folderName);
       await mkdir(mountpoint);
 
       const runOpts = hasPassword
         ? { timeoutMs: 15000, input: password + '\n', env: { LC_ALL: 'C' } }
         : { timeoutMs: 15000 };
-      const res = await runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath ?? '/' }), runOpts);
+      const res = await runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts);
 
       if (res.timedOut) {
-        const after = findMount(list(), alias, partialPath ?? '/');
+        const after = findMount(list(), alias, partialPath);
         if (after) return after;
         await rmdir(mountpoint);
         throw makeMountError('TIMEOUT', redactSecret(res.stderr, hasPassword && password).trim() || 'Zeitüberschreitung beim Einhängen.');
@@ -238,26 +201,23 @@ export function createMounts(deps) {
         throw makeMountError('MOUNT_FAILED', msg);
       }
 
-      const found = findMount(list(), alias, partialPath ?? '/');
-      return found ?? { alias, remotePath: partialPath ?? '/', mountpoint, partial: partialPath !== null };
+      const found = findMount(list(), alias, partialPath);
+      return found ?? { alias, remotePath: partialPath === undefined ? '/' : partialPath, mountpoint, partial: partialPath !== undefined };
     });
   }
 
   function unmount(alias, opts = {}) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
-    let partialPath;
-    try {
-      partialPath = partialPathOf(opts.path);
-    } catch (err) {
-      return Promise.reject(err);
-    }
+    const parsed = parseFolderPath(opts.path);
+    if (!parsed.ok) return Promise.reject(makeMountError('INVALID_PATH', 'Ungültiger Pfad.'));
+    const partialPath = parsed.path;
     return enqueue(alias, async () => {
-      const current = findMount(list(), alias, partialPath ?? '/');
+      const current = findMount(list(), alias, partialPath);
       if (!current) {
         throw makeMountError(
           'NOT_MOUNTED',
-          partialPath === null
+          partialPath === undefined
             ? `Host "${alias}" ist nicht eingehängt.`
             : `Ordner "${partialPath}" von "${alias}" ist nicht eingehängt.`
         );

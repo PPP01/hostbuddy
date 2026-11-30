@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findCoveringMount, findMount, resolveOpenPath } from './mounts.js';
+import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { MODES as OPEN_MODES } from './workspace.js';
 import { ALIAS_RE, findHost, validateNewHost } from './sshconfig.js';
 import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
 import {
-  normalizeRemotePath,
   seedFromHints,
   pruneState,
   createGroup,
@@ -286,16 +286,15 @@ export function createApp(deps) {
     return note;
   }
 
-  // Optionaler Pfad eines Mounts: fehlt oder »/« → null (Ganz-Host), sonst der normalisierte Pfad.
+  // Optionaler Pfad eines Mounts: fehlt oder »/« → undefined (Ganz-Host), sonst der normalisierte Pfad.
   // Ungültig: Antwort 400 INVALID_PATH senden und false liefern.
   function parseMountPath(res, body) {
-    if (body.path === undefined) return null;
-    const normalized = normalizeRemotePath(body.path);
-    if (normalized === null || normalized === '') {
+    const parsed = parseFolderPath(body.path);
+    if (!parsed.ok) {
       sendJson(res, 400, { error: 'Ungültiger Pfad.', code: 'INVALID_PATH' });
       return false;
     }
-    return normalized === '/' ? null : normalized;
+    return parsed.path;
   }
 
   const routes = new Map([
@@ -376,7 +375,7 @@ export function createApp(deps) {
       const { password, source } = resolved;
 
       // Bereits eingehängt? Dann kein Speichern nach Erfolg.
-      const wasMounted = findMount(mounts.list(), host.alias, folder ?? '/') !== undefined;
+      const wasMounted = findMount(mounts.list(), host.alias, folder) !== undefined;
 
       try {
         const mountOpts = { ...(password !== undefined ? { password } : {}), ...(folder ? { path: folder } : {}) };
