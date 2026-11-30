@@ -497,6 +497,32 @@ describe('createSmb.mount', () => {
     }
   });
 
+  it('schwärzt ein Passwort mit Randleerzeichen in der Helfer-Meldung (Exit 2/3)', async () => {
+    for (const code of [2, 3]) {
+      const { smb, cleanup } = setup({
+        runImpl: () => ({ code, stdout: '', stderr: ' secret ' })
+      });
+      try {
+        await assert.rejects(
+          smb.mount({ host: 'nas', share: 'x', user: 'max', password: ' secret ' }),
+          (e) => e.code === 'MOUNT_FAILED' && !e.message.includes('secret') && e.message === '***'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+    // Ohne Ausgabe bleibt der Ersatztext
+    const { smb, cleanup } = setup({ runImpl: () => ({ code: 2, stdout: '', stderr: '' }) });
+    try {
+      await assert.rejects(
+        smb.mount({ host: 'nas', share: 'x', user: 'max', password: 'pw' }),
+        (e) => e.code === 'MOUNT_FAILED' && e.message === 'Einhängen fehlgeschlagen.'
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
   it('reiht Aufrufe je Freigabe seriell ein', async () => {
     const { smb, state, cleanup } = setup({
       runImpl: async (st) => {
@@ -843,6 +869,30 @@ describe('createSmb.listShares', () => {
       await assert.rejects(
         smb.listShares({ host: 'nas', user: 'max', password: 'geheim' }),
         (e) => !e.message.includes('geheim')
+      );
+    } finally { cleanup(); }
+  });
+
+  it('schwärzt ein Passwort mit Randleerzeichen, bevor die Meldung gekürzt wird', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: 1, stdout: '', stderr: ' secret ' })
+    });
+    try {
+      await assert.rejects(
+        smb.listShares({ host: 'nas', user: 'a', password: ' secret ' }),
+        (e) => e.code === 'MOUNT_FAILED' && !e.message.includes('secret') && e.message === '***'
+      );
+    } finally { cleanup(); }
+  });
+
+  it('behält den Ersatztext, wenn smbclient nichts ausgibt', async () => {
+    const { smb, cleanup } = setup({
+      runImpl: () => ({ code: 1, stdout: '', stderr: '' })
+    });
+    try {
+      await assert.rejects(
+        smb.listShares({ host: 'nas', user: 'a', password: 'pw' }),
+        (e) => e.code === 'MOUNT_FAILED' && e.message === 'Auflisten fehlgeschlagen.'
       );
     } finally { cleanup(); }
   });

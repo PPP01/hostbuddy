@@ -286,7 +286,7 @@ function helperMountRules(password, share, host) {
     helperDenied,
     // Exit 2/3 des Helfers → MOUNT_FAILED mit Helfer-Meldung (stdout und stderr)
     (res) => (res.code === 2 || res.code === 3
-      ? makeCodedError('MOUNT_FAILED', redactSecret(output(res).trim(), password) || 'Einhängen fehlgeschlagen.')
+      ? makeCodedError('MOUNT_FAILED', redactSecret(output(res), password).trim() || 'Einhängen fehlgeschlagen.')
       : null)
   ];
 }
@@ -437,7 +437,8 @@ export function createSmb(deps = {}) {
 
       // Sonstiger nicht-null Exit-Code: smbclient schreibt Fehler auf stdout, stderr trägt oft nur
       // Konfigurationswarnungen – deshalb beides zusammen (wie vor runFailure).
-      throw makeCodedError('MOUNT_FAILED', redactSecret(text.trim() || 'Auflisten fehlgeschlagen.', password));
+      // Erst schwärzen, dann kürzen (wie runFailure): ein Passwort mit Randleerzeichen bliebe sonst stehen.
+      throw makeCodedError('MOUNT_FAILED', redactSecret(text, password).trim() || 'Auflisten fehlgeschlagen.');
     });
   }
 
