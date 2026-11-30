@@ -1,6 +1,7 @@
 import { run as defaultRun } from './run.js';
 import { shellQuote } from './shell.js';
 import { normalizeRemotePath } from './paths.js';
+import { createKeyedQueue } from './queue.js';
 
 export const MAX_ENTRIES = 500;
 
@@ -64,8 +65,7 @@ function sortByName(names) {
  * Erzeugt die Fernzugriffs-Schicht: listet pro Aufruf eine Ordnerebene per SSH auf.
  */
 export function createRemote({ run = defaultRun, timeoutMs = 10000 } = {}) {
-  // Ende der Warteschlange je Alias (Kleinschreibung); Einträge verschwinden, sobald nichts mehr wartet.
-  const tails = new Map();
+  const queue = createKeyedQueue();
 
   async function listOnce(alias, parent) {
     const res = await run('ssh', [...SSH_OPTIONS, '--', alias, buildRemoteCommand(parent)], { timeoutMs });
@@ -98,23 +98,8 @@ export function createRemote({ run = defaultRun, timeoutMs = 10000 } = {}) {
       return Promise.reject(makeRemoteError('INVALID_PATH', 'Ungültiger Pfad.'));
     }
     const parent = normalized === '' ? '/' : normalized;
-    const key = String(alias).toLowerCase();
-    const previous = tails.get(key) ?? Promise.resolve();
-    const job = previous.then(async () => {
-      try {
-        return await listOnce(alias, parent);
-      } finally {
-        // Räumt auf, bevor der Aufrufer das Ergebnis sieht; nur das Ende der Warteschlange wird entfernt.
-        if (tails.get(key) === tail) tails.delete(key);
-      }
-    });
-    const tail = job.then(
-      () => {},
-      () => {}
-    );
-    tails.set(key, tail);
-    return job;
+    return queue.enqueue(alias, () => listOnce(alias, parent));
   }
 
-  return { listDirs, _pendingCount: () => tails.size };
+  return { listDirs, _pendingCount: () => queue.size() };
 }

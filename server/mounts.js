@@ -5,6 +5,7 @@ import { makeCodedError, redactSecret } from './errors.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { procMountEntries } from './procmounts.js';
+import { createKeyedQueue } from './queue.js';
 
 function makeMountError(code, message) {
   return makeCodedError(code, message);
@@ -99,15 +100,7 @@ export function createMounts(deps) {
   const mkdir = deps.mkdir ?? ((p) => fs.promises.mkdir(p, { recursive: true }).then(() => {}));
   const rmdir = deps.rmdir ?? ((p) => fs.promises.rmdir(p).catch(() => {}));
 
-  const queues = new Map();
-
-  function enqueue(alias, fn) {
-    const key = alias.toLowerCase();
-    const prev = queues.get(key) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    queues.set(key, next.catch(() => {}));
-    return next;
-  }
+  const { enqueue } = createKeyedQueue();
 
   function list() {
     return toSshfsMounts(parseProcMounts(readProcMounts(), base));

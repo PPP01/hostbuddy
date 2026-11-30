@@ -2,6 +2,7 @@ import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
 import { procMountEntries } from './procmounts.js';
+import { createKeyedQueue } from './queue.js';
 import { makeCodedError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 
@@ -302,15 +303,8 @@ export function createSmb(deps = {}) {
   const probe = deps.probe ?? defaultProbe;
   const helperPath = deps.helper ?? '/usr/local/sbin/ssm-cifs';
 
-  const queues = new Map();
+  const { enqueue } = createKeyedQueue();
   const shareCache = new Map();
-
-  function enqueue(key, fn) {
-    const prev = queues.get(key) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    queues.set(key, next.catch(() => {}));
-    return next;
-  }
 
   function list() {
     const text = readProcMounts();
