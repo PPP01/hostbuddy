@@ -23,6 +23,7 @@ import {
   orderedCodeModes,
   failureApplies,
   folderErrorApplies,
+  hostLineHidesError,
   resolveTheme,
   sameAlias,
   smbAlias,
@@ -175,6 +176,12 @@ describe('viewModel', () => {
     assert.equal(folderErrorApplies('/opt/fhem', { error: 'busy', failedPath: '/opt/anders' }), false);
     assert.equal(folderErrorApplies('/opt/fhem', { error: 'Host-Fehler', failedPath: '' }), false);
     assert.equal(folderErrorApplies('/opt/fhem', { error: '', failedPath: '/opt/fhem' }), false);
+  });
+
+  it('hostLineHidesError: die Host-Zeile der Liste blendet nur Ordnerfehler aus', () => {
+    assert.equal(hostLineHidesError({ path: undefined }, { error: 'busy', failedPath: '/opt' }), true);
+    assert.equal(hostLineHidesError({ path: undefined }, { error: 'Host-Fehler', failedPath: '' }), false);
+    assert.equal(hostLineHidesError({ path: '/opt' }, { error: 'busy', failedPath: '/opt' }), false);
   });
 
   it('Ordner-Aktionen: Einhängen/Aushängen und Dateien/Code nach Abdeckung', () => {

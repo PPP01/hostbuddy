@@ -21,7 +21,7 @@
     <strong class="alias">{target.label}</strong>
     {#if target.persistent}<PersistMark />{/if}
     <span class="endpoint">{target.endpoint}</span>
-    <HostActions {target} {actions} {buttonStyle} />
+    <HostActions {target} {actions} {buttonStyle} hostLine />
     {@render expandButton?.()}
   </div>
   {@render expand?.()}

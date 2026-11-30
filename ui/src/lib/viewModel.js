@@ -43,6 +43,12 @@ export function folderErrorApplies(path, st) {
   return st.error !== '' && st.failedPath === path;
 }
 
+// Die Host-Zeile der Listenansicht zeigt keinen Ordnerfehler: der steht an der Teilmount-Zeile in »Eingehängt«.
+// Host-Fehler (ohne failedPath) bleiben. Die Spaltenansicht nutzt das nicht (Panelkopf ist dort der einzige Ort).
+export function hostLineHidesError(target, st) {
+  return target.path === undefined && Boolean(st.failedPath);
+}
+
 export function orderedCodeModes(defaultMode) {
   const first = CODE_MODES.find((m) => m.value === defaultMode);
   return first ? [first, ...CODE_MODES.filter((m) => m !== first)] : [...CODE_MODES];

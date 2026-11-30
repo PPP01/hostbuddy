@@ -1,11 +1,13 @@
 <script>
   import ActionBar from './parts/ActionBar.svelte';
+  import { hostLineHidesError } from './viewModel.js';
 
   // Knöpfe, Hinweis und Fehler eines Ziels (Eintrag oder Ordner, auch »/«).
-  let { target, actions, buttonStyle = 'both', detail = '' } = $props();
+  // hostLine: Host-Zeile der Listenansicht – ohne Ordnerfehler (der steht an der Teilmount-Zeile).
+  let { target, actions, buttonStyle = 'both', detail = '', hostLine = false } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
-  const error = $derived(actions.visibleError(target));
+  const error = $derived(hostLine && hostLineHidesError(target, st) ? null : actions.visibleError(target));
   const errorText = $derived(
     error?.code === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : error?.text
   );
