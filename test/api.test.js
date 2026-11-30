@@ -2294,7 +2294,7 @@ describe('Dauerhafte Mounts', () => {
 
 describe('Teilmounts (path)', () => {
   const whole = { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1', partial: false };
-  const part = { alias: 'docker1', remotePath: '/srv/app', mountpoint: '/m/docker1@srv-app', partial: true };
+  const part = { alias: 'docker1', remotePath: '/srv/app', mountpoint: '/m/docker1.srv-app', partial: true };
 
   it('POST /api/mount mit path hängt den Ordner ein und merkt ihn nicht im Verlauf', async () => {
     await withHarness({}, async ({ h, post }) => {
@@ -2346,7 +2346,7 @@ describe('Teilmounts (path)', () => {
   it('POST /api/open nimmt den abdeckenden Mount', async () => {
     await withHarness({ mounted: [whole, part] }, async ({ h, post }) => {
       const r1 = await post('/api/open', { alias: 'docker1', kind: 'files', path: '/srv/app/sub' });
-      assert.equal((await r1.json()).path, '/m/docker1@srv-app/sub');
+      assert.equal((await r1.json()).path, '/m/docker1.srv-app/sub');
       const r2 = await post('/api/open', { alias: 'docker1', kind: 'files', path: '/etc' });
       assert.equal((await r2.json()).path, '/m/docker1/etc');
       const r3 = await post('/api/open', { alias: 'docker1', kind: 'files' });

@@ -1227,16 +1227,16 @@ describe('Teilmounts im Zustand', () => {
     const hosts = [{ alias: 'fhem', sourceFile: 'c' }];
     const mounted = [
       { alias: 'fhem', remotePath: '/', mountpoint: '/m/fhem', partial: false },
-      { alias: 'fhem', remotePath: '/opt/b', mountpoint: '/m/fhem@opt-b', partial: true },
-      { alias: 'fhem', remotePath: '/opt/a', mountpoint: '/m/fhem@opt-a', partial: true }
+      { alias: 'fhem', remotePath: '/opt/b', mountpoint: '/m/fhem.opt-b', partial: true },
+      { alias: 'fhem', remotePath: '/opt/a', mountpoint: '/m/fhem.opt-a', partial: true }
     ];
     const s = { ...state, persistent: [{ kind: 'ssh', alias: 'fhem', path: '/opt/a' }] };
     const host = buildView(hosts, s, mounted).groups[0].hosts[0];
     assert.equal(host.mounted, true);
     assert.equal(host.mountpoint, '/m/fhem');
     assert.deepEqual(host.mounts, [
-      { path: '/opt/a', mountpoint: '/m/fhem@opt-a' },
-      { path: '/opt/b', mountpoint: '/m/fhem@opt-b' }
+      { path: '/opt/a', mountpoint: '/m/fhem.opt-a' },
+      { path: '/opt/b', mountpoint: '/m/fhem.opt-b' }
     ]);
     assert.equal(host.persistent, false);
     assert.deepEqual(host.persistentPaths, ['/opt/a']);
@@ -1244,7 +1244,7 @@ describe('Teilmounts im Zustand', () => {
 
   it('buildView: nur Teilmount heißt nicht eingehängt; Host-Anker bleibt vom Ordner-Anker getrennt', () => {
     const hosts = [{ alias: 'fhem', sourceFile: 'c' }];
-    const mounted = [{ alias: 'FHEM', remotePath: '/opt/a', mountpoint: '/m/FHEM@opt-a', partial: true }];
+    const mounted = [{ alias: 'FHEM', remotePath: '/opt/a', mountpoint: '/m/FHEM.opt-a', partial: true }];
     const s = { ...state, persistent: [{ kind: 'ssh', alias: 'fhem' }] };
     const host = buildView(hosts, s, mounted).groups[0].hosts[0];
     assert.equal(host.mounted, false);

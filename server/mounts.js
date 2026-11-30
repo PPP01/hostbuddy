@@ -65,17 +65,17 @@ export function toSshfsMounts(entries) {
     if (hostLower === folderLower) {
       // Ganz-Host-Mount: Ordnername ist der Alias, der Quellpfad ist beliebig (auch von Hand angelegte Mounts).
       mounts.push({ alias: entry.folder, remotePath, mountpoint: entry.mountpoint, partial: false });
-    } else if (folderLower.startsWith(`${hostLower}@`) && remotePath !== '' && remotePath !== '/') {
-      // Teilmount: Ordnername <alias>@<slug>, der Pfad kommt aus der Quelle, nie aus dem Namen.
+    } else if (folderLower.startsWith(`${hostLower}.`) && remotePath !== '' && remotePath !== '/') {
+      // Teilmount: Ordnername <alias>.<slug>, der Pfad kommt aus der Quelle, nie aus dem Namen.
       mounts.push({ alias: entry.folder.slice(0, host.length), remotePath, mountpoint: entry.mountpoint, partial: true });
     }
   }
   return mounts;
 }
 
-/** Name des Mountpunkt-Ordners eines Teilmounts: <alias>@<Pfad ohne führenden / und mit - statt />. */
+/** Name des Mountpunkt-Ordners eines Teilmounts: <alias>.<Pfad ohne führenden / und mit - statt />. */
 export function partialMountName(alias, remotePath) {
-  return `${alias}@${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
+  return `${alias}.${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
 }
 
 /** Sucht den Ganz-Host-Mount (path fehlt oder '/') oder den Teilmount mit genau diesem Pfad. */

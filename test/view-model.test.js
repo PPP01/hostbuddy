@@ -166,11 +166,11 @@ describe('viewModel', () => {
     const host = {
       alias: 'fhem',
       mounted: false,
-      mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem@opt-fhem' }],
+      mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
       persistentPaths: ['/opt/fhem']
     };
     assert.deepEqual(folderMountState(host, '/opt/fhem'), {
-      mounted: true, covered: false, persistent: true, mountpoint: '/m/fhem@opt-fhem'
+      mounted: true, covered: false, persistent: true, mountpoint: '/m/fhem.opt-fhem'
     });
     assert.deepEqual(folderMountState(host, '/opt/fhem/conf'), { mounted: false, covered: true, persistent: false });
     assert.deepEqual(folderMountState(host, '/opt/fhemx'), { mounted: false, covered: false, persistent: false });
@@ -208,10 +208,10 @@ describe('viewModel', () => {
     const fhem = {
       alias: 'fhem',
       mounted: true,
-      mounts: [{ path: '/opt/b', mountpoint: '/m/fhem@opt-b' }, { path: '/opt/a', mountpoint: '/m/fhem@opt-a' }],
+      mounts: [{ path: '/opt/b', mountpoint: '/m/fhem.opt-b' }, { path: '/opt/a', mountpoint: '/m/fhem.opt-a' }],
       persistentPaths: ['/opt/a']
     };
-    const only = { alias: 'nur', title: 'Nur', mounted: false, mounts: [{ path: '/srv', mountpoint: '/m/nur@srv' }], persistentPaths: [] };
+    const only = { alias: 'nur', title: 'Nur', mounted: false, mounts: [{ path: '/srv', mountpoint: '/m/nur.srv' }], persistentPaths: [] };
     const items = mountedItems([{ name: '', hosts: [fhem, only] }], [], 'compact');
     assert.deepEqual(items.map((i) => i.key ?? i.alias), ['fhem', 'fhem:/opt/a', 'fhem:/opt/b', 'nur:/srv']);
     const a = items.find((i) => i.key === 'fhem:/opt/a');

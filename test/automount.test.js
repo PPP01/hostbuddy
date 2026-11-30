@@ -401,7 +401,7 @@ describe('runAutomount mit Ordner-Einträgen (Teilmounts)', () => {
   it('überspringt einen schon eingehängten Teilmount', async () => {
     const env = makeEnv({
       state: folderState(),
-      sshMounted: [{ alias: 'alpha', remotePath: '/opt/a', mountpoint: '/m/alpha@opt-a', partial: true }]
+      sshMounted: [{ alias: 'alpha', remotePath: '/opt/a', mountpoint: '/m/alpha.opt-a', partial: true }]
     });
     const res = await runAutomount(env.deps);
     assert.equal(res.results[0].status, 'skipped');
