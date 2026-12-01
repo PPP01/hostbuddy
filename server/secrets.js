@@ -2,6 +2,7 @@ import { isValidHost, isValidPassword } from './smb.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { makeCodedError } from './errors.js';
 import { run as defaultRun } from './run.js';
+import { APP_ID, APP_NAME, LEGACY_ID } from './appId.js';
 
 // Schlüsselbund-Zugriff über `secret-tool` (Paket libsecret-tools).
 // Jede Operation bekommt genau die Attribute application/kind/host;
@@ -23,7 +24,7 @@ function validate(kind, host) {
 
 /** Label für den Schlüsselbund-Eintrag; Originalschreibweise des Hosts bleibt erhalten. */
 function entryLabel(kind, host) {
-  return kind === 'smb' ? `ssh-mounter: SMB ${host}` : `ssh-mounter: SSH ${host}`;
+  return `${APP_NAME}: ${kind === 'smb' ? 'SMB' : 'SSH'} ${host}`;
 }
 
 /** Einheitliche Fehlerabbildung für set und remove (non-zero Exit). */
@@ -37,31 +38,21 @@ function mapRunError(res) {
   return makeCodedError('KEYRING_FAILED', 'Schlüsselbund-Fehler.');
 }
 
-/** Attribut-Paare für secret-tool (application, kind, host). */
-const attrs = (kind, host) => ['application', 'ssh-mounter', 'kind', kind, 'host', host.toLowerCase()];
+/** Attribut-Paare für secret-tool (application, kind, host); id = LEGACY_ID findet Einträge aus ssh-mounter. */
+const attrs = (kind, host, id = APP_ID) => ['application', id, 'kind', kind, 'host', host.toLowerCase()];
 
 /**
  * Schlüsselbund-Zugriff mit injizierbarem `run`.
  * Gibt { get, set, remove } zurück; alle Methoden sind async.
+ * Einträge aus ssh-mounter (application=ssh-mounter) ziehen beim ersten Lesen auf den neuen Namen um.
  */
 export function createSecrets(deps = {}) {
   const runFn = deps.run ?? defaultRun;
   const ENV = { LC_ALL: 'C' };
 
-  /**
-   * Liest ein gespeichertes Passwort.
-   * Rückgabe: Passwort-String, null (nicht gefunden), oder wirft.
-   */
-  async function get({ kind, host }) {
-    const invalid = validate(kind, host);
-    if (invalid) throw invalid;
-
-    const res = await runFn(
-      'secret-tool',
-      ['lookup', ...attrs(kind, host)],
-      { timeoutMs: 30000, env: ENV }
-    );
-
+  /** Passwort unter dem Namen id; null, wenn es keinen Eintrag gibt; wirft bei Schlüsselbund-Fehlern. */
+  async function lookup(kind, host, id) {
+    const res = await runFn('secret-tool', ['lookup', ...attrs(kind, host, id)], { timeoutMs: 30000, env: ENV });
     if (res.code === 0) {
       // Genau ein abschließendes \r?\n entfernen, nie trim().
       return res.stdout.replace(/\r?\n$/, '');
@@ -72,6 +63,50 @@ export function createSecrets(deps = {}) {
     }
     // ENOENT, TIMEOUT, Exit 1 mit stderr, Exit 2 usw.
     throw mapRunError(res);
+  }
+
+  /** Speichert unter dem neuen Namen; liefert das run-Ergebnis. Das Passwort geht nur über stdin. */
+  function store(kind, host, password) {
+    return runFn(
+      'secret-tool',
+      ['store', `--label=${entryLabel(kind, host)}`, ...attrs(kind, host)],
+      { input: password, timeoutMs: 30000, env: ENV }
+    );
+  }
+
+  /** Entfernt einen Eintrag aus ssh-mounter; Fehler sind egal (dann bleibt er eben liegen). */
+  async function clearLegacy(kind, host) {
+    try {
+      await runFn('secret-tool', ['clear', ...attrs(kind, host, LEGACY_ID)], { timeoutMs: 5000, env: ENV });
+    } catch {
+      // ignoriert
+    }
+  }
+
+  /**
+   * Liest ein gespeichertes Passwort.
+   * Rückgabe: Passwort-String, null (nicht gefunden), oder wirft.
+   */
+  async function get({ kind, host }) {
+    const invalid = validate(kind, host);
+    if (invalid) throw invalid;
+
+    const current = await lookup(kind, host, APP_ID);
+    if (current !== null) return current;
+
+    let legacy;
+    try {
+      legacy = await lookup(kind, host, LEGACY_ID);
+    } catch {
+      return null;
+    }
+    if (legacy === null) return null;
+    try {
+      if ((await store(kind, host, legacy)).code === 0) await clearLegacy(kind, host);
+    } catch {
+      // Umziehen gescheitert: das Passwort gilt trotzdem, der alte Eintrag bleibt.
+    }
+    return legacy;
   }
 
   /**
@@ -85,19 +120,13 @@ export function createSecrets(deps = {}) {
       throw makeCodedError('INVALID', 'Ungültiges Passwort.');
     }
 
-    const label = entryLabel(kind, host);
-    const res = await runFn(
-      'secret-tool',
-      ['store', `--label=${label}`, ...attrs(kind, host)],
-      { input: password, timeoutMs: 30000, env: ENV }
-    );
-
-    if (res.code === 0) return;
-    throw mapRunError(res);
+    const res = await store(kind, host, password);
+    if (res.code !== 0) throw mapRunError(res);
+    await clearLegacy(kind, host);
   }
 
   /**
-   * Löscht einen gespeicherten Schlüsselbund-Eintrag.
+   * Löscht einen gespeicherten Schlüsselbund-Eintrag (auch einen aus ssh-mounter).
    */
   async function remove({ kind, host }) {
     const invalid = validate(kind, host);
@@ -109,8 +138,8 @@ export function createSecrets(deps = {}) {
       { timeoutMs: 5000, env: ENV }
     );
 
-    if (res.code === 0) return;
-    throw mapRunError(res);
+    if (res.code !== 0) throw mapRunError(res);
+    await clearLegacy(kind, host);
   }
 
   return { get, set, remove };

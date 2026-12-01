@@ -2,17 +2,47 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSecrets } from '../server/secrets.js';
 
-// Hilfsfunktion: ein gefälschtes run, das den letzten Aufruf aufzeichnet
-// und das angegebene Ergebnis liefert.
+// Hilfsfunktion: ein gefälschtes run, das alle Aufrufe aufzeichnet
+// und das angegebene Ergebnis liefert; first() ist der eigentliche Aufruf, weitere räumen den alten Namen auf.
 function fakeRun(result) {
-  let lastCmd, lastArgs, lastOpts;
+  const calls = [];
   const fn = async (cmd, args, opts) => {
-    lastCmd = cmd;
-    lastArgs = args;
-    lastOpts = opts;
+    calls.push({ cmd, args, opts });
     return result;
   };
-  fn.last = () => ({ cmd: lastCmd, args: lastArgs, opts: lastOpts });
+  fn.first = () => calls[0];
+  return fn;
+}
+
+// Simulierter Schlüsselbund: Einträge nach application/kind/host; protokolliert alle Argumentlisten.
+function keyringRun({ failStore = false } = {}) {
+  const entries = new Map();
+  const log = [];
+  const keyOf = (args) => {
+    const a = args.filter((x) => !x.startsWith('--'));
+    const attrs = Object.fromEntries([[a[1], a[2]], [a[3], a[4]], [a[5], a[6]]]);
+    return `${attrs.application}|${attrs.kind}|${attrs.host}`;
+  };
+  const fn = async (cmd, args, opts) => {
+    log.push(args);
+    const key = keyOf(args);
+    const ok = { code: 0, signal: null, stdout: '', stderr: '', timedOut: false };
+    if (args[0] === 'lookup') {
+      return entries.has(key) ? { ...ok, stdout: entries.get(key).password } : { ...ok, code: 1 };
+    }
+    if (args[0] === 'store') {
+      if (failStore) return { ...ok, code: 1, stderr: 'kaputt' };
+      entries.set(key, { password: opts.input, label: args[1] });
+      return ok;
+    }
+    if (args[0] === 'clear') {
+      entries.delete(key);
+      return ok;
+    }
+    throw new Error(`unerwartet: ${args[0]}`);
+  };
+  fn.entries = entries;
+  fn.log = log;
   return fn;
 }
 
@@ -33,12 +63,12 @@ describe('createSecrets', () => {
       const run = fakeRun({ code: 0, signal: null, stdout: '', stderr: '', timedOut: false });
       const secrets = createSecrets({ run });
       await secrets.set({ kind: 'smb', host: 'nas', password: 'pw' });
-      const { cmd, args, opts } = run.last();
+      const { cmd, args, opts } = run.first();
       assert.equal(cmd, 'secret-tool');
       assert.deepEqual(args, [
         'store',
-        '--label=ssh-mounter: SMB nas',
-        'application', 'ssh-mounter',
+        '--label=HostDock: SMB nas',
+        'application', 'hostdock',
         'kind', 'smb',
         'host', 'nas'
       ]);
@@ -50,10 +80,10 @@ describe('createSecrets', () => {
       const run = fakeRun({ code: 0, signal: null, stdout: '', stderr: '', timedOut: false });
       const secrets = createSecrets({ run });
       await secrets.set({ kind: 'smb', host: 'NasHome.local', password: 'pw' });
-      const { args } = run.last();
+      const { args } = run.first();
       // Label behält die Originalschreibweise
       assert.ok(
-        args.includes('--label=ssh-mounter: SMB NasHome.local'),
+        args.includes('--label=HostDock: SMB NasHome.local'),
         `Label-Argument fehlt oder falsch: ${JSON.stringify(args)}`
       );
       // host-Attribut muss kleingeschrieben sein
@@ -140,9 +170,9 @@ describe('createSecrets', () => {
       const run = fakeRun({ code: 0, signal: null, stdout: 'geheim', stderr: '', timedOut: false });
       const secrets = createSecrets({ run });
       await secrets.get({ kind: 'smb', host: 'nas' });
-      const { cmd, args, opts } = run.last();
+      const { cmd, args, opts } = run.first();
       assert.equal(cmd, 'secret-tool');
-      assert.deepEqual(args, ['lookup', 'application', 'ssh-mounter', 'kind', 'smb', 'host', 'nas']);
+      assert.deepEqual(args, ['lookup', 'application', 'hostdock', 'kind', 'smb', 'host', 'nas']);
       assert.equal(opts.timeoutMs, 30000);
       assert.deepEqual(opts.env, { LC_ALL: 'C' });
     });
@@ -153,11 +183,67 @@ describe('createSecrets', () => {
       const run = fakeRun({ code: 0, signal: null, stdout: '', stderr: '', timedOut: false });
       const secrets = createSecrets({ run });
       await secrets.remove({ kind: 'smb', host: 'nas' });
-      const { cmd, args, opts } = run.last();
+      const { cmd, args, opts } = run.first();
       assert.equal(cmd, 'secret-tool');
-      assert.deepEqual(args, ['clear', 'application', 'ssh-mounter', 'kind', 'smb', 'host', 'nas']);
+      assert.deepEqual(args, ['clear', 'application', 'hostdock', 'kind', 'smb', 'host', 'nas']);
       assert.equal(opts.timeoutMs, 5000);
       assert.deepEqual(opts.env, { LC_ALL: 'C' });
+    });
+  });
+
+  describe('Übernahme aus ssh-mounter', () => {
+    const OLD = 'ssh-mounter|ssh|docker1';
+    const NEW = 'hostdock|ssh|docker1';
+
+    it('findet ein Passwort nur unter dem alten Namen und zieht es um', async () => {
+      const run = keyringRun();
+      run.entries.set(OLD, { password: 'pw', label: 'alt' });
+      const secrets = createSecrets({ run });
+      assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'pw');
+      assert.deepEqual([...run.entries.keys()], [NEW]);
+      assert.equal(run.entries.get(NEW).label, '--label=HostDock: SSH docker1');
+      assert.equal(run.log.some((args) => args.includes('pw')), false);
+    });
+
+    it('sucht den alten Namen nicht, wenn der neue Eintrag existiert', async () => {
+      const run = keyringRun();
+      run.entries.set(NEW, { password: 'neu', label: 'x' });
+      run.entries.set(OLD, { password: 'alt', label: 'x' });
+      const secrets = createSecrets({ run });
+      assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'neu');
+      assert.equal(run.log.length, 1);
+    });
+
+    it('liefert null, wenn es unter keinem Namen ein Passwort gibt', async () => {
+      const run = keyringRun();
+      const secrets = createSecrets({ run });
+      assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), null);
+    });
+
+    it('liefert das alte Passwort auch, wenn das Umziehen scheitert', async () => {
+      const run = keyringRun({ failStore: true });
+      run.entries.set(OLD, { password: 'pw', label: 'alt' });
+      const secrets = createSecrets({ run });
+      assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'pw');
+      assert.ok(run.entries.has(OLD));
+    });
+
+    it('set entfernt einen alten Eintrag', async () => {
+      const run = keyringRun();
+      run.entries.set(OLD, { password: 'alt', label: 'alt' });
+      const secrets = createSecrets({ run });
+      await secrets.set({ kind: 'ssh', host: 'docker1', password: 'neu' });
+      assert.deepEqual([...run.entries.keys()], [NEW]);
+      assert.equal(run.entries.get(NEW).password, 'neu');
+    });
+
+    it('remove entfernt neuen und alten Eintrag', async () => {
+      const run = keyringRun();
+      run.entries.set(OLD, { password: 'alt', label: 'alt' });
+      run.entries.set(NEW, { password: 'neu', label: 'neu' });
+      const secrets = createSecrets({ run });
+      await secrets.remove({ kind: 'ssh', host: 'docker1' });
+      assert.equal(run.entries.size, 0);
     });
   });
 
