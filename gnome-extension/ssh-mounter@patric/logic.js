@@ -34,6 +34,10 @@ export function isProfileCmdline(cmdline, profileDir) {
   return args.includes(`--user-data-dir=${profileDir}`) && !args.some((a) => a.startsWith('--type='));
 }
 
+/** Zeitlimit (s) für das Menümodell; Aktionen dürfen länger dauern (sshfs bis 15 s, SMB bis 25 s im Server). */
+export const MENU_TIMEOUT_S = 10;
+export const ACTION_TIMEOUT_S = 40;
+
 const DELAYS = [2, 5, 10];
 
 /** Wartezeit in Sekunden vor dem nächsten Verbindungsversuch. */

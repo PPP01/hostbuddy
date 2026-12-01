@@ -14,8 +14,12 @@ UUID="ssh-mounter@patric"
 if [[ "${1:-}" != "--inner" ]]; then
   OUT_DIR="$(readlink -f "${1:-$PWD}")"
   T="$(mktemp -d)"
+  FX_READY=0
   cleanup() {
-    node "$ROOT_DIR/server/client.js" quit >/dev/null 2>&1 || true
+    # Nur den Server des Fixture-HOME beenden – nie einen des echten HOME (falls der Aufbau scheiterte).
+    if [[ "$FX_READY" == "1" ]]; then
+      node "$ROOT_DIR/server/client.js" quit >/dev/null 2>&1 || true
+    fi
     rm -rf "$T"
   }
   trap cleanup EXIT
@@ -33,6 +37,8 @@ if [[ "${1:-}" != "--inner" ]]; then
   # Ab hier ist HOME das Fixture-HOME (auch für cleanup).
   # shellcheck disable=SC1091
   source "$T/env.sh"
+  [[ "$HOME" == "$T"/* ]] || { echo "FEHLER: Fixture-HOME nicht gesetzt" >&2; exit 1; }
+  FX_READY=1
 
   # Zustand für ein volles Menü: docker1 und ein Ordner gepinnt, ha ganz eingehängt.
   mkdir -p "$HOME/.config/ssh-mounter" "$HOME/mnt/ha"
@@ -120,6 +126,20 @@ for _ in $(seq 1 20); do
 done
 grep -q -- "--app=file://.*start-" "$T/browser.log" || fail "Fenster öffnen startete keinen Browser"
 echo "Fenster: $(grep -- '--app=' "$T/browser.log" | tail -1)"
+
+# Doppelklick im Anwendungsmenü: zwei gleichzeitige ShowWindow-Aufrufe per D-Bus öffnen genau ein Fenster.
+BEFORE="$(grep -c -- '--app=' "$T/browser.log")"
+CALLS=()
+for _ in 1 2; do
+  gdbus call --session --dest org.gnome.Shell --object-path /de/patric/SshMounter \
+    --method de.patric.SshMounter.ShowWindow >/dev/null &
+  CALLS+=($!)
+done
+wait "${CALLS[@]}"
+sleep 3
+AFTER="$(grep -c -- '--app=' "$T/browser.log")"
+[[ "$AFTER" -eq $((BEFORE + 1)) ]] || fail "Doppelter ShowWindow-Aufruf öffnete $((AFTER - BEFORE)) Fenster statt 1"
+echo "ShowWindow (doppelt): 1 Fenster"
 
 # Server von außen beenden: Menü muss »ssh-mounter starten« zeigen, Shell bleibt bedienbar.
 node "$(dirname "$0")/../server/client.js" quit

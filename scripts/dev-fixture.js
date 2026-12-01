@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createFixtureHome } from './fixture-home.js';
+import { endpointPath, readEndpoint } from '../server/endpoint.js';
+import { request } from '../server/client.js';
 
 const { home, procFile, busyFile, launchLog, keyringDir, mountRoot, binDir, runtimeDir } = createFixtureHome();
 
@@ -21,10 +23,16 @@ process.stdout.write('  fehler     – Connection refused.\n');
 process.stdout.write('  schluessel – Host-Key-Konflikt.\n');
 process.stdout.write(`Schlüsselbund-Verzeichnis (fake-keyring): ${keyringDir}\n`);
 
+// Der Server öffnet Fenster selbst; in der Fixture schreibt ein Ersatz-Browser nur die Start-URL auf, die wir ausgeben.
+const urlLog = path.join(home, 'start-urls.log');
+const fakeBrowser = path.join(home, 'fixture-browser');
+fs.writeFileSync(fakeBrowser, `#!/bin/sh\nfor a in "$@"; do case "$a" in --app=*) echo "\${a#--app=}" >> '${urlLog}';; esac; done\n`, { mode: 0o755 });
+
 const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
     HOME: home,
+    SSH_MOUNTER_BROWSER: fakeBrowser,
     SSM_PROC_MOUNTS: procFile,
     SSM_CIFS_HELPER: path.join(binDir, 'ssm-cifs'),
     SSM_CIFS_MOUNT_ROOT: mountRoot,
@@ -34,7 +42,29 @@ const child = spawn('node', [path.resolve('server/index.js')], {
     SSM_IDLE_GRACE_MS: '600000',
     SSM_STARTUP_MS: '600000'
   },
-  stdio: ['ignore', 'inherit', 'inherit']
+  stdio: ['ignore', 'pipe', 'inherit']
+});
+
+let printed = 0;
+function printNewUrls() {
+  const urls = fs.existsSync(urlLog) ? fs.readFileSync(urlLog, 'utf8').split('\n').filter(Boolean) : [];
+  for (const url of urls.slice(printed)) {
+    process.stdout.write(`Start-URL (einmal gültig, 60 s): ${url}\n`);
+  }
+  printed = urls.length;
+}
+
+let stdoutBuf = '';
+child.stdout.on('data', (d) => {
+  process.stdout.write(d);
+  stdoutBuf += d.toString();
+  if (!stdoutBuf.includes('READY ')) return;
+  stdoutBuf = '';
+  const ep = readEndpoint(endpointPath(home));
+  if (!ep) return;
+  process.stdout.write(`Weitere Start-URL: HOME=${home} node server/client.js window\n`);
+  request(ep, 'POST', '/api/window', { force: true }).catch((err) => process.stderr.write(`Fenster: ${err.message}\n`));
+  setInterval(printNewUrls, 200).unref();
 });
 
 function cleanup() {

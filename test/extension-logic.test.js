@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACTION_TIMEOUT_S,
   ACTION_UI,
+  MENU_TIMEOUT_S,
   STATUS_DOT,
   isProfileCmdline,
   isServerCmdline,
@@ -37,6 +39,12 @@ describe('Erweiterungslogik', () => {
     assert.equal(isProfileCmdline(cmd('msedge', '--type=renderer', `--user-data-dir=${p}`), p), false);
     assert.equal(isProfileCmdline(cmd('code', '/home/x/.cache/ssh-mounter/ssh-mounter.code-workspace'), p), false);
     assert.equal(isProfileCmdline(cmd('msedge', `--user-data-dir=${p}2`), p), false);
+  });
+
+  it('wartet bei Aktionen länger als der Server für Mounts braucht, beim Menü kurz', () => {
+    // Der Server braucht für sshfs bis 15 s, für SMB bis 25 s; ein früherer Abbruch meldet Fehler trotz Erfolg.
+    assert.ok(ACTION_TIMEOUT_S >= 40);
+    assert.equal(MENU_TIMEOUT_S, 10);
   });
 
   it('reconnectDelay wächst auf 30 s', () => {

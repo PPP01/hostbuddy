@@ -16,7 +16,9 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {
+    ACTION_TIMEOUT_S,
     ACTION_UI,
+    MENU_TIMEOUT_S,
     STATUS_DOT,
     isProfileCmdline,
     isServerCmdline,
@@ -95,7 +97,9 @@ export default class SshMounterExtension extends Extension {
         this._root = this._findRoot();
         this._script = GLib.build_filenamev([this._root, 'bin', 'ssh-mounter']);
         this._serverEntry = GLib.build_filenamev([this._root, 'server', 'index.js']);
-        this._session = new Soup.Session({timeout: 10});
+        // Menü kurz, Aktionen lang (Mounts brauchen im Server bis 25 s), SSE ohne Zeitlimit.
+        this._session = new Soup.Session({timeout: MENU_TIMEOUT_S});
+        this._actionSession = new Soup.Session({timeout: ACTION_TIMEOUT_S});
         this._sseSession = new Soup.Session();
         this._state = 'unknown'; // unknown | up | down | stopped | mismatch | noscript
         this._reason = '';
@@ -145,8 +149,10 @@ export default class SshMounterExtension extends Extension {
         this._dbus?.unexport();
         this._dbus = null;
         this._session?.abort();
+        this._actionSession?.abort();
         this._sseSession?.abort();
         this._session = null;
+        this._actionSession = null;
         this._sseSession = null;
         this._indicator?.destroy();
         this._indicator = null;
@@ -214,7 +220,8 @@ export default class SshMounterExtension extends Extension {
 
     async _request(ep, method, path, body) {
         const msg = this._message(method, path, ep, body);
-        const bytes = await this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null);
+        const session = method === 'GET' ? this._session : this._actionSession;
+        const bytes = await session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null);
         let data = {};
         try {
             data = JSON.parse(decoder.decode(bytes.get_data() ?? new Uint8Array()) || '{}');
@@ -439,7 +446,15 @@ export default class SshMounterExtension extends Extension {
         return null;
     }
 
-    async _showWindow() {
+    // Gleichzeitige Aufrufe (Doppelklick im Anwendungsmenü) teilen sich einen Vorgang: höchstens ein neues Fenster.
+    _showWindow() {
+        this._showing ??= this._doShowWindow().finally(() => {
+            this._showing = null;
+        });
+        return this._showing;
+    }
+
+    async _doShowWindow() {
         this._userStopped = false;
         const ok = await this._ensureServer();
         if (!this._indicator)
