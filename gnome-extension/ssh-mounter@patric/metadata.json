@@ -1,8 +1,0 @@
-{
-  "uuid": "ssh-mounter@patric",
-  "name": "ssh-mounter",
-  "description": "Schnellstart für SSH-Terminal, VS Code und Mounts aus ssh-mounter.",
-  "shell-version": ["46"],
-  "session-modes": ["user", "unlock-dialog"],
-  "version": 1
-}

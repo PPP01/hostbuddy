@@ -1,7 +1,7 @@
-// ssh-mounter – GNOME-Shell-Erweiterung (GNOME 46, Wayland)
+// HostDock – GNOME-Shell-Erweiterung (GNOME 46, Wayland)
 //
 // Tray-Menü als Schnellstart: Terminal, VS Code Remote, Code/Dateien und Ein-/Aushängen mit einem Klick.
-// Die Erweiterung zeigt nur an, was der ssh-mounter-Server liefert (GET /api/tray), und sendet die fertigen
+// Die Erweiterung zeigt nur an, was der HostDock-Server liefert (GET /api/tray), und sendet die fertigen
 // Requests der Aktionen. Sie hält eine SSE-Verbindung zum Server offen; solange sie besteht, beendet er sich nicht
 // (Fenster schließen = in den Tray schließen). Alles Netz- und Prozess-I/O läuft asynchron.
 
@@ -33,9 +33,9 @@ Gio._promisify(Soup.Session.prototype, 'send_async');
 Gio._promisify(Gio.InputStream.prototype, 'read_bytes_async');
 Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 
-const TITLE = 'ssh-mounter';
+const TITLE = 'HostDock';
 const DBUS_IFACE = `<node>
-  <interface name="de.patric.SshMounter">
+  <interface name="de.patric.HostDock">
     <method name="ShowWindow"/>
   </interface>
 </node>`;
@@ -90,12 +90,12 @@ class TrayRow extends PopupMenu.PopupBaseMenuItem {
     }
 });
 
-export default class SshMounterExtension extends Extension {
+export default class HostDockExtension extends Extension {
     enable() {
         this._home = GLib.get_home_dir();
-        this._cacheDir = GLib.build_filenamev([this._home, '.cache', 'ssh-mounter']);
+        this._cacheDir = GLib.build_filenamev([this._home, '.cache', 'hostdock']);
         this._root = this._findRoot();
-        this._script = GLib.build_filenamev([this._root, 'bin', 'ssh-mounter']);
+        this._script = GLib.build_filenamev([this._root, 'bin', 'hostdock']);
         this._serverEntry = GLib.build_filenamev([this._root, 'server', 'index.js']);
         // Menü kurz, Aktionen lang (Mounts brauchen im Server bis 25 s), SSE ohne Zeitlimit.
         this._session = new Soup.Session({timeout: MENU_TIMEOUT_S});
@@ -113,7 +113,7 @@ export default class SshMounterExtension extends Extension {
         this._indicator = new PanelMenu.Button(0.0, TITLE, false);
         this._indicator.add_child(new St.Icon({
             gicon: Gio.FileIcon.new(Gio.File.new_for_path(
-                GLib.build_filenamev([this.path, 'icons', 'ssh-mounter-symbolic.svg']))),
+                GLib.build_filenamev([this.path, 'icons', 'hostdock-symbolic.svg']))),
             style_class: 'system-status-icon',
         }));
         this._indicator.menu.connect('open-state-changed', (_menu, open) => {
@@ -130,7 +130,7 @@ export default class SshMounterExtension extends Extension {
                 this._showWindow().catch(e => logError(e, TITLE));
             },
         });
-        this._dbus.export(Gio.DBus.session, '/de/patric/SshMounter');
+        this._dbus.export(Gio.DBus.session, '/de/patric/HostDock');
 
         this._start().catch(e => logError(e, TITLE));
     }
@@ -368,14 +368,14 @@ export default class SshMounterExtension extends Extension {
             return;
         }
         if (this._state === 'mismatch') {
-            this._addAction('Version passt nicht – ssh-mounter neu starten', () => this._restart());
+            this._addAction('Version passt nicht – HostDock neu starten', () => this._restart());
             return;
         }
         this._addAction('Fenster öffnen', () => this._showWindow());
         const live = this._liveEndpoint() !== null;
         if (!live) {
             menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-            this._addAction('ssh-mounter starten', () => this._startByUser());
+            this._addAction('HostDock starten', () => this._startByUser());
             if (this._reason)
                 this._addHint(this._reason);
             return;
@@ -410,7 +410,7 @@ export default class SshMounterExtension extends Extension {
         }
         const ep = this._liveEndpoint();
         if (!ep) {
-            Main.notifyError(TITLE, 'Der ssh-mounter-Server läuft nicht.');
+            Main.notifyError(TITLE, 'Der HostDock-Server läuft nicht.');
             return;
         }
         let result;
@@ -431,7 +431,7 @@ export default class SshMounterExtension extends Extension {
         }
     }
 
-    // Ein offenes ssh-mounter-Fenster: Browser-Hauptprozess mit dem ssh-mounter-Profil.
+    // Ein offenes HostDock-Fenster: Browser-Hauptprozess mit dem HostDock-Profil.
     _findAppWindow() {
         const profile = GLib.build_filenamev([this._cacheDir, 'profile']);
         for (const actor of global.get_window_actors()) {
@@ -472,7 +472,7 @@ export default class SshMounterExtension extends Extension {
         }
         const ep = this._liveEndpoint();
         if (!ep) {
-            Main.notifyError(TITLE, 'Der ssh-mounter-Server läuft nicht.');
+            Main.notifyError(TITLE, 'Der HostDock-Server läuft nicht.');
             return;
         }
         try {

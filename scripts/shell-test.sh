@@ -5,11 +5,11 @@
 #
 # Aufruf: scripts/shell-test.sh [Ausgabeordner für den Screenshot]
 # Exit 0, wenn die Erweiterung lädt, das Menü die Fixture-Hosts zeigt, eine Aktion ankommt und ein gestoppter
-# Server als »ssh-mounter starten« erscheint.
+# Server als »HostDock starten« erscheint.
 set -euo pipefail
 
 ROOT_DIR="$(dirname "$(dirname "$(readlink -f "$0")")")"
-UUID="ssh-mounter@patric"
+UUID="hostdock@patric"
 
 if [[ "${1:-}" != "--inner" ]]; then
   OUT_DIR="$(readlink -f "${1:-$PWD}")"
@@ -41,9 +41,9 @@ if [[ "${1:-}" != "--inner" ]]; then
   FX_READY=1
 
   # Zustand für ein volles Menü: docker1 und ein Ordner gepinnt, ha ganz eingehängt.
-  mkdir -p "$HOME/.config/ssh-mounter" "$HOME/mnt/ha"
+  mkdir -p "$HOME/.config/hostdock" "$HOME/mnt/ha"
   printf '%s\n' '{"favorites":[{"kind":"ssh","alias":"docker1","level":1},{"kind":"ssh","alias":"docker1","path":"/opt/app","level":1}]}' \
-    > "$HOME/.config/ssh-mounter/state.json"
+    > "$HOME/.config/hostdock/state.json"
   printf 'ha:/ %s fuse.sshfs rw,nosuid,nodev 0 0\n' "$HOME/mnt/ha" > "$SSM_PROC_MOUNTS"
 
   mkdir -p "$T/data/gnome-shell/extensions" "$T/config"
@@ -54,7 +54,7 @@ if [[ "${1:-}" != "--inner" ]]; then
 
   env -u GNOME_SHELL_SESSION_MODE -u DISPLAY -u WAYLAND_DISPLAY \
     XDG_DATA_HOME="$T/data" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$HOME/.cache" \
-    SSH_MOUNTER_BROWSER="$T/fake-browser" SSM_NO_SYSTEMD_RUN=1 SSM_IDLE_GRACE_MS=2000 \
+    HOSTDOCK_BROWSER="$T/fake-browser" SSM_NO_SYSTEMD_RUN=1 SSM_IDLE_GRACE_MS=2000 \
     T="$T" OUT_DIR="$OUT_DIR" \
     dbus-run-session -- "$0" --inner
   exit $?
@@ -84,10 +84,10 @@ echo "Erweiterungszustand: $(ev "Main.extensionManager.lookup('$UUID')?.state + 
 ev "Main.extensionManager.lookup('$UUID')?.state === 1" | grep -q "'true'" || fail "Erweiterung nicht aktiv"
 
 for _ in $(seq 1 40); do
-  [[ -f "$HOME/.cache/ssh-mounter/endpoint.json" ]] && break
+  [[ -f "$HOME/.cache/hostdock/endpoint.json" ]] && break
   sleep 0.5
 done
-[[ -f "$HOME/.cache/ssh-mounter/endpoint.json" ]] || fail "Server wurde nicht gestartet"
+[[ -f "$HOME/.cache/hostdock/endpoint.json" ]] || fail "Server wurde nicht gestartet"
 sleep 1
 
 MENU="Main.panel.statusArea['$UUID'].menu"
@@ -131,8 +131,8 @@ echo "Fenster: $(grep -- '--app=' "$T/browser.log" | tail -1)"
 BEFORE="$(grep -c -- '--app=' "$T/browser.log")"
 CALLS=()
 for _ in 1 2; do
-  gdbus call --session --dest org.gnome.Shell --object-path /de/patric/SshMounter \
-    --method de.patric.SshMounter.ShowWindow >/dev/null &
+  gdbus call --session --dest org.gnome.Shell --object-path /de/patric/HostDock \
+    --method de.patric.HostDock.ShowWindow >/dev/null &
   CALLS+=($!)
 done
 wait "${CALLS[@]}"
@@ -141,14 +141,14 @@ AFTER="$(grep -c -- '--app=' "$T/browser.log")"
 [[ "$AFTER" -eq $((BEFORE + 1)) ]] || fail "Doppelter ShowWindow-Aufruf öffnete $((AFTER - BEFORE)) Fenster statt 1"
 echo "ShowWindow (doppelt): 1 Fenster"
 
-# Server von außen beenden: Menü muss »ssh-mounter starten« zeigen, Shell bleibt bedienbar.
+# Server von außen beenden: Menü muss »HostDock starten« zeigen, Shell bleibt bedienbar.
 node "$(dirname "$0")/../server/client.js" quit
 sleep 1
 ev "$MENU.close(); $MENU.open(false); true" >/dev/null
 sleep 1
 LIST="$(ev "$ITEMS")"
 echo "Menü nach Stopp: $LIST"
-grep -q "ssh-mounter starten" <<<"$LIST" || fail "Menü zeigt nach Stopp nicht »ssh-mounter starten«"
+grep -q "HostDock starten" <<<"$LIST" || fail "Menü zeigt nach Stopp nicht »HostDock starten«"
 
 if grep -E "JS ERROR|$UUID.*(Error|error)" "$T/shell.log" >/dev/null; then
   grep -E -A5 "JS ERROR|$UUID" "$T/shell.log" | head -40 >&2

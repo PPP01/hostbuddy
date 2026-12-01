@@ -11,7 +11,7 @@ import {
   parseEndpoint,
   reconnectDelay,
   responseFeedback
-} from '../gnome-extension/ssh-mounter@patric/logic.js';
+} from '../gnome-extension/hostdock@patric/logic.js';
 
 const KEY = 'c'.repeat(64);
 const cmd = (...args) => `${args.join('\0')}\0`;
@@ -34,10 +34,10 @@ describe('Erweiterungslogik', () => {
   });
 
   it('isProfileCmdline erkennt nur Browser-Hauptprozesse mit dem Profil', () => {
-    const p = '/home/x/.cache/ssh-mounter/profile';
+    const p = '/home/x/.cache/hostdock/profile';
     assert.equal(isProfileCmdline(cmd('msedge', `--user-data-dir=${p}`, '--app=x'), p), true);
     assert.equal(isProfileCmdline(cmd('msedge', '--type=renderer', `--user-data-dir=${p}`), p), false);
-    assert.equal(isProfileCmdline(cmd('code', '/home/x/.cache/ssh-mounter/ssh-mounter.code-workspace'), p), false);
+    assert.equal(isProfileCmdline(cmd('code', '/home/x/.cache/hostdock/hostdock.code-workspace'), p), false);
     assert.equal(isProfileCmdline(cmd('msedge', `--user-data-dir=${p}2`), p), false);
   });
 

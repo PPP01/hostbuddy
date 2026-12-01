@@ -28,7 +28,7 @@ export function isServerCmdline(cmdline, serverEntry) {
   return splitCmdline(cmdline).slice(1).includes(serverEntry);
 }
 
-/** Ist das ein Browser-Hauptprozess (kein --type=) mit dem ssh-mounter-Profil? */
+/** Ist das ein Browser-Hauptprozess (kein --type=) mit dem HostDock-Profil? */
 export function isProfileCmdline(cmdline, profileDir) {
   const args = splitCmdline(cmdline);
   return args.includes(`--user-data-dir=${profileDir}`) && !args.some((a) => a.startsWith('--type='));
