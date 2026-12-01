@@ -7,6 +7,15 @@ import { makeTempHome } from './helpers.js';
 import { cifsNotice, pathExists, procMountsNotice } from '../server/index.js';
 import { procMountsReader } from '../server/procmounts.js';
 
+// Ersatz-Browser: schreibt seine Argumente zeilenweise nach $FAKE_BROWSER_LOG.
+function writeFakeBrowser(dir) {
+  const file = path.join(dir, 'fake-browser');
+  fs.writeFileSync(file, '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$FAKE_BROWSER_LOG"\n', { mode: 0o755 });
+  return file;
+}
+
+const startFiles = (cacheDir) => fs.readdirSync(cacheDir).filter((f) => /^start-[0-9a-f]{16}\.html$/.test(f));
+
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {
     env: {
@@ -71,28 +80,58 @@ describe('server/index.js', () => {
     }
   });
 
-  it('startet mit start.html, tauscht Token, verhindert Zweitstart und beendet bei Leerlauf', async () => {
+  it('öffnet Fenster per API mit je eigenem Token, verhindert Zweitstart und beendet bei Leerlauf', async () => {
     const { home, cleanup } = makeTempHome();
-    const srv = startServer(home);
+    const browserLog = path.join(home, 'browser.log');
+    const srv = startServer(home, { SSH_MOUNTER_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: browserLog });
     try {
       const readyLine = await srv.ready;
-      assert.match(readyLine, /^READY file:\/\/.+\/\.cache\/ssh-mounter\/start\.html$/);
-
+      const match = /^READY (.+\/\.cache\/ssh-mounter\/endpoint\.json)$/.exec(readyLine);
+      assert.ok(match, readyLine);
       const cacheDir = path.join(home, '.cache/ssh-mounter');
-      const startHtml = path.join(cacheDir, 'start.html');
       assert.equal(fs.statSync(cacheDir).mode & 0o777, 0o700);
-      assert.equal(fs.statSync(startHtml).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(match[1]).mode & 0o777, 0o600);
+      const ep = JSON.parse(fs.readFileSync(match[1], 'utf8'));
+      assert.equal(ep.protocol, 1);
+      assert.equal(ep.pid, srv.child.pid);
+      assert.match(ep.key, /^[0-9a-f]{64}$/);
+      assert.equal(srv.getStdout().includes(ep.key), false);
+      assert.deepEqual(startFiles(cacheDir), []);
 
-      const html = fs.readFileSync(startHtml, 'utf8');
-      const actionMatch = /action="(http:\/\/127\.0\.0\.1:\d+\/auth)"/.exec(html);
-      const tokenMatch = /name="t"\s+value="([0-9a-f]{32,})"/.exec(html);
-      assert.ok(actionMatch);
-      assert.ok(tokenMatch);
-      const authUrl = actionMatch[1];
-      const baseUrl = authUrl.replace(/\/auth$/, '');
-      const token = tokenMatch[1];
+      const baseUrl = `http://127.0.0.1:${ep.port}`;
+      const tray = { 'X-SSM-Key': ep.key, 'X-SSM': '1', 'Content-Type': 'application/json' };
+      const openWindow = () => fetch(`${baseUrl}/api/window`, { method: 'POST', headers: tray, body: '{"force":true}' });
 
-      assert.equal(srv.getStdout().includes(token), false);
+      // Zwei schnelle Fenster: zwei Startdateien, beide Tokens einzeln gültig
+      assert.equal((await openWindow()).status, 200);
+      assert.equal((await openWindow()).status, 200);
+      const files = startFiles(cacheDir);
+      assert.equal(files.length, 2);
+      // Der Ersatz-Browser schreibt asynchron nach dem Start; kurz auf beide Aufrufe warten.
+      const appLines = () => (fs.existsSync(browserLog) ? fs.readFileSync(browserLog, 'utf8') : '').split('\n').filter((l) => l.startsWith('--app='));
+      for (let i = 0; i < 100 && appLines().length < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+      const apps = appLines();
+      assert.deepEqual(apps.sort(), files.map((f) => `--app=file://${path.join(cacheDir, f)}`).sort());
+      const tokens = files.map((f) => {
+        const full = path.join(cacheDir, f);
+        assert.equal(fs.statSync(full).mode & 0o777, 0o600);
+        const html = fs.readFileSync(full, 'utf8');
+        assert.ok(html.includes(`action="${baseUrl}/auth"`));
+        return /name="t"\s+value="([0-9a-f]{64})"/.exec(html)[1];
+      });
+      assert.notEqual(tokens[0], tokens[1]);
+
+      const auth = (t) => fetch(`${baseUrl}/auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `t=${t}`
+      });
+      const first = await auth(tokens[0]);
+      assert.equal(first.status, 200);
+      const cookie = first.headers.get('set-cookie').split(';')[0];
+      assert.equal((await auth(tokens[0])).status, 403);
+      assert.equal((await auth(tokens[1])).status, 200);
+      assert.deepEqual(startFiles(cacheDir), []);
 
       // Zweiter Start -> Exit 1
       const srv2 = startServer(home);
@@ -101,40 +140,51 @@ describe('server/index.js', () => {
       assert.equal(res2.code, 1);
       assert.ok(res2.stderr.includes('ssh-mounter läuft bereits.'));
 
-      // POST /auth -> 200 + Cookie, start.html gelöscht
-      const authRes = await fetch(authUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `t=${token}`
-      });
-      assert.equal(authRes.status, 200);
-      const cookie = authRes.headers.get('set-cookie').split(';')[0];
-      assert.equal(fs.existsSync(startHtml), false);
+      // Fenster verbunden -> /api/window ohne force öffnet keins
+      const acW = new AbortController();
+      await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookie }, signal: acW.signal });
+      const again = await fetch(`${baseUrl}/api/window`, { method: 'POST', headers: tray, body: '{}' });
+      assert.deepEqual(await again.json(), { ok: true, alreadyOpen: true });
+      acW.abort();
 
-      // Zweiter Tausch -> 403
-      const replay = await fetch(authUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `t=${token}`
-      });
-      assert.equal(replay.status, 403);
-
-      // Neuladen: zweite SSE-Verbindung öffnen, erste schließen -> Server bleibt am Leben
-      const ac1 = new AbortController();
-      await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookie }, signal: ac1.signal });
-      const ac2 = new AbortController();
-      await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookie }, signal: ac2.signal });
-      ac1.abort();
-      await new Promise((r) => setTimeout(r, 350));
+      // Erweiterung hält den Server über die Leerlaufzeit hinaus am Leben
+      const acT = new AbortController();
+      await fetch(`${baseUrl}/api/events`, { headers: { 'X-SSM-Key': ep.key }, signal: acT.signal });
+      await new Promise((r) => setTimeout(r, 400));
       assert.equal(srv.child.exitCode, null);
 
-      // Letzte Verbindung schließen -> beendet innerhalb von 2s mit Code 0
-      ac2.abort();
+      // Letzte Verbindung schließen -> beendet innerhalb von 2 s mit Code 0, Endpunktdatei weg
+      acT.abort();
       const exitResult = await Promise.race([
         srv.exited,
         new Promise((_, reject) => setTimeout(() => reject(new Error('Server nicht beendet')), 2000))
       ]);
       assert.equal(exitResult.code, 0);
+      assert.equal(fs.existsSync(match[1]), false);
+    } finally {
+      try {
+        srv.child.kill('SIGKILL');
+      } catch {}
+      cleanup();
+    }
+  });
+
+  it('beendet sich über /api/quit und räumt offene Startdateien weg', async () => {
+    const { home, cleanup } = makeTempHome();
+    const srv = startServer(home, { SSH_MOUNTER_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: path.join(home, 'b.log') });
+    try {
+      await srv.ready;
+      const cacheDir = path.join(home, '.cache/ssh-mounter');
+      const ep = JSON.parse(fs.readFileSync(path.join(cacheDir, 'endpoint.json'), 'utf8'));
+      const headers = { 'X-SSM-Key': ep.key, 'X-SSM': '1', 'Content-Type': 'application/json' };
+      await fetch(`http://127.0.0.1:${ep.port}/api/window`, { method: 'POST', headers, body: '{"force":true}' });
+      assert.equal(startFiles(cacheDir).length, 1);
+      const r = await fetch(`http://127.0.0.1:${ep.port}/api/quit`, { method: 'POST', headers, body: '{}' });
+      assert.equal(r.status, 200);
+      const exitResult = await srv.exited;
+      assert.equal(exitResult.code, 0);
+      assert.deepEqual(startFiles(cacheDir), []);
+      assert.equal(fs.existsSync(path.join(cacheDir, 'endpoint.json')), false);
     } finally {
       try {
         srv.child.kill('SIGKILL');

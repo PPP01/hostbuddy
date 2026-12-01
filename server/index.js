@@ -9,6 +9,8 @@ import { createAutomountService } from './automountService.js';
 import { createLauncher } from './launch.js';
 import { acquireLock, createIdleWatcher } from './lifecycle.js';
 import { createBackends } from './backends.js';
+import { createBrowser } from './browser.js';
+import { endpointPath, removeEndpoint, writeEndpoint } from './endpoint.js';
 import { createGuard } from './security.js';
 import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
@@ -17,7 +19,10 @@ import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
 import { createWorkspace } from './workspace.js';
 
-export const pathExists = (p) => fs.promises.access(p).then(() => true, () => false);
+// Gültigkeit eines Einmal-Tokens (und seiner Startdatei) für ein neues Fenster.
+const TOKEN_TTL_MS = 60000;
+
+export const pathExists =(p) => fs.promises.access(p).then(() => true, () => false);
 
 function buildStartHtml(port, token) {
   return (
@@ -71,7 +76,6 @@ export function main() {
     process.exit(1);
   }
 
-  const startHtmlPath = path.join(cacheDir, 'start.html');
   const sshDir = path.join(home, '.ssh');
   const sshConfigPath = path.join(sshDir, 'config');
   const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
@@ -90,14 +94,20 @@ export function main() {
     process.stderr.write(`Hinweis: state.json konnte nicht migriert werden: ${err?.message ?? err}\n`);
   }
 
-  const bootstrapToken = crypto.randomBytes(32).toString('hex');
+  // Zugang der GNOME-Erweiterung (X-SSM-Key); steht nur in endpoint.json (0600).
+  const clientKey = crypto.randomBytes(32).toString('hex');
+  const endpointFile = endpointPath(home);
+  const browser = createBrowser({ env: process.env, profileDir: path.join(cacheDir, 'profile') });
+  // Offene Startdateien je Token; sie verschwinden beim Einlösen, nach Ablauf oder beim Beenden.
+  const startFiles = new Map();
+  let windowClients = 0;
 
-  function removeStartHtml() {
-    try {
-      fs.unlinkSync(startHtmlPath);
-    } catch {
-      // Ignorieren
-    }
+  function removeStartFile(token) {
+    const entry = startFiles.get(token);
+    if (!entry) return;
+    startFiles.delete(token);
+    clearTimeout(entry.timer);
+    fs.rmSync(entry.file, { force: true });
   }
 
   let server;
@@ -108,7 +118,8 @@ export function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     watcher?.stop();
-    removeStartHtml();
+    for (const token of [...startFiles.keys()]) removeStartFile(token);
+    removeEndpoint(endpointFile, process.pid);
     lock.release();
     if (server) {
       server.closeAllConnections?.();
@@ -141,10 +152,27 @@ export function main() {
   server.listen(0, '127.0.0.1', () => {
     const { port } = server.address();
     const guard = createGuard({
-      bootstrapToken,
       hostHeader: `127.0.0.1:${port}`,
-      onExchanged: removeStartHtml
+      clientKey,
+      tokenTtlMs: TOKEN_TTL_MS,
+      onExchanged: removeStartFile
     });
+
+    // Neues Fenster: eigenes Einmal-Token in eigener Startdatei, damit sich parallele Aufrufe nicht überschreiben.
+    async function openWindow() {
+      const token = guard.issueToken();
+      const file = path.join(cacheDir, `start-${crypto.randomBytes(8).toString('hex')}.html`);
+      fs.writeFileSync(file, buildStartHtml(port, token), { encoding: 'utf8', mode: 0o600 });
+      const timer = setTimeout(() => removeStartFile(token), TOKEN_TTL_MS);
+      timer.unref();
+      startFiles.set(token, { file, timer });
+      try {
+        await browser.open(`file://${file}`);
+      } catch (err) {
+        removeStartFile(token);
+        throw err;
+      }
+    }
 
     const launcher = createLauncher();
     const { mounts, smb } = createBackends({ home });
@@ -166,13 +194,24 @@ export function main() {
       listKeys: () => listKeys(sshDir),
       exists: pathExists,
       uiDir,
-      onClientConnected: () => watcher.connected(),
-      onClientDisconnected: () => watcher.disconnected()
+      onClientConnected: (client) => {
+        if (client === 'window') windowClients += 1;
+        watcher.connected();
+      },
+      onClientDisconnected: (client) => {
+        if (client === 'window') windowClients = Math.max(0, windowClients - 1);
+        watcher.disconnected();
+      },
+      openWindow,
+      hasWindow: () => windowClients > 0,
+      quit: () => {
+        browser.killAll();
+        shutdown();
+      }
     });
 
-    fs.writeFileSync(startHtmlPath, buildStartHtml(port, bootstrapToken), { encoding: 'utf8', mode: 0o600 });
-    fs.chmodSync(startHtmlPath, 0o600);
-    process.stdout.write(`READY file://${startHtmlPath}\n`);
+    writeEndpoint(endpointFile, { pid: process.pid, port, startedAt: Date.now(), key: clientKey });
+    process.stdout.write(`READY ${endpointFile}\n`);
 
     // Dienst beim Start abgleichen (verschobenes Projekt, von Hand deaktiviert); Fehler nur auf stderr.
     Promise.resolve()
