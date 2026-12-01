@@ -30,7 +30,7 @@ describe('createGuard', () => {
 
     assert.deepEqual(
       guard.check({ headers: { host: '127.0.0.1:4567', cookie: 'ssm=sess-xyz' } }, { mutating: false }),
-      { ok: true }
+      { ok: true, client: 'window' }
     );
 
     const badHost = guard.check({ headers: { host: '127.0.0.1:1', cookie: 'ssm=sess-xyz' } }, { mutating: false });
@@ -110,7 +110,7 @@ describe('createGuard', () => {
 
     assert.deepEqual(
       guard.check({ headers: { host: '127.0.0.1:9999', cookie: cookiePair } }, { mutating: false }),
-      { ok: true }
+      { ok: true, client: 'window' }
     );
 
     // Zweiter Tausch mit demselben Token -> 403
@@ -120,5 +120,65 @@ describe('createGuard', () => {
       true
     );
     assert.equal(resReplay.statusCode, 403);
+  });
+});
+
+describe('createGuard – Tokens und Client-Schlüssel', () => {
+  const HOST = '127.0.0.1:7000';
+  const KEY = 'k'.repeat(64);
+
+  function tausch(guard, token) {
+    const res = makeRes();
+    guard.exchange({ method: 'POST', url: '/auth', headers: { host: HOST } }, res, `t=${token}`);
+    return res.statusCode;
+  }
+
+  it('stellt mehrere Einmal-Tokens aus, jedes genau einmal gültig', () => {
+    const eingelöst = [];
+    const guard = createGuard({ hostHeader: HOST, onExchanged: (t) => eingelöst.push(t) });
+    const a = guard.issueToken();
+    const b = guard.issueToken();
+    assert.match(a, /^[0-9a-f]{64}$/);
+    assert.match(b, /^[0-9a-f]{64}$/);
+    assert.notEqual(a, b);
+    assert.equal(tausch(guard, b), 200);
+    assert.equal(tausch(guard, a), 200);
+    assert.equal(tausch(guard, a), 403);
+    assert.deepEqual(eingelöst, [b, a]);
+  });
+
+  it('lehnt abgelaufene Tokens ab', () => {
+    let jetzt = 1000;
+    const guard = createGuard({ hostHeader: HOST, tokenTtlMs: 500, now: () => jetzt });
+    const t = guard.issueToken();
+    jetzt += 501;
+    assert.equal(tausch(guard, t), 403);
+  });
+
+  it('akzeptiert den Client-Schlüssel als Zugang der Erweiterung', () => {
+    const guard = createGuard({ hostHeader: HOST, clientKey: KEY });
+    assert.deepEqual(guard.check({ headers: { host: HOST, 'x-ssm-key': KEY } }, { mutating: false }), {
+      ok: true,
+      client: 'tray'
+    });
+    assert.equal(guard.check({ headers: { host: HOST, 'x-ssm-key': 'falsch' } }, { mutating: false }).status, 401);
+    assert.equal(guard.check({ headers: { host: 'evil:1', 'x-ssm-key': KEY } }, { mutating: false }).status, 403);
+    assert.equal(
+      guard.check({ headers: { host: HOST, 'x-ssm-key': KEY, 'content-type': 'application/json' } }, { mutating: true }).status,
+      403
+    );
+    assert.deepEqual(
+      guard.check(
+        { headers: { host: HOST, 'x-ssm-key': KEY, 'x-ssm': '1', 'content-type': 'application/json' } },
+        { mutating: true }
+      ),
+      { ok: true, client: 'tray' }
+    );
+  });
+
+  it('ignoriert X-SSM-Key, wenn kein Client-Schlüssel gesetzt ist', () => {
+    const guard = createGuard({ hostHeader: HOST });
+    assert.equal(guard.check({ headers: { host: HOST, 'x-ssm-key': '' } }, { mutating: false }).status, 401);
+    assert.equal(guard.check({ headers: { host: HOST, 'x-ssm-key': KEY } }, { mutating: false }).status, 401);
   });
 });
