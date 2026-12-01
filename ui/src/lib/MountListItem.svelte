@@ -27,8 +27,8 @@
     <StatusDot mounted={target.mounted} />
     {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{target.label}</span>
-    {#if target.persistent}<PersistMark />{/if}
     <ErrorMark text={error?.text} />
+    {#if target.persistent}<PersistMark />{/if}
   </button>
   {#if target.toggle}
     <button
@@ -75,7 +75,9 @@
     font: inherit;
   }
 
+  /* Füllt die Zeile: Fehlermarke und Anker stehen rechts, der Anker direkt vor dem Knopf. */
   .alias {
+    flex: 1;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
