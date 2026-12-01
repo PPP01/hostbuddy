@@ -221,6 +221,26 @@ describe('server/index.js Migration', () => {
   });
 });
 
+describe('server/index.js Übernahme aus ssh-mounter', () => {
+  it('übernimmt beim Start die Zustandsdatei aus ~/.config/ssh-mounter', async () => {
+    const { home, cleanup } = makeTempHome();
+    const oldDir = path.join(home, '.config', 'ssh-mounter');
+    fs.mkdirSync(oldDir, { recursive: true });
+    fs.writeFileSync(path.join(oldDir, 'state.json'), JSON.stringify({ seeded: true, groups: ['Alt'], hostGroup: {} }), 'utf8');
+    const srv = startServer(home);
+    try {
+      await srv.ready;
+      const raw = JSON.parse(fs.readFileSync(path.join(home, '.config', 'hostdock', 'state.json'), 'utf8'));
+      assert.deepEqual(raw.groups, ['Alt']);
+      assert.equal(fs.existsSync(oldDir), false);
+    } finally {
+      srv.child.kill('SIGKILL');
+      await srv.exited;
+      cleanup();
+    }
+  });
+});
+
 describe('server/index.js Migrationsfehler', () => {
   it('startet trotz nicht schreibbarem Zustandsordner und warnt auf stderr', async (t) => {
     if (process.getuid?.() === 0) return t.skip('root ignoriert Dateirechte');

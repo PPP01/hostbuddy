@@ -18,6 +18,7 @@ import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
 import { createWorkspace } from './workspace.js';
+import { migrateLegacy } from './legacy.js';
 import { APP_ID, APP_NAME, cacheDir as appCacheDir, statePath as appStatePath } from './appId.js';
 
 // Gültigkeit eines Einmal-Tokens (und seiner Startdatei) für ein neues Fenster.
@@ -54,7 +55,7 @@ export function cifsNotice(env = process.env) {
   return out;
 }
 
-export function main() {
+export async function main() {
   const home = process.env.HOME || os.homedir();
   const graceMs = Number(process.env.SSM_IDLE_GRACE_MS ?? 30000);
   const startupMs = Number(process.env.SSM_STARTUP_MS ?? 30000);
@@ -65,6 +66,11 @@ export function main() {
   if (procNotice) process.stderr.write(procNotice);
   const cifsHints = cifsNotice();
   if (cifsHints) process.stderr.write(cifsHints);
+
+  // Daten aus ssh-mounter (früherer Name) vor allem anderen übernehmen; idempotent, wirft nie.
+  const legacy = await migrateLegacy({ home });
+  for (const m of legacy.moved) process.stderr.write(`Übernommen aus ssh-mounter: ${m}\n`);
+  for (const n of legacy.notes) process.stderr.write(`Hinweis: ${n}\n`);
 
   const cacheDir = appCacheDir(home);
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
@@ -234,10 +240,8 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
-  try {
-    main();
-  } catch (err) {
+  main().catch((err) => {
     process.stderr.write(`${APP_NAME} konnte nicht starten: ${err?.message ?? err}\n`);
     process.exit(1);
-  }
+  });
 }
