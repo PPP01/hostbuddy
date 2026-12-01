@@ -270,3 +270,111 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     }
   });
 });
+
+// Nachgebautes Projekt: echtes Startskript, Server-Attrappe (beendet sich sofort) und npm-Attrappe.
+// `npmExit`: Exit-Code der npm-Attrappe; bei 0 schreibt sie wie vite ein frisches ui/dist/index.html.
+function makeFakeProject(home, { npmExit = 0 } = {}) {
+  const proj = path.join(home, 'proj');
+  for (const d of ['bin', 'server', 'ui/src', 'ui/dist', 'tools']) fs.mkdirSync(path.join(proj, d), { recursive: true });
+  fs.copyFileSync(SCRIPT_PATH, path.join(proj, 'bin/ssh-mounter'));
+  fs.chmodSync(path.join(proj, 'bin/ssh-mounter'), 0o755);
+  const log = path.join(home, 'log.txt');
+  fs.writeFileSync(path.join(proj, 'server/index.js'), `require('fs').appendFileSync(${JSON.stringify(log)}, 'server\\n');\n`);
+  fs.writeFileSync(path.join(proj, 'package.json'), '{"type":"commonjs"}\n');
+  fs.writeFileSync(path.join(proj, 'ui/index.html'), '<!doctype html>\n');
+  fs.writeFileSync(path.join(proj, 'ui/src/App.svelte'), '<p>x</p>\n');
+  const tools = path.join(proj, 'tools');
+  fs.writeFileSync(path.join(tools, 'npm'), [
+    '#!/usr/bin/env bash',
+    `echo "npm $* in $PWD" >> ${JSON.stringify(log)}`,
+    `if [[ ${npmExit} -eq 0 ]]; then mkdir -p ui/dist && echo built > ui/dist/index.html; fi`,
+    `exit ${npmExit}`
+  ].join('\n'), { mode: 0o755 });
+  fs.symlinkSync(process.execPath, path.join(tools, 'node'));
+  const browser = makeFakeBrowser(home, 'fake-browser', 'exit 0');
+  const start = () => run(path.join(proj, 'bin/ssh-mounter'), [], {
+    timeoutMs: 10000,
+    env: { HOME: home, PATH: `${tools}:/usr/bin:/bin`, SSH_MOUNTER_BROWSER: browser }
+  });
+  const readLog = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
+  return { proj, start, readLog };
+}
+
+// Setzt die Änderungszeit: `age` Sekunden in der Vergangenheit.
+function setAge(file, age) {
+  const t = new Date(Date.now() - age * 1000);
+  fs.utimesSync(file, t, t);
+}
+
+describe('bin/ssh-mounter baut eine veraltete Oberfläche neu (#12)', () => {
+  it('baut, wenn ui/dist fehlt, und startet danach den Server', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const { proj, start, readLog } = makeFakeProject(home);
+      fs.rmSync(path.join(proj, 'ui/dist'), { recursive: true });
+      const res = await start();
+      assert.equal(res.code, 0, res.stderr);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'server']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('baut, wenn eine Quelldatei neuer ist als der Build', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const { proj, start, readLog } = makeFakeProject(home);
+      fs.writeFileSync(path.join(proj, 'ui/dist/index.html'), 'alt\n');
+      for (const f of ['package.json', 'ui/index.html', 'ui/src', 'bin/ssh-mounter']) setAge(path.join(proj, f), 600);
+      setAge(path.join(proj, 'ui/dist/index.html'), 300);
+      const res = await start();
+      assert.equal(res.code, 0, res.stderr);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'server']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('baut nicht, wenn der Build aktuell ist', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const { proj, start, readLog } = makeFakeProject(home);
+      fs.writeFileSync(path.join(proj, 'ui/dist/index.html'), 'aktuell\n');
+      for (const f of ['package.json', 'ui/index.html', 'ui/src/App.svelte', 'ui/src']) setAge(path.join(proj, f), 600);
+      const res = await start();
+      assert.equal(res.code, 0, res.stderr);
+      assert.deepEqual(readLog(), ['server']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('startet mit Warnung auf dem alten Build, wenn der Neubau fehlschlägt', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const { proj, start, readLog } = makeFakeProject(home, { npmExit: 1 });
+      fs.writeFileSync(path.join(proj, 'ui/dist/index.html'), 'alt\n');
+      setAge(path.join(proj, 'ui/dist/index.html'), 600);
+      const res = await start();
+      assert.equal(res.code, 0, res.stderr);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'server']);
+      assert.match(res.stderr, /Neubau der Oberfläche fehlgeschlagen/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('bricht ab, wenn der Neubau fehlschlägt und es keinen Build gibt', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const { proj, start, readLog } = makeFakeProject(home, { npmExit: 1 });
+      fs.rmSync(path.join(proj, 'ui/dist'), { recursive: true });
+      const res = await start();
+      assert.equal(res.code, 1);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`]);
+      assert.match(res.stderr, /Oberfläche fehlt/);
+    } finally {
+      cleanup();
+    }
+  });
+});

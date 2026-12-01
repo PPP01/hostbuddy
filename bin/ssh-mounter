@@ -38,6 +38,29 @@ else
   fi
 fi
 
+# Der Server kommt immer aus dem aktuellen Code, die Oberfläche aus ui/dist. Nach Branch-Wechsel oder Pull
+# passen beide sonst nicht zusammen (z. B. ruft die alte Oberfläche entfernte API-Routen auf).
+UI_STAMP="$ROOT_DIR/ui/dist/index.html"
+ui_is_stale() {
+  [[ -f "$UI_STAMP" ]] || return 0
+  local newer
+  newer="$(find "$ROOT_DIR/ui/src" "$ROOT_DIR/ui/index.html" "$ROOT_DIR/vite.config.js" \
+    "$ROOT_DIR/package.json" "$ROOT_DIR/package-lock.json" \
+    -newer "$UI_STAMP" -print -quit 2>/dev/null || true)"
+  [[ -n "$newer" ]]
+}
+
+if ui_is_stale; then
+  echo "Oberfläche ist veraltet – baue sie neu …" >&2
+  if ! (cd "$ROOT_DIR" && npm run build >&2); then
+    if [[ ! -f "$UI_STAMP" ]]; then
+      echo "Oberfläche fehlt und konnte nicht gebaut werden (npm run build)." >&2
+      exit 1
+    fi
+    echo "Neubau der Oberfläche fehlgeschlagen – starte mit dem alten Stand." >&2
+  fi
+fi
+
 OUT_FILE="$(mktemp)"
 SERVER_PID=""
 BROWSER_PID=""
