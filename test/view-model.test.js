@@ -120,7 +120,8 @@ describe('viewModel', () => {
     assert.deepEqual(orderedCodeModes('add').map((m) => m.value), ['add', 'replace', 'new']);
     assert.deepEqual(orderedCodeModes('new').map((m) => m.value), ['new', 'replace', 'add']);
     assert.deepEqual(orderedCodeModes('x'), CODE_MODES);
-    assert.equal(CODE_MODES[0].label, 'Im ssh-mounter-Fenster ersetzen');
+    assert.equal(CODE_MODES[0].label, 'Im HostDock-Fenster ersetzen');
+    assert.equal(CODE_MODES[1].label, 'Zusätzlich ins HostDock-Fenster');
   });
 
   it('Aktions-Menüpunkte beschriften und rufen run mit dem Schlüssel', () => {

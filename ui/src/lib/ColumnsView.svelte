@@ -1,5 +1,6 @@
 <script>
   import { resolveSelection, selectionMark, smbEntries } from './viewModel.js';
+  import { readSetting, writeSetting } from './settings.js';
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
   import MountListItem from './MountListItem.svelte';
@@ -29,14 +30,13 @@
   }
 
   // Breite der Serverspalte: null = automatisch (clamp per CSS), sonst vom Nutzer gezogene Pixelbreite.
-  const WIDTH_KEY = 'ssh-mounter.leftWidth';
   const MIN_LEFT = 240;
   const MAX_LEFT = 640;
   const STEP = 16;
 
   function loadWidth() {
     try {
-      const n = Number(localStorage.getItem(WIDTH_KEY));
+      const n = Number(readSetting(localStorage, 'leftWidth'));
       return Number.isFinite(n) && n >= MIN_LEFT && n <= MAX_LEFT ? n : null;
     } catch {
       return null;
@@ -45,8 +45,7 @@
 
   function saveWidth(value) {
     try {
-      if (value === null) localStorage.removeItem(WIDTH_KEY);
-      else localStorage.setItem(WIDTH_KEY, String(Math.round(value)));
+      writeSetting(localStorage, 'leftWidth', value === null ? null : String(Math.round(value)));
     } catch {
       /* Speicher nicht verfügbar – Breite gilt nur für diese Sitzung */
     }

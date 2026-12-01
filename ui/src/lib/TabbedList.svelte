@@ -1,5 +1,6 @@
 <script>
   import { untrack } from 'svelte';
+  import { readSetting, writeSetting } from './settings.js';
   import {
     TABS,
     initialTab,
@@ -24,11 +25,9 @@
   const uid = $props.id();
 
   // Gewählter Reiter: nur eine ausdrückliche Wahl wird gemerkt; ohne sie entscheidet initialTab.
-  const TAB_KEY = 'ssh-mounter.tab';
-
   function loadTab() {
     try {
-      return localStorage.getItem(TAB_KEY);
+      return readSetting(localStorage, 'tab');
     } catch {
       return null;
     }
@@ -36,7 +35,7 @@
 
   function saveTab(id) {
     try {
-      localStorage.setItem(TAB_KEY, id);
+      writeSetting(localStorage, 'tab', id);
     } catch {
       /* Speicher nicht verfügbar – Reiter gilt nur für diese Sitzung */
     }

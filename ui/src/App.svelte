@@ -344,7 +344,7 @@
 
 <main class:wide={effectiveView(view.settings.view, narrow) === 'columns'}>
   <header class="topbar">
-    <h1>ssh-mounter</h1>
+    <h1>HostDock</h1>
     <div class="topbar-actions">
       {#if showGroupInput}
         <form class="new-group" onsubmit={handleCreateGroup}>

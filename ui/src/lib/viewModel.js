@@ -11,8 +11,8 @@ export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'syst
 export const RECENT_LIMITS = [5, 10, 15, 20];
 
 export const CODE_MODES = [
-  { value: 'replace', label: 'Im ssh-mounter-Fenster ersetzen' },
-  { value: 'add', label: 'Zusätzlich ins ssh-mounter-Fenster' },
+  { value: 'replace', label: 'Im HostDock-Fenster ersetzen' },
+  { value: 'add', label: 'Zusätzlich ins HostDock-Fenster' },
   { value: 'new', label: 'Neues Fenster' }
 ];
 
