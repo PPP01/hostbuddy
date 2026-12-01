@@ -160,7 +160,7 @@ describe('server/index.js Migration', () => {
       await srv.ready;
       const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
       assert.equal('defaultPath' in raw, false);
-      assert.deepEqual(raw.favorites, { docker1: ['/srv'] });
+      assert.deepEqual(raw.favorites, []);
       assert.deepEqual(raw.groups, ['Docker']);
       assert.equal(raw.settings.codeOpen, 'replace');
     } finally {

@@ -68,26 +68,24 @@ describe('createApi', () => {
     assert.equal(calls[0].init.headers['X-SSM'], '1');
   });
 
-  it('schickt Favoriten, Ordnerbrowser und Öffnen mit Optionen', async () => {
+  it('schickt Ordnerbrowser und Öffnen mit Optionen', async () => {
     const calls = [];
     const api = createApi(async (url, init = {}) => {
       calls.push({ url, body: init.body, method: init.method });
       return new Response('{}', { status: 200 });
     });
-    await api.setFavorite('a', '/srv', true);
     await api.browse('a', '/srv');
     await api.browse('a');
     await api.open('a', 'code', { path: '/srv', mode: 'add' });
     await api.open('a', 'terminal');
-    assert.equal(calls[0].url, '/api/favorites');
-    assert.equal(calls[0].body, '{"alias":"a","path":"/srv","favorite":true}');
-    assert.equal(calls[1].url, '/api/browse');
-    assert.equal(calls[1].body, '{"alias":"a","path":"/srv"}');
-    assert.equal(calls[2].body, '{"alias":"a"}');
-    assert.equal(calls[3].url, '/api/open');
-    assert.equal(calls[3].body, '{"alias":"a","kind":"code","path":"/srv","mode":"add"}');
-    assert.equal(calls[4].body, '{"alias":"a","kind":"terminal"}');
+    assert.equal(calls[0].url, '/api/browse');
+    assert.equal(calls[0].body, '{"alias":"a","path":"/srv"}');
+    assert.equal(calls[1].body, '{"alias":"a"}');
+    assert.equal(calls[2].url, '/api/open');
+    assert.equal(calls[2].body, '{"alias":"a","kind":"code","path":"/srv","mode":"add"}');
+    assert.equal(calls[3].body, '{"alias":"a","kind":"terminal"}');
     assert.equal(typeof api.setDefaultPath, 'undefined');
+    for (const gone of ['setFavorite', 'setPinned', 'setPinnedOrder']) assert.equal(typeof api[gone], 'undefined', gone);
   });
 });
 
@@ -126,16 +124,16 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[1].body), { entry: { kind: 'smb', host: 'nas', share: 'Filme' }, persistent: false });
   });
 
-  it('setPinned, setPinnedOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {
+  it('setFavoriteLevel, setFavoritesOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {
     const { calls, api } = recorder();
     const entry = { kind: 'smb', host: 'nas', share: 'Filme' };
-    await api.setPinned(entry, true);
-    assert.equal(calls[0].url, '/api/pinned');
+    await api.setFavoriteLevel(entry, 2);
+    assert.equal(calls[0].url, '/api/favorites');
     assert.equal(calls[0].method, 'POST');
     assert.equal(calls[0].headers['X-SSM'], '1');
-    assert.deepEqual(JSON.parse(calls[0].body), { entry, pinned: true });
-    await api.setPinnedOrder([entry]);
-    assert.equal(calls[1].url, '/api/pinned/order');
+    assert.deepEqual(JSON.parse(calls[0].body), { entry, level: 2 });
+    await api.setFavoritesOrder([entry]);
+    assert.equal(calls[1].url, '/api/favorites/order');
     assert.equal(calls[1].headers['X-SSM'], '1');
     assert.deepEqual(JSON.parse(calls[1].body), { entries: [entry] });
     await api.deleteRecent(entry);

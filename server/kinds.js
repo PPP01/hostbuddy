@@ -47,7 +47,9 @@ const smb = {
   needsCompleteConfig: false,
   /** Gemerkter SMB-Server oder null. */
   findTarget: (entry, { state }) => findSmbServer(state.smb ?? [], entry.host) ?? null,
-  targetEntry: (server, entry) => ({ kind: KIND.SMB, host: server.host, share: entry.share }),
+  targetEntry: (server, entry) => (entry.share === undefined
+    ? { kind: KIND.SMB, host: server.host }
+    : { kind: KIND.SMB, host: server.host, share: entry.share }),
   isMounted: (server, entry, { smb: backend }) => findShare(backend.list(), server.host, entry.share) !== undefined,
   secretKey: (server) => server.host,
   resolveCreds: (server, body, state, secrets) => resolveSmbCreds(server, body, state, secrets),

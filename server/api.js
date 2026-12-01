@@ -14,20 +14,20 @@ import {
   deleteGroup,
   applyLayout,
   setHostGroup,
-  setFavorite,
+  setFavoriteLevel,
+  setFavoritesOrder,
   setSettings,
   setGroupCollapsed,
   buildView,
   addSmbServer,
   updateSmbServer,
   removeSmbServer,
-  setPinned,
-  setPinnedOrder,
   setPersistent,
   recordRecent,
   removeRecent,
   clearRecent,
   normalizeEntry,
+  normalizeFavoriteEntry,
   migrateSmbGroups,
   smbKey,
   passwordKey,
@@ -121,11 +121,11 @@ function mapConfigErrorStatus(code) {
   return 409;
 }
 
-const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER', 'PINNED_STALE']);
+const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER', 'FAVORITES_STALE']);
 
 function mapStateErrorStatus(code) {
   if (code === 'UNKNOWN_GROUP' || code === 'UNKNOWN_SERVER') return 404;
-  if (code === 'LAYOUT_STALE' || code === 'PINNED_STALE') return 409;
+  if (code === 'LAYOUT_STALE' || code === 'FAVORITES_STALE') return 409;
   return 400;
 }
 
@@ -446,7 +446,7 @@ export function createApp(deps) {
         smbMounted = [];
       }
       const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
-      sendJson(res, 200, { ...view, pinned: state.pinned, recent: state.recent, persistent: state.persistent ?? [], complete, codeOpened: workspace.hasOpened() });
+      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], complete, codeOpened: workspace.hasOpened() });
     }],
 
     ['GET /api/keys', async (_req, res) => {
@@ -571,11 +571,14 @@ export function createApp(deps) {
     }],
 
     ['POST /api/favorites', async (_req, res, body) => {
-      await mutateState(res, (s, data) => {
-        const host = requireTarget(res, { kind: KIND.SSH, alias: body.alias }, data);
-        if (!host) return null;
-        return setFavorite(s, host.alias, body.path, body.favorite);
-      });
+      // Form und Stufe vor dem Ziel prüfen: Ein ungültiger Eintrag ist 400, nicht 404.
+      const entry = normalizeFavoriteEntry({ ...body.entry, level: 1 });
+      if (!entry || ![0, 1, 2].includes(body.level)) {
+        sendJson(res, 400, { error: 'Ungültiger Favorit.', code: 'INVALID' });
+        return;
+      }
+      const { level: _level, ...target } = entry;
+      await mutateEntry(res, target, (s, resolved) => setFavoriteLevel(s, resolved, body.level));
     }],
 
     ['POST /api/browse', async (_req, res, body) => {
@@ -612,15 +615,6 @@ export function createApp(deps) {
       await mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
     }],
 
-    ['POST /api/pinned', async (_req, res, body) => {
-      const entry = normalizeEntry(body.entry);
-      if (!entry || typeof body.pinned !== 'boolean') {
-        sendJson(res, 400, { error: 'Ungültiger Favorit.', code: 'INVALID' });
-        return;
-      }
-      await mutateEntry(res, entry, (s, resolved) => setPinned(s, resolved, body.pinned));
-    }],
-
     ['POST /api/persistent', async (_req, res, body) => {
       const entry = normalizeEntry(body.entry);
       if (!entry || typeof body.persistent !== 'boolean') {
@@ -635,8 +629,8 @@ export function createApp(deps) {
       await mutateEntry(res, entry, (s, resolved) => setPersistent(s, resolved, body.persistent), finish);
     }],
 
-    ['POST /api/pinned/order', async (_req, res, body) => {
-      await mutateStateLocal(res, (s) => setPinnedOrder(s, body.entries));
+    ['POST /api/favorites/order', async (_req, res, body) => {
+      await mutateStateLocal(res, (s) => setFavoritesOrder(s, body.entries));
     }],
 
     ['POST /api/recent/delete', async (_req, res, body) => {

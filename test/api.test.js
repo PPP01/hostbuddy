@@ -717,41 +717,13 @@ describe('HTTP-Schnittstelle', () => {
 
   const FAV_POST = (baseUrl, cookie) => (route, body, extra) => postJson(baseUrl, cookie, route, body, extra);
 
-  it('setzt und entfernt Favoriten und liefert sie samt codeOpened', async () => {
-    const h = makeHarness();
-    const baseUrl = await h.start();
-    try {
-      const cookie = await authCookie(baseUrl);
-      const post = FAV_POST(baseUrl, cookie);
-      const r1 = await post('/api/favorites', { alias: 'DOCKER1', path: '/srv/', favorite: true });
-      assert.equal(r1.status, 200);
-      assert.deepEqual(await r1.json(), { ok: true });
-      assert.deepEqual(h.getState().favorites, { docker1: ['/srv'] });
-      const view = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
-      assert.equal(view.codeOpened, false);
-      assert.deepEqual(view.groups.flatMap((g) => g.hosts).find((x) => x.alias === 'docker1').favorites, ['/srv']);
-      assert.equal((await post('/api/favorites', { alias: 'docker1', path: '/srv', favorite: false })).status, 200);
-      assert.deepEqual(h.getState().favorites, {});
-
-      assert.equal((await post('/api/favorites', { alias: 'gibtsnicht', path: '/a', favorite: true })).status, 404);
-      for (const bad of [{ path: '/a/../b', favorite: true }, { path: '', favorite: true }, { path: 'rel', favorite: true }, { path: '/a', favorite: 'ja' }]) {
-        const r = await post('/api/favorites', { alias: 'docker1', ...bad });
-        assert.equal(r.status, 400);
-        assert.equal((await r.json()).code, 'INVALID');
-      }
-      assert.equal((await post('/api/favorites', { alias: 'docker1', path: '/a', favorite: true }, {})).status, 403);
-    } finally {
-      await h.stop();
-    }
-  });
-
   it('lehnt Pfade mit Backslash in favorites, browse und open ab', async () => {
     const h = makeHarness();
     const baseUrl = await h.start();
     try {
       const cookie = await authCookie(baseUrl);
       const bs = '/a\\b';
-      assert.equal((await postJson(baseUrl, cookie, '/api/favorites', { alias: 'docker1', path: bs, favorite: true })).status, 400);
+      assert.equal((await postJson(baseUrl, cookie, '/api/favorites', { entry: { kind: 'ssh', alias: 'docker1', path: bs }, level: 1 })).status, 400);
       assert.equal((await postJson(baseUrl, cookie, '/api/browse', { alias: 'docker1', path: bs })).status, 400);
       assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'terminal', path: bs })).status, 400);
       assert.equal((await postJson(baseUrl, cookie, '/api/open', { alias: 'docker1', kind: 'remote', path: bs })).status, 400);
@@ -767,7 +739,7 @@ describe('HTTP-Schnittstelle', () => {
     const baseUrl = await h.start();
     try {
       const cookie = await authCookie(baseUrl);
-      const r = await postJson(baseUrl, cookie, '/api/favorites', { alias: 'docker1', path: '/a', favorite: true });
+      const r = await postJson(baseUrl, cookie, '/api/favorites', { entry: { kind: 'ssh', alias: 'docker1', path: '/a' }, level: 1 });
       assert.equal(r.status, 409);
       assert.equal(h.getSaveCalls(), 0);
     } finally {
@@ -1003,7 +975,8 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10 }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], pinned: [], persistent: [], recent: [] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10 }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], persistent: [], recent: [] };
+      expected.favorites = [];
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();
@@ -1451,7 +1424,7 @@ describe('SMB-Server in der Serverliste', () => {
       const view = await (await get('/api/hosts')).json();
       assert.deepEqual(samba(view).hosts, [{
         kind: 'smb-server', alias: 'smb:nas.local', host: 'nas.local', domain: '', hostName: 'nas.local', group: 'Samba',
-        mounted: false, mountedCount: 0, hasPassword: false
+        mounted: false, mountedCount: 0, hasPassword: false, pinned: false
       }]);
       assert.equal(h.getState().smbGrouped, true);
       assert.equal(h.getState().hostGroup['smb:nas.local'], 'Samba');
@@ -1960,7 +1933,7 @@ describe('Favoriten und Verlauf', () => {
   const NAS = { host: 'nas.local', user: '', domain: '' };
   const FIXED = new Date('2026-11-28T10:00:00.000Z');
   const state = (extra = {}) => ({
-    seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {}, smb: [NAS], ...extra
+    seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], smb: [NAS], ...extra
   });
 
   async function setup(overrides = {}) {
@@ -1980,7 +1953,7 @@ describe('Favoriten und Verlauf', () => {
   it('neue Favoriten- und Verlaufsrouten verlangen X-SSM, JSON und Host', async () => {
     const { h, post, baseUrl, cookie } = await setup();
     try {
-      for (const route of ['/api/pinned', '/api/pinned/order', '/api/recent/delete']) {
+      for (const route of ['/api/favorites', '/api/favorites/order', '/api/recent/delete']) {
         assert.equal((await post(route, {}, {})).status, 403, `${route} ohne X-SSM`);
         const badCt = await fetch(`${baseUrl}${route}`, {
           method: 'POST',
@@ -2007,73 +1980,82 @@ describe('Favoriten und Verlauf', () => {
     }
   });
 
-  it('POST /api/pinned setzt SSH- und SMB-Favoriten', async () => {
+  it('POST /api/favorites setzt Stufen in kanonischer Schreibweise', async () => {
     const { h, post } = await setup();
     try {
-      let res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'DOCKER1' }, pinned: true });
+      let res = await post('/api/favorites', { entry: { kind: 'ssh', alias: 'DOCKER1', path: '/srv' }, level: 1 });
       assert.equal(res.status, 200);
       assert.deepEqual(await res.json(), { ok: true });
-      assert.deepEqual(h.getState().pinned, [{ kind: 'ssh', alias: 'docker1' }]);
+      assert.deepEqual(h.getState().favorites, [{ kind: 'ssh', alias: 'docker1', path: '/srv', level: 1 }]);
 
-      res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, pinned: true });
-      assert.equal(res.status, 404);
-
-      // Ein Ordner-Eintrag wird abgelehnt, statt still den ganzen Host anzuheften.
-      res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'docker1', path: '/srv' }, pinned: false });
-      assert.equal(res.status, 400);
-      assert.equal((await res.json()).code, 'INVALID');
-      assert.deepEqual(h.getState().pinned, [{ kind: 'ssh', alias: 'docker1' }]);
-
-      res = await post('/api/pinned', { entry: { kind: 'smb', host: 'NAS.local', share: 'Filme' }, pinned: true });
+      res = await post('/api/favorites', { entry: { kind: 'smb', host: 'NAS.local' }, level: 1 });
       assert.equal(res.status, 200);
-      assert.deepEqual(h.getState().pinned[1], { kind: 'smb', host: 'nas.local', share: 'Filme' });
+      assert.deepEqual(h.getState().favorites.at(-1), { kind: 'smb', host: 'nas.local', level: 1 });
 
-      res = await post('/api/pinned', { entry: { kind: 'smb', host: 'fremd', share: 'x' }, pinned: true });
-      assert.equal(res.status, 404);
-      assert.equal((await res.json()).code, 'UNKNOWN_SERVER');
-
-      res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'docker1' }, pinned: 'ja' });
-      assert.equal(res.status, 400);
-      res = await post('/api/pinned', { entry: { kind: 'foo' }, pinned: true });
-      assert.equal(res.status, 400);
-
-      res = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'docker1' }, pinned: false });
+      res = await post('/api/favorites', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, level: 2 });
       assert.equal(res.status, 200);
-      assert.deepEqual(h.getState().pinned, [{ kind: 'smb', host: 'nas.local', share: 'Filme' }]);
+      assert.deepEqual(h.getState().favorites.at(-1), { kind: 'smb', host: 'nas.local', share: 'Filme', level: 2 });
+
+      res = await post('/api/favorites', { entry: { kind: 'ssh', alias: 'docker1', path: '/srv' }, level: 0 });
+      assert.equal(res.status, 200);
+      assert.equal(h.getState().favorites.some((e) => e.alias === 'docker1'), false);
     } finally {
       await h.stop();
     }
   });
 
-  it('POST /api/pinned bei unvollständiger SSH-Konfiguration', async () => {
+  it('POST /api/favorites prüft Stufe und Eintrag vor dem Zugriff auf das Ziel', async () => {
+    const { h, post } = await setup();
+    try {
+      const expectStatus = async (body, status, code) => {
+        const res = await post('/api/favorites', body);
+        assert.equal(res.status, status, JSON.stringify(body));
+        if (code) assert.equal((await res.json()).code, code);
+      };
+      await expectStatus({ entry: { kind: 'ssh', alias: 'docker1' }, level: 2 }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'smb', host: 'nas.local' }, level: 2 }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'ssh', alias: 'docker1', path: 'C:\\x' }, level: 2 }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'ssh', alias: 'gibtsnicht' }, level: 9 }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'ssh', alias: 'docker1' }, level: '1' }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'foo' }, level: 1 }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'ssh', alias: 'gibtsnicht' }, level: 1 }, 404);
+      await expectStatus({ entry: { kind: 'smb', host: 'fremd' }, level: 1 }, 404, 'UNKNOWN_SERVER');
+      await expectStatus({ entry: { kind: 'smb', host: 'fremd', share: 'x' }, level: 2 }, 404, 'UNKNOWN_SERVER');
+      assert.deepEqual(h.getState().favorites, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/favorites bei unvollständiger SSH-Konfiguration', async () => {
     const hostsResult = { hosts: [{ alias: 'docker1', hostName: '10.0.0.1', sourceFile: 'c' }], groupHints: {}, complete: false };
     const { h, post } = await setup({ hostsResult });
     try {
-      const ssh = await post('/api/pinned', { entry: { kind: 'ssh', alias: 'docker1' }, pinned: true });
+      const ssh = await post('/api/favorites', { entry: { kind: 'ssh', alias: 'docker1' }, level: 1 });
       assert.equal(ssh.status, 409);
       assert.equal((await ssh.json()).code, 'CONFIG_INCOMPLETE');
-      const smb = await post('/api/pinned', { entry: { kind: 'smb', host: 'nas.local', share: 'Filme' }, pinned: true });
+      const smb = await post('/api/favorites', { entry: { kind: 'smb', host: 'nas.local' }, level: 1 });
       assert.equal(smb.status, 200);
     } finally {
       await h.stop();
     }
   });
 
-  it('POST /api/pinned/order übernimmt Permutation, 409 bei anderer Menge', async () => {
-    const a = { kind: 'ssh', alias: 'docker1' };
-    const b = { kind: 'smb', host: 'nas.local', share: 'Filme' };
-    const { h, post } = await setup({ initialState: state({ pinned: [a, b] }) });
+  it('POST /api/favorites/order übernimmt Permutation, 409 bei anderer Menge', async () => {
+    const a = { kind: 'ssh', alias: 'docker1', level: 1 };
+    const b = { kind: 'smb', host: 'nas.local', level: 1 };
+    const { h, post } = await setup({ initialState: state({ favorites: [a, b] }) });
     try {
-      let res = await post('/api/pinned/order', { entries: [b, a] });
+      let res = await post('/api/favorites/order', { entries: [b, a] });
       assert.equal(res.status, 200);
-      assert.deepEqual(h.getState().pinned, [b, a]);
+      assert.deepEqual(h.getState().favorites, [b, a]);
 
-      res = await post('/api/pinned/order', { entries: [a] });
+      res = await post('/api/favorites/order', { entries: [a] });
       assert.equal(res.status, 409);
-      assert.equal((await res.json()).code, 'PINNED_STALE');
-      assert.deepEqual(h.getState().pinned, [b, a]);
+      assert.equal((await res.json()).code, 'FAVORITES_STALE');
+      assert.deepEqual(h.getState().favorites, [b, a]);
 
-      res = await post('/api/pinned/order', { entries: 'x' });
+      res = await post('/api/favorites/order', { entries: 'x' });
       assert.equal(res.status, 400);
     } finally {
       await h.stop();
@@ -2106,13 +2088,14 @@ describe('Favoriten und Verlauf', () => {
     }
   });
 
-  it('GET /api/hosts liefert pinned und recent', async () => {
-    const pinned = [{ kind: 'ssh', alias: 'docker1' }];
+  it('GET /api/hosts liefert favorites statt pinned', async () => {
+    const favorites = [{ kind: 'ssh', alias: 'docker1', level: 1 }];
     const recent = [{ kind: 'smb', host: 'nas.local', share: 'Filme', at: '2026-11-28T08:00:00.000Z' }];
-    const { h, get } = await setup({ initialState: state({ pinned, recent }) });
+    const { h, get } = await setup({ initialState: state({ favorites, recent }) });
     try {
       const view = await (await get('/api/hosts')).json();
-      assert.deepEqual(view.pinned, pinned);
+      assert.deepEqual(view.favorites, favorites);
+      assert.equal(Object.hasOwn(view, 'pinned'), false);
       assert.deepEqual(view.recent, recent);
     } finally {
       await h.stop();
@@ -2487,8 +2470,7 @@ describe('Routen über die Adapter', () => {
         ['/api/mount', { alias: 'gibtsnicht' }],
         ['/api/open', { alias: 'gibtsnicht', kind: 'files' }],
         ['/api/browse', { alias: 'gibtsnicht' }],
-        ['/api/favorites', { alias: 'gibtsnicht', path: '/x', favorite: true }],
-        ['/api/pinned', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, pinned: true }],
+        ['/api/favorites', { entry: { kind: 'ssh', alias: 'gibtsnicht', path: '/x' }, level: 2 }],
         ['/api/persistent', { entry: { kind: 'ssh', alias: 'gibtsnicht' }, persistent: true }],
         ['/api/hosts/password', { alias: 'gibtsnicht', password: 'pw' }],
         ['/api/hosts/password/delete', { alias: 'gibtsnicht' }]
