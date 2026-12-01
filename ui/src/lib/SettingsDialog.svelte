@@ -36,14 +36,6 @@
       options: CODE_MODES
     },
     {
-      key: 'mountedView',
-      legend: 'Anzeige im Bereich ›Eingehängt‹',
-      options: [
-        { value: 'compact', label: 'Kompakt' },
-        { value: 'single', label: 'Einzeln' }
-      ]
-    },
-    {
       key: 'recentLimit',
       legend: 'Einträge unter ›Zuletzt‹',
       options: RECENT_LIMITS.map((n) => ({ value: n, label: String(n) }))

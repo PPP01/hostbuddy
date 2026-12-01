@@ -8,7 +8,7 @@
   import SmbIcon from './SmbIcon.svelte';
   import StatusDot from './parts/StatusDot.svelte';
 
-  // target: Ziel des Servers; seine Beschriftung steht im Kopf (die kompakte »Eingehängt«-Zeile behält ihre).
+  // target: Ziel des Servers; seine Beschriftung steht im Kopf.
   let {
     host,
     target,

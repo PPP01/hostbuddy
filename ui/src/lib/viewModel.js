@@ -6,7 +6,7 @@ export { aliasKey, endpointLabel, isFavoritePath };
 
 export const NARROW_QUERY = '(max-width: 799px)';
 
-export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 };
+export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 };
 
 export const RECENT_LIMITS = [5, 10, 15, 20];
 
@@ -309,17 +309,16 @@ export function smbBrowserOpenByDefault(serverHost, smbData) {
   return favorites === 0 && (serverHost.mountedCount ?? 0) === 0;
 }
 
-// Bereich »Eingehängt«: Zeilen { key, host, path } – ein Host, eine Freigabe, ein Server oder (mit path) ein
-// Teilmount des echten Hosts. compact = je SMB-Server eine Zeile mit eigener Beschriftung `label`, single = je
-// Freigabe eine Zeile.
-export function mountedItems(groups, smbData, mode) {
+// Bereich »Eingehängt«: Zeilen { key, host, path } – ein Host, eine Freigabe oder (mit path) ein Teilmount des
+// echten Hosts. Jedes Eingehängte steht einzeln da und lässt sich in seiner Zeile aushängen; SMB-Server selbst nie.
+export function mountedItems(groups, smbData) {
   const seen = new Set();
   const rows = [];
-  const push = (host, path, label) => {
+  const push = (host, path) => {
     const key = path === undefined ? aliasKey(host.alias) : `${aliasKey(host.alias)}:${path}`;
     if (seen.has(key)) return;
     seen.add(key);
-    rows.push(label === undefined ? { key, host, path } : { key, host, path, label });
+    rows.push({ key, host, path });
   };
   mountedHosts(groups).filter((h) => kindOf(h) !== KIND.SMB_SERVER).forEach((h) => push(h));
   for (const group of groups) {
@@ -327,25 +326,16 @@ export function mountedItems(groups, smbData, mode) {
       for (const m of host.mounts ?? []) push(host, m.path);
     }
   }
-  if (mode === 'single') {
-    smbEntries(smbData ?? []).flatMap((e) => e.hosts.filter((h) => h.mounted)).forEach((h) => push(h));
-  } else {
-    for (const group of groups) {
-      for (const host of group.hosts) {
-        if (kindOf(host) === KIND.SMB_SERVER && host.mountedCount > 0) push(host, undefined, `${host.host} · ${host.mountedCount} eingehängt`);
-      }
-    }
-  }
+  smbEntries(smbData ?? []).flatMap((e) => e.hosts.filter((h) => h.mounted)).forEach((h) => push(h));
   return rows
-    .map((row) => [row.label ?? targetLabel(row.host, row.path), row])
+    .map((row) => [targetLabel(row.host, row.path), row])
     .sort(([a], [b]) => a.localeCompare(b, 'de'))
     .map(([, row]) => row);
 }
 
-// Ziel einer Zeile aus »Eingehängt«; die kompakte Server-Zeile behält ihre Beschriftung.
+// Ziel einer Zeile aus »Eingehängt«.
 export function rowTarget(row) {
-  const target = mountTarget(row.host, row.path);
-  return row.label === undefined ? target : { ...target, label: row.label };
+  return mountTarget(row.host, row.path);
 }
 
 export function findEntry(groups, entries, alias) {

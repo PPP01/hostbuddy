@@ -57,7 +57,7 @@
   });
 
   const filtering = $derived(query.trim() !== '');
-  const mounted = $derived(mountedItems(view.groups, smb, view.settings.mountedView));
+  const mounted = $derived(mountedItems(view.groups, smb));
 
   const pinnedRows = $derived(resolveEntries(view.pinned, view.groups, smb));
   const pinnedVisible = $derived(pinnedItems(pinnedRows.filter((r) => matchesQuery(r.host, query))));

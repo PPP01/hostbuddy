@@ -12,14 +12,13 @@ export function smbKey(host) {
   return `smb:${host.toLowerCase()}`;
 }
 
-export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 });
+export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 });
 
 const SETTING_VALUES = {
   view: ['columns', 'list'],
   buttons: ['both', 'icon', 'text'],
   theme: ['system', 'light', 'dark'],
   codeOpen: ['replace', 'add', 'new'],
-  mountedView: ['compact', 'single'],
   recentLimit: [5, 10, 15, 20]
 };
 

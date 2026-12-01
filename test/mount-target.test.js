@@ -76,7 +76,7 @@ describe('label: eine Regel je Art', () => {
   it('Teilmount: <alias>: <pfad>, auch für die Zeile in »Eingehängt«', () => {
     assert.equal(mountTarget({ alias: 'fhem' }, '/opt/a').label, 'fhem: /opt/a');
     const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/a', mountpoint: '/m/fhem.opt-a' }], persistentPaths: [] };
-    const [row] = mountedItems([{ name: '', hosts: [fhem] }], [], 'compact');
+    const [row] = mountedItems([{ name: '', hosts: [fhem] }], []);
     assert.equal(rowTarget(row).label, 'fhem: /opt/a');
   });
 
@@ -85,12 +85,8 @@ describe('label: eine Regel je Art', () => {
     assert.equal(KIND_TABLE[KIND.SMB_SHARE].label({ kind: 'smb', host: 'nas', share: 'Meine Fotos' }), 'nas: /Meine Fotos');
   });
 
-  it('SMB-Server: host (kompakte »Eingehängt«-Zeile behält ihren Text)', () => {
+  it('SMB-Server: host', () => {
     assert.equal(mountTarget(nasServer).label, 'nas');
-    const g = [{ name: '', hosts: [{ ...nasServer, mountedCount: 2 }] }];
-    const [row] = mountedItems(g, [], 'compact');
-    assert.equal(rowTarget(row).label, 'nas · 2 eingehängt');
-    assert.equal(rowTarget(row).kind, KIND.SMB_SERVER);
   });
 });
 
@@ -170,7 +166,7 @@ describe('Zustand, Ort und Fähigkeiten', () => {
   });
 
   it('Teilmount-Zeile aus »Eingehängt« ist derselbe Ordner wie im Baum', () => {
-    const [, row] = mountedItems([{ name: '', hosts: [{ ...fhem, mounted: true, mountpoint: '/m/fhem' }] }], [], 'compact');
+    const [, row] = mountedItems([{ name: '', hosts: [{ ...fhem, mounted: true, mountpoint: '/m/fhem' }] }], []);
     const t = rowTarget(row);
     assert.equal(t.kind, KIND.SSH_FOLDER);
     assert.equal(t.key, 'fhem:/opt/fhem');

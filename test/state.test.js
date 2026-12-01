@@ -77,7 +77,7 @@ describe('loadState & saveState', () => {
         pinned: [],
         persistent: [{ kind: 'ssh', alias: 'docker1' }],
         recent: [],
-        settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', mountedView: 'single', recentLimit: 10 },
+        settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', recentLimit: 10 },
         collapsed: ['Home'],
         order: { Home: ['wrt'], '': ['x'] },
         smb: [{ host: 'nas', user: 'max', domain: '' }],
@@ -208,7 +208,7 @@ describe('Einstellungen und Zuklappen', () => {
       settings: { view: 'list', theme: 'blau', extra: 1 }, collapsed: [1, 'Home', 'Home']
     }, (p) => {
       const s = loadState(p);
-      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 });
+      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 });
       assert.deepEqual(s.collapsed, ['Home']);
       assert.deepEqual(s.hostGroup, { ha: 'Home' });
     });
@@ -220,7 +220,7 @@ describe('Einstellungen und Zuklappen', () => {
 
   it('seedFromHints und pruneState behalten settings und collapsed', () => {
     const s0 = { seeded: false, groups: [], hostGroup: {}, favorites: { a: ['/x'] },
-      settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'add', mountedView: 'single', recentLimit: 10 }, collapsed: [''] };
+      settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'add', recentLimit: 10 }, collapsed: [''] };
     const s1 = pruneState(seedFromHints(s0, { a: 'G' }, ['a']), ['a']);
     assert.deepEqual(s1.settings, s0.settings);
     assert.deepEqual(s1.collapsed, ['']);
@@ -783,11 +783,11 @@ describe('smb als Server', () => {
     assert.deepEqual(r.recent.map((e) => e.kind), ['ssh']);
   });
 
-  it('Einstellung mountedView', () => {
+  it('Einstellung mountedView gibt es nicht mehr: gespeicherter Wert fällt weg, Setzen wird abgelehnt', () => {
     const s = base({});
-    assert.equal(setSettings(s, { mountedView: 'single' }).settings.mountedView, 'single');
-    assert.equal(codeOf(() => setSettings(s, { mountedView: 'x' })), 'INVALID');
-    assert.equal(normalizeSettings({ mountedView: 'x' }).mountedView, 'compact');
+    assert.equal(codeOf(() => setSettings(s, { mountedView: 'single' })), 'INVALID');
+    assert.equal(Object.hasOwn(normalizeSettings({ mountedView: 'single', view: 'list' }), 'mountedView'), false);
+    assert.equal(normalizeSettings({ mountedView: 'single', view: 'list' }).view, 'list');
   });
 
   it('migrateSmbGroups', () => {

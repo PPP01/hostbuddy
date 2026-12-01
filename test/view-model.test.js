@@ -103,10 +103,9 @@ describe('viewModel', () => {
     assert.equal(ACTIONS.password.label, 'Passwort…');
   });
 
-  it('DEFAULT_SETTINGS hat genau die sechs Schlüssel', () => {
-    assert.deepEqual(DEFAULT_SETTINGS, { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 });
+  it('DEFAULT_SETTINGS hat genau die fünf Schlüssel', () => {
+    assert.deepEqual(DEFAULT_SETTINGS, { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 });
     assert.deepEqual(RECENT_LIMITS, [5, 10, 15, 20]);
-    assert.equal(DEFAULT_SETTINGS.mountedView, 'compact');
   });
 
   it('orderedCodeModes setzt den Standard nach vorn', () => {
@@ -201,7 +200,7 @@ describe('viewModel', () => {
       persistentPaths: ['/opt/a']
     };
     const only = { alias: 'nur', mounted: false, mounts: [{ path: '/srv', mountpoint: '/m/nur.srv' }], persistentPaths: [] };
-    const items = mountedItems([{ name: '', hosts: [fhem, only] }], [], 'compact');
+    const items = mountedItems([{ name: '', hosts: [fhem, only] }], []);
     assert.deepEqual(items.map((i) => i.key), ['fhem', 'fhem:/opt/a', 'fhem:/opt/b', 'nur:/srv']);
     const a = items.find((i) => i.key === 'fhem:/opt/a');
     assert.deepEqual(a, { key: 'fhem:/opt/a', host: fhem, path: '/opt/a' });
@@ -217,7 +216,7 @@ describe('viewModel', () => {
   });
 
   it('eingehängte Hosts: einmal je Alias, sortiert', () => {
-    const list = mountedItems(groups, [], 'compact').map((r) => r.host);
+    const list = mountedItems(groups, []).map((r) => r.host);
     assert.deepEqual(list.map((h) => h.alias), ['Alpha', 'zeta']);
     assert.equal(list[0].group, 'G2');
   });
@@ -457,15 +456,15 @@ describe('SMB-Server als Einträge', () => {
     assert.equal(smbBrowserOpenByDefault({ host: 'nas', mountedCount: 0 }, []), true);
   });
 
-  it('mountedItems compact und single', () => {
+  it('mountedItems: je eingehängte Freigabe eine Zeile, nie der SMB-Server selbst', () => {
     const g = [{ name: '', hosts: [{ alias: 'b', mounted: true }, { alias: 'a', mounted: false }, { ...server, mountedCount: 2 }, { ...server, alias: 'smb:leer', host: 'leer', mounted: false, mountedCount: 0 }] }];
-    const compact = mountedItems(g, [], 'compact');
-    assert.deepEqual(compact.map((r) => r.label ?? r.host.alias), ['b', 'nas · 2 eingehängt']);
-    const smb2 = [{ host: 'nas', shares: [{ name: 'Filme', mounted: true }, { name: 'KVM', mounted: true }] }];
-    const single = mountedItems(g, smb2, 'single');
-    assert.deepEqual(single.map((r) => r.host.alias), ['b', 'nas/Filme', 'nas/KVM']);
+    const smb2 = [{ host: 'nas', shares: [{ name: 'Filme', mounted: true }, { name: 'KVM', mounted: true }, { name: 'Musik', mounted: false }] }];
+    const items = mountedItems(g, smb2);
+    assert.deepEqual(items.map((r) => r.host.alias), ['b', 'nas/Filme', 'nas/KVM']);
+    assert.ok(items.every((r) => kindOf(r.host) !== KIND.SMB_SERVER));
+    assert.ok(items.every((r) => !('label' in r)), 'keine Sammelzeile mit eigener Beschriftung');
     const two = [{ host: 'nas1', shares: [{ name: 'Filme', mounted: true }] }, { host: 'nas2', shares: [{ name: 'Filme', mounted: true }] }];
-    assert.deepEqual(mountedItems([], two, 'single').map((r) => r.host.alias), ['nas1/Filme', 'nas2/Filme']);
+    assert.deepEqual(mountedItems([], two).map((r) => r.host.alias), ['nas1/Filme', 'nas2/Filme']);
   });
 
   it('smbPanelSections: jede Freigabe genau in Favoriten, Eingehängt oder Freigaben', () => {
@@ -693,7 +692,7 @@ describe('targetMenuItems', () => {
         mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
         persistentPaths: ['/opt/fhem']
       };
-      const row = mountedItems([{ name: '', hosts: [host] }], [], 'compact').find((i) => i.key === 'fhem:/opt/fhem');
+      const row = mountedItems([{ name: '', hosts: [host] }], []).find((i) => i.key === 'fhem:/opt/fhem');
       const menu = (target) => labels(targetMenuItems(target, () => {}));
       const expected = ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', '⚓ Nicht mehr dauerhaft'];
       assert.deepEqual(menu(rowTarget(row)), expected, 'Eingehängt');
@@ -783,7 +782,7 @@ describe('targetMenuItems', () => {
   it('rowTarget: Teilmount-Zeile ist der Ordner ihres echten Hosts, alles andere der Eintrag selbst', () => {
     const fhem = { alias: 'fhem', mounted: true, mountpoint: '/m/fhem', mounts: [{ path: '/opt/a', mountpoint: '/m/x' }], persistentPaths: [] };
     const g = [{ name: '', hosts: [fhem] }];
-    const [whole, row] = mountedItems(g, [], 'compact');
+    const [whole, row] = mountedItems(g, []);
     assert.deepEqual(whole, { key: 'fhem', host: fhem, path: undefined });
     assert.deepEqual(row, { key: 'fhem:/opt/a', host: fhem, path: '/opt/a' });
     assert.deepEqual(rowTarget(whole), mountTarget(fhem));

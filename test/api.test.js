@@ -1003,7 +1003,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', mountedView: 'compact', recentLimit: 10 }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], pinned: [], persistent: [], recent: [] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10 }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], pinned: [], persistent: [], recent: [] };
       assert.deepEqual(h.getState(), expected);
     } finally {
       await h.stop();
@@ -1547,12 +1547,10 @@ describe('SMB-Server in der Serverliste', () => {
     }
   });
 
-  it('POST /api/settings nimmt mountedView an und lehnt ungültige Werte ab', async () => {
+  it('POST /api/settings lehnt das entfallene mountedView ab', async () => {
     const { h, post } = await setup();
     try {
-      assert.equal((await post('/api/settings', { mountedView: 'single' })).status, 200);
-      assert.equal(h.getState().settings.mountedView, 'single');
-      const bad = await post('/api/settings', { mountedView: 'x' });
+      const bad = await post('/api/settings', { mountedView: 'single' });
       assert.equal(bad.status, 400);
       assert.equal((await bad.json()).code, 'INVALID');
     } finally {

@@ -386,7 +386,7 @@ describe('visibleError', () => {
     api.unmount = failing(() => {}, 'busy', 'BUSY');
     const ha = createHostActions(api, async () => {}, { findHost });
     await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
-    const [row] = mountedItems([{ name: '', hosts: [fhem] }], [], 'compact');
+    const [row] = mountedItems([{ name: '', hosts: [fhem] }], []);
     assert.deepEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem')), { text: 'busy', code: 'BUSY' });
     assert.deepEqual(ha.visibleError(rowTarget(row)), { text: 'busy', code: 'BUSY' });
     assert.equal(ha.visibleError(mountTarget(fhem, '/srv')), null);
