@@ -1,11 +1,12 @@
 <script>
   // Statuspunkt: sm 8 px (Baum), md 10 px (Zeilen), lg 12 px (Panelkopf).
-  let { mounted, size = 'md' } = $props();
+  // partial (halb grün/grau): nicht selbst, aber etwas darunter eingehängt; hat Vorrang vor mounted.
+  let { mounted, partial = false, size = 'md' } = $props();
 
-  const text = $derived(mounted ? 'Eingehängt' : 'Nicht eingehängt');
+  const text = $derived(partial ? 'Teilweise eingehängt' : mounted ? 'Eingehängt' : 'Nicht eingehängt');
 </script>
 
-<span class="dot {size}" class:mounted role="img" title={text} aria-label={text}></span>
+<span class="dot {size}" class:mounted={mounted && !partial} class:partial role="img" title={text} aria-label={text}></span>
 
 <style>
   .dot {
@@ -28,5 +29,9 @@
 
   .dot.mounted {
     background: var(--ok);
+  }
+
+  .dot.partial {
+    background: linear-gradient(90deg, var(--ok) 50%, var(--muted) 50%);
   }
 </style>

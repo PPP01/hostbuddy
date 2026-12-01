@@ -24,9 +24,21 @@ export function kindOf(host) {
 
 const kindEntry = (entry) => Object.freeze(entry);
 
+// Alias des SMB-Servers einer Freigabe, wie ihn der Server in die Ansicht legt (buildSmbHosts).
+const smbServerAlias = (host) => `smb:${String(host).toLowerCase()}`;
+
+// Eingehängte Teile (Ordner, Freigabe) heißen »server: /pfad«; der Server ist ihr parent.
+const mountLabel = (parent, subPath) => `${parent.label}: ${subPath}`;
+const folderParent = (host) => ({ alias: host.alias, label: host.alias });
+const shareParent = (host) => ({ alias: smbServerAlias(host.host), label: host.host });
+const shareSubPath = (host) => `/${host.share}`;
+const none = () => undefined;
+
 // Je Art: Aktionen zum Zustand, Favorit (Anheften) und Anker erlaubt, Icon, Anzeigename ohne Umgebung.
 // needsCompleteConfig: Stern und Anker ändern den Zustand über Routen, die bei unvollständig gelesener
 // SSH-Konfiguration ablehnen (/api/pinned, /api/persistent, /api/favorites für SSH).
+// server: Schlüssel der Server-Familie (verknüpfte Markierung); partial: nicht selbst, aber etwas darunter
+// eingehängt; parent/subPath: Server und Pfad eines eingehängten Teils (Server-Knopf der Detailansicht).
 export const KIND_TABLE = Object.freeze({
   [KIND.SSH]: kindEntry({
     actions: (t) =>
@@ -35,7 +47,11 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: true,
     icon: null,
-    label: (host) => host.alias
+    label: (host) => host.alias,
+    server: (host) => aliasKey(host.alias),
+    partial: (host) => !host.mounted && (host.mounts ?? []).length > 0,
+    parent: none,
+    subPath: none
   }),
   [KIND.SSH_FOLDER]: kindEntry({
     actions: (t) => [...(t.mounted || t.covered ? ['code', 'files'] : []), 'remote', 'terminal', t.mounted ? 'unmount' : 'mount'],
@@ -43,8 +59,11 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: true,
     icon: null,
-    // Anzeige »alias: /pfad«, einheitlich mit der SMB-Freigabe »server: /freigabe«.
-    label: (host, path) => `${host.alias}: ${path}`
+    label: (host, path) => mountLabel(folderParent(host), path),
+    server: (host) => aliasKey(host.alias),
+    partial: () => false,
+    parent: folderParent,
+    subPath: (host, path) => path
   }),
   [KIND.SMB_SHARE]: kindEntry({
     actions: (t) => (t.mounted ? ['code', 'files', 'unmount'] : ['mount']),
@@ -52,7 +71,11 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: false,
     icon: 'smb',
-    label: (host) => `${host.host}: /${host.share}`
+    label: (host) => mountLabel(shareParent(host), shareSubPath(host)),
+    server: (host) => smbServerAlias(host.host),
+    partial: () => false,
+    parent: shareParent,
+    subPath: shareSubPath
   }),
   [KIND.SMB_SERVER]: kindEntry({
     actions: () => ['password'],
@@ -60,7 +83,12 @@ export const KIND_TABLE = Object.freeze({
     canPersist: false,
     needsCompleteConfig: false,
     icon: 'smb',
-    label: (host) => host.host
+    label: (host) => host.host,
+    server: (host) => aliasKey(host.alias),
+    // Ein Server ist selbst nie eingehängt, nur seine Freigaben.
+    partial: (host) => (host.mountedCount ?? 0) > 0,
+    parent: none,
+    subPath: none
   })
 });
 
@@ -117,6 +145,10 @@ export function mountTarget(host, path) {
     icon: entry.icon,
     endpoint: endpointLabel(host),
     ...(folderPath === undefined ? ownState(host) : folderState(host, folderPath)),
+    partial: entry.partial(host),
+    server: entry.server(host),
+    parent: entry.parent(host, folderPath),
+    subPath: entry.subPath(host, folderPath),
     canPin: entry.canPin,
     canPersist: entry.canPersist,
     needsCompleteConfig: entry.needsCompleteConfig

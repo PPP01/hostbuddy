@@ -48,7 +48,7 @@
     <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-      <StatusDot mounted={target.mounted} size="lg" />
+      <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
       {target.label}
       <FavoriteToggle on={target.favorite} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...favoriteAction(target))} />
       <PersistToggle on={target.persistent} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...persistAction(target))} />

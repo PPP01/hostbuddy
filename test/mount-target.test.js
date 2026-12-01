@@ -218,3 +218,43 @@ describe('»/« ist ein Ordner mit dem Zustand des ganzen Hosts (Ruling 19, Revi
     assert.equal(mountTarget(nasServer).toggle, undefined);
   });
 });
+
+describe('partial, server, parent', () => {
+  it('SSH-Host: halb nur ohne Ganz-Mount, aber mit Teilmount', () => {
+    assert.equal(mountTarget({ alias: 'fhem', mounts: [{ path: '/opt/fhem' }] }).partial, true);
+    assert.equal(mountTarget({ alias: 'fhem', mounted: true, mounts: [{ path: '/opt/fhem' }] }).partial, false);
+    assert.equal(mountTarget({ alias: 'fhem' }).partial, false);
+  });
+
+  it('SMB-Server: halb, sobald eine Freigabe eingehängt ist', () => {
+    assert.equal(mountTarget({ ...nasServer, mounted: true, mountedCount: 1 }).partial, true);
+    assert.equal(mountTarget({ ...nasServer, mounted: false, mountedCount: 0 }).partial, false);
+  });
+
+  it('Ordner und Freigaben sind nie halb, auch nicht »/«', () => {
+    const fhem = { alias: 'fhem', mounts: [{ path: '/opt/fhem' }] };
+    assert.equal(mountTarget(fhem, '/').partial, false);
+    assert.equal(mountTarget(fhem, '/opt/fhem').partial, false);
+    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).partial, false);
+  });
+
+  it('server: gemeinsamer Schlüssel je Server-Familie', () => {
+    assert.equal(mountTarget({ alias: 'FHEM' }).server, 'fhem');
+    assert.equal(mountTarget({ alias: 'FHEM' }, '/opt/a').server, 'fhem');
+    assert.equal(mountTarget(smbShareHost({ ...nasData, host: 'NAS' }, 'Filme')).server, 'smb:nas');
+    assert.equal(mountTarget(nasServer).server, 'smb:nas');
+  });
+
+  it('parent und subPath nur bei Ordner und Freigabe; label setzt sich daraus zusammen', () => {
+    const folder = mountTarget({ alias: 'fhem' }, '/opt/fhem');
+    assert.deepEqual(folder.parent, { alias: 'fhem', label: 'fhem' });
+    assert.equal(folder.subPath, '/opt/fhem');
+    assert.equal(folder.label, `${folder.parent.label}: ${folder.subPath}`);
+    const share = mountTarget(smbShareHost({ ...nasData, host: 'NAS.test' }, 'Filme'));
+    assert.deepEqual(share.parent, { alias: 'smb:nas.test', label: 'NAS.test' });
+    assert.equal(share.subPath, '/Filme');
+    assert.equal(share.label, `${share.parent.label}: ${share.subPath}`);
+    assert.equal(mountTarget({ alias: 'fhem' }).parent, undefined);
+    assert.equal(mountTarget(nasServer).parent, undefined);
+  });
+});

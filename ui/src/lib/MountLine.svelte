@@ -16,7 +16,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="main" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}>
     {@render handle?.()}
-    <StatusDot mounted={target.mounted} />
+    <StatusDot mounted={target.mounted} partial={target.partial} />
     {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
     <strong class="alias">{target.label}</strong>
     {#if target.persistent}<PersistMark />{/if}

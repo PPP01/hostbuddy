@@ -100,7 +100,7 @@
 <div class="panel">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-    <StatusDot mounted={target.mounted} size="lg" />
+    <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
     <SmbIcon decorative />
     {target.label}
     <span class="server-actions"><HostActions {target} {actions} {buttonStyle} /></span>

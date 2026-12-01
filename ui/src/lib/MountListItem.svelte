@@ -24,7 +24,7 @@
 <div class="item" class:selected oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}>
   {@render handle?.()}
   <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(target.alias)}>
-    <StatusDot mounted={target.mounted} />
+    <StatusDot mounted={target.mounted} partial={target.partial} />
     {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{target.label}</span>
     <ErrorMark text={error?.text} />
