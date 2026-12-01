@@ -4,6 +4,7 @@ import {
   parseProcMounts,
   toSshfsMounts,
   sshfsArgs,
+  externalSshfsMounts,
   createMounts,
   resolveOpenPath,
   partialMountName,
@@ -750,5 +751,133 @@ describe('resolveOpenPath', () => {
     const timedOut = await resolveOpenPath(rootMount, '/hang', hang, { timeoutMs: 50 });
     assert.equal(timedOut.path, '/m/d1');
     assert.ok(timedOut.note);
+  });
+});
+
+describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Ziel', () => {
+  const T = '/home/u/p/ha';
+
+  it('externalSshfsMounts erkennt Alias-Quellen außerhalb von base', () => {
+    const text = [
+      'ssh.ha:/homeassistant/ /home/u/p/ha fuse.sshfs rw 0 0',
+      'web:/ /home/u/p/web fuse.sshfs rw 0 0',
+      'root@192.168.60.20:/homeassistant /home/u/p/hand fuse.sshfs rw 0 0',
+      'fhem:/opt/fhem/ /m/fhem.opt-fhem fuse.sshfs rw 0 0',
+      'fhem:/opt /home/u/p/nfs nfs rw 0 0'
+    ].join('\n');
+    assert.deepEqual(externalSshfsMounts(text, '/m'), [
+      { alias: 'ssh.ha', remotePath: '/homeassistant', mountpoint: '/home/u/p/ha', partial: true },
+      { alias: 'web', remotePath: '/', mountpoint: '/home/u/p/web', partial: false }
+    ]);
+  });
+
+  function setup(initial = '', { entries = {}, sshfs = result() } = {}) {
+    let proc = initial;
+    const calls = [];
+    const dirs = [];
+    const rmdirs = [];
+    const mounts = createMounts({
+      base: '/m',
+      readProcMounts: () => proc,
+      mkdir: async (p) => { dirs.push(p); },
+      rmdir: async (p) => { rmdirs.push(p); },
+      // entries: Pfad → 'file' | Array der Ordnereinträge; fehlt der Pfad, gibt es ihn nicht.
+      stat: async (p) => (entries[p] === undefined ? null : { isDirectory: () => Array.isArray(entries[p]) }),
+      readdir: async (p) => entries[p],
+      run: async (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'sshfs' && sshfs.code === 0) proc += `${args[0]} ${args[1]} fuse.sshfs rw 0 0\n`;
+        if (cmd === 'fusermount3') proc = proc.split('\n').filter((l) => !l.includes(` ${args[1]} `)).join('\n');
+        return cmd === 'sshfs' ? sshfs : result();
+      }
+    });
+    return { mounts, calls, dirs, rmdirs };
+  }
+
+  it('list() enthält Mounts unter base zuerst, dann die außerhalb', () => {
+    const { mounts } = setup('ssh.ha:/x/ /home/u/p/ha fuse.sshfs rw 0 0\nfhem:/opt/fhem/ /m/fhem.opt-fhem fuse.sshfs rw 0 0\n');
+    assert.deepEqual(mounts.list().map((m) => m.mountpoint), ['/m/fhem.opt-fhem', '/home/u/p/ha']);
+  });
+
+  it('sshfsArgs hängt allow_other nur auf Wunsch an', () => {
+    assert.ok(sshfsArgs('a', '/m/a', { allowOther: true })[3].endsWith(',allow_other'));
+    assert.ok(!sshfsArgs('a', '/m/a')[3].includes('allow_other'));
+  });
+
+  it('hängt einen Ordner am Ziel ein', async () => {
+    const { mounts, calls, dirs } = setup();
+    const info = await mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: false } });
+    assert.deepEqual(dirs, [T]);
+    assert.deepEqual(calls[0].args.slice(0, 2), ['fhem:/opt/fhem/', T]);
+    assert.ok(!calls[0].args[3].includes('allow_other'));
+    assert.deepEqual(info, { alias: 'fhem', remotePath: '/opt/fhem', mountpoint: T, partial: true });
+  });
+
+  it('setzt allow_other bei shared', async () => {
+    const { mounts, calls } = setup();
+    await mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: true } });
+    assert.ok(calls[0].args[3].endsWith(',allow_other'));
+  });
+
+  it('hängt einen ganzen Host am Ziel ein, auch in einen leeren Ordner', async () => {
+    const { mounts, calls } = setup('', { entries: { [T]: [] } });
+    const info = await mounts.mount('web', { target: { path: T, shared: false } });
+    assert.equal(calls[0].args[0], 'web:/');
+    assert.equal(info.partial, false);
+    assert.equal(info.mountpoint, T);
+  });
+
+  it('löscht das Ziel nach dem Aushängen nicht, unter base weiterhin schon', async () => {
+    const { mounts, rmdirs } = setup();
+    await mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: false } });
+    await mounts.unmount('fhem', { path: '/opt/fhem' });
+    assert.deepEqual(rmdirs, []);
+    await mounts.mount('web');
+    await mounts.unmount('web');
+    assert.deepEqual(rmdirs, ['/m/web']);
+  });
+
+  it('Review Focus 1: ein Handmount am Ziel belegt es und gilt nicht als eigener Mount', async () => {
+    const { mounts, calls } = setup(`root@192.168.60.20:/homeassistant ${T} fuse.sshfs rw 0 0\n`);
+    assert.deepEqual(mounts.list(), []);
+    await assert.rejects(
+      mounts.mount('ssh.ha', { path: '/homeassistant', target: { path: T, shared: false } }),
+      (err) => err.code === 'MOUNT_FAILED' && err.message.includes('wird bereits von fuse.sshfs')
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  it('Review Focus 2: ein fehlgeschlagenes Einhängen löscht das Ziel nicht', async () => {
+    const { mounts, rmdirs } = setup('', {
+      entries: { [T]: [] },
+      sshfs: result({ code: 1, stderr: 'fhem@x: Permission denied (publickey).' })
+    });
+    await assert.rejects(mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: false } }));
+    assert.deepEqual(rmdirs, []);
+  });
+
+  it('Review Focus 3: nicht leeres Ziel oder Datei am Ziel wird abgewiesen', async () => {
+    const full = setup('', { entries: { [T]: ['a.txt'] } });
+    await assert.rejects(full.mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: false } }), {
+      code: 'MOUNT_FAILED',
+      message: `Ziel ist nicht leer: ${T}`
+    });
+    assert.equal(full.calls.length, 0);
+    const file = setup('', { entries: { [T]: 'file' } });
+    await assert.rejects(file.mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: false } }), {
+      code: 'MOUNT_FAILED',
+      message: `Ziel ist kein Ordner: ${T}`
+    });
+    assert.equal(file.calls.length, 0);
+  });
+
+  it('Review Focus 5: fehlendes user_allow_other ergibt eine verständliche Meldung', async () => {
+    const { mounts } = setup('', {
+      sshfs: result({ code: 1, stderr: "fusermount3: option allow_other only allowed if 'user_allow_other' is set in /etc/fuse.conf" })
+    });
+    await assert.rejects(mounts.mount('fhem', { path: '/opt/fhem', target: { path: T, shared: true } }), {
+      code: 'MOUNT_FAILED',
+      message: 'Freigabe für andere Benutzer nicht erlaubt: In /etc/fuse.conf fehlt »user_allow_other«.'
+    });
   });
 });

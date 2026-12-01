@@ -48,6 +48,26 @@ export function toSshfsMounts(entries) {
   return mounts;
 }
 
+/**
+ * sshfs-Mounts außerhalb von base (eigene Ziele, #9): erkannt an der Quelle <alias>:<pfad> mit gültigem Alias, egal wo
+ * sie liegen. Pfad leer oder »/« = ganzer Host. Quellen wie root@192.168.1.2:/x (kein Alias) zählen nicht.
+ */
+export function externalSshfsMounts(text, base) {
+  const resolvedBase = path.resolve(base);
+  const mounts = [];
+  for (const { source, mountpoint, fstype } of procMountEntries(text)) {
+    if (fstype !== 'fuse.sshfs' || path.dirname(mountpoint) === resolvedBase) continue;
+    const colonIdx = source.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const alias = source.slice(0, colonIdx);
+    if (!ALIAS_RE.test(alias)) continue;
+    const rawPath = source.slice(colonIdx + 1);
+    const remotePath = rawPath === '' ? '' : (normalizeRemotePath(rawPath) ?? '');
+    mounts.push({ alias, remotePath, mountpoint, partial: remotePath !== '' && remotePath !== '/' });
+  }
+  return mounts;
+}
+
 /** Name des Mountpunkt-Ordners eines Teilmounts: <alias>.<Pfad ohne führenden / und mit - statt />. */
 export function partialMountName(alias, remotePath) {
   return `${alias}.${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
@@ -83,10 +103,12 @@ const COMMON_SSHFS_OPTIONS = 'reconnect,ServerAliveInterval=15,ServerAliveCountM
 // Ein Ordner bekommt in der Quelle einen abschließenden »/«: sshfs prüft den Startpfad per lstat, und das
 // folgt einem Symlink (z. B. /share/media → VOLUME1_DATA/media/ auf einem NAS) nur mit »/« (#7). Die
 // Erkennung in toSshfsMounts entfernt den »/« wieder, gespeichert und angezeigt wird weiter der Link-Pfad.
-export function sshfsArgs(alias, mountpoint, { password = false, path = '/' } = {}) {
-  const opts = password
+// allowOther: Haken »Auch für andere Benutzer und Container freigeben« eines eigenen Ziels (#9).
+export function sshfsArgs(alias, mountpoint, { password = false, path = '/', allowOther = false } = {}) {
+  const auth = password
     ? `${COMMON_SSHFS_OPTIONS},password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes`
     : `${COMMON_SSHFS_OPTIONS},BatchMode=yes,StrictHostKeyChecking=accept-new`;
+  const opts = allowOther ? `${auth},allow_other` : auth;
   const source = path.endsWith('/') ? path : `${path}/`;
   return [`${alias}:${source}`, mountpoint, '-o', opts];
 }
@@ -114,6 +136,12 @@ function sshfsRules({ alias, hasPassword }) {
         )
         : null
     ),
+    // allow_other ohne Erlaubnis in /etc/fuse.conf (Haken eines eigenen Ziels)
+    whenFailed((stderr) =>
+      /allow_other/.test(stderr) && /user_allow_other/.test(stderr)
+        ? makeCodedError('MOUNT_FAILED', 'Freigabe für andere Benutzer nicht erlaubt: In /etc/fuse.conf fehlt »user_allow_other«.')
+        : null
+    ),
     // Verbindung bricht nach der Anmeldung ab: Hinweis an den Werkzeugtext anhängen
     whenFailed((stderr, failure) =>
       /remote host has disconnected/i.test(stderr)
@@ -135,11 +163,35 @@ export function createMounts(deps) {
   const readProcMounts = deps.readProcMounts;
   const mkdir = deps.mkdir ?? ((p) => fs.promises.mkdir(p, { recursive: true }).then(() => {}));
   const rmdir = deps.rmdir ?? ((p) => fs.promises.rmdir(p).catch(() => {}));
+  // Für die Prüfung eines eigenen Ziels: stat liefert null, wenn es den Pfad nicht gibt.
+  const stat = deps.stat ?? ((p) => fs.promises.stat(p).catch((err) => (err.code === 'ENOENT' ? null : Promise.reject(err))));
+  const readdir = deps.readdir ?? ((p) => fs.promises.readdir(p));
 
   const queue = createKeyedQueue();
 
+  // Mounts unter base zuerst (deren Ordnernamen-Regeln), dann Alias-Quellen an eigenen Zielen außerhalb (#9).
+  function sshfsMountsOf(text) {
+    return [...toSshfsMounts(parseProcMounts(text, base)), ...externalSshfsMounts(text, base)];
+  }
+
   function list() {
-    return toSshfsMounts(parseProcMounts(readProcMounts(), base));
+    return sshfsMountsOf(readProcMounts());
+  }
+
+  // Nur Ordner, die die App unter base selbst anlegt, räumt sie wieder weg – ein eigenes Ziel bleibt stehen.
+  const isOwnFolder = (mountpoint) => path.dirname(mountpoint) === base;
+
+  /**
+   * Vorbereitung eines eigenen Ziels: schon belegt (irgendein Eintrag in /proc/mounts genau dort)? Datei statt Ordner?
+   * Nicht leer (ein Mount würde den Inhalt verdecken)? Sonst Ordner samt Eltern anlegen.
+   */
+  async function prepareTarget(target) {
+    const foreign = procMountEntries(readProcMounts()).find((e) => e.mountpoint === target);
+    if (foreign) throw occupiedError(target, foreign);
+    const info = await stat(target);
+    if (info && !info.isDirectory()) throw makeCodedError('MOUNT_FAILED', `Ziel ist kein Ordner: ${target}`);
+    if (info && (await readdir(target)).length > 0) throw makeCodedError('MOUNT_FAILED', `Ziel ist nicht leer: ${target}`);
+    await mkdir(target);
   }
 
   function invalidAlias(alias) {
@@ -168,7 +220,11 @@ export function createMounts(deps) {
     return path.join(base, alias);
   }
 
-  function mount(alias, { password, path: remote } = {}) {
+  /**
+   * Hängt ein; `target` ({ path, shared }) ist ein eigenes Ziel (#9): Mountpunkt genau dort, Ordner bleibt nach
+   * Fehlschlag und Aushängen stehen, `shared` setzt allow_other. Ohne target wie bisher unter base.
+   */
+  function mount(alias, { password, path: remote, target } = {}) {
     const invalid = invalidAlias(alias);
     if (invalid) return invalid;
     const parsed = parseFolderPath(remote);
@@ -183,14 +239,15 @@ export function createMounts(deps) {
       queue,
       key: alias,
       findMounted: () => {
-        const entries = parseProcMounts(readProcMounts(), base);
-        atStart ??= entries;
-        return findMount(toSshfsMounts(entries), alias, partialPath);
+        const text = readProcMounts();
+        atStart ??= parseProcMounts(text, base);
+        return findMount(sshfsMountsOf(text), alias, partialPath);
       },
-      // Belegte Mountpunkte meldet bzw. umgeht mountpointFor.
-      mountpoint: () => mountpointFor(atStart, alias, partialPath),
-      before: mkdir,
-      exec: (mountpoint) => runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath }), runOpts),
+      // Belegte Mountpunkte meldet bzw. umgeht mountpointFor; ein eigenes Ziel prüft prepareTarget.
+      mountpoint: async () => (target ? target.path : mountpointFor(atStart, alias, partialPath)),
+      before: target ? prepareTarget : mkdir,
+      exec: (mountpoint) =>
+        runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath, allowOther: Boolean(target?.shared) }), runOpts),
       rules: sshfsRules({ alias, hasPassword }),
       failure: {
         tool: 'sshfs',
@@ -199,7 +256,7 @@ export function createMounts(deps) {
         fallback: 'Einhängen fehlgeschlagen.',
         timeoutMessage: 'Zeitüberschreitung beim Einhängen.'
       },
-      cleanup: rmdir
+      cleanup: (mountpoint) => (isOwnFolder(mountpoint) ? rmdir(mountpoint) : undefined)
     });
   }
 
@@ -223,7 +280,7 @@ export function createMounts(deps) {
         fallback: 'Aushängen fehlgeschlagen.',
         timeoutMessage: 'Zeitüberschreitung beim Aushängen.'
       },
-      after: (current) => rmdir(current.mountpoint)
+      after: (current) => (isOwnFolder(current.mountpoint) ? rmdir(current.mountpoint) : undefined)
     });
   }
 
