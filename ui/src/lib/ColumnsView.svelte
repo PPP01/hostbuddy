@@ -1,5 +1,5 @@
 <script>
-  import { findEntry, sameAlias, smbEntries } from './viewModel.js';
+  import { resolveSelection, selectionMark, smbEntries } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
   import MountListItem from './MountListItem.svelte';
@@ -18,13 +18,14 @@
     onSmbLoad,
     onSmbRemove,
     onSmbAutoLoad,
-    selectedAlias = $bindable('')
+    selection = $bindable(null)
   } = $props();
 
-  const selectedHost = $derived(findEntry(view.groups, smbEntries(smb), selectedAlias));
+  const picked = $derived(resolveSelection(view.groups, smbEntries(smb), selection));
 
-  function select(alias) {
-    selectedAlias = alias;
+  // target: ein Ziel aus mountTarget oder { alias, path, server } (Server-Knopf der Detailansicht).
+  function select(target) {
+    selection = { alias: target.alias, path: target.path, server: target.server };
   }
 
   // Breite der Serverspalte: null = automatisch (clamp per CSS), sonst vom Nutzer gezogene Pixelbreite.
@@ -100,7 +101,7 @@
     {target}
     {handle}
     {menuExtra}
-    selected={sameAlias(target.alias, selectedAlias)}
+    mark={selectionMark(target, selection)}
     {actions}
     onSelect={select}
   />
@@ -137,9 +138,11 @@
   ></div>
 
   <div class="right">
-    {#if selectedHost}
+    {#if picked}
       <HostPanel
-        host={selectedHost}
+        host={picked.host}
+        path={picked.path}
+        onSelect={select}
         {disabled}
         {actions}
         {buttonStyle}

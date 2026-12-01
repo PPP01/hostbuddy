@@ -11,8 +11,11 @@
   import StatusDot from './parts/StatusDot.svelte';
   import MountLocation from './parts/MountLocation.svelte';
 
+  // path: Ordner eines SSH-Hosts (eigene Detailansicht); onSelect: Auswahl ändern (Server-Knopf).
   let {
     host,
+    path,
+    onSelect,
     disabled = false,
     actions,
     buttonStyle = 'both',
@@ -24,7 +27,7 @@
     onSmbAutoLoad
   } = $props();
 
-  const target = $derived(mountTarget(host));
+  const target = $derived(mountTarget(host, path));
   const locked = $derived(configLocked(target, disabled));
 </script>
 
@@ -49,7 +52,19 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
       <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
-      {target.label}
+      {#if target.parent}
+        <!-- Eingehängter Ordner bzw. Freigabe: der Server führt zu seiner eigenen Ansicht. -->
+        <span class="title">
+          <button
+            type="button"
+            class="parent-link"
+            title={`Zum Server ${target.parent.label}`}
+            onclick={() => onSelect?.({ alias: target.parent.alias, path: undefined, server: target.server })}
+          >{target.parent.label}</button>: {target.subPath}
+        </span>
+      {:else}
+        {target.label}
+      {/if}
       <FavoriteToggle on={target.favorite} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...favoriteAction(target))} />
       <PersistToggle on={target.persistent} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...persistAction(target))} />
     </h2>
@@ -58,7 +73,7 @@
     <div class="actions">
       <HostActions {target} {actions} {buttonStyle} />
     </div>
-    {#if target.kind !== KIND.SMB_SHARE}
+    {#if target.kind === KIND.SSH}
       <section class="favorites">
         <h3>Favoriten</h3>
         <FavoriteList {host} {actions} {buttonStyle} {disabled} />
@@ -88,6 +103,22 @@
     margin: 0;
     font-size: 1.2rem;
     overflow-wrap: anywhere;
+  }
+
+  /* Server-Teil der Überschrift als erkennbarer Knopf (gleiche Schrift wie die Überschrift). */
+  .parent-link {
+    padding: 0 0.4rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 4px;
+    background: var(--btn);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .parent-link:hover,
+  .parent-link:focus-visible {
+    border-color: var(--accent);
   }
 
   h3 {

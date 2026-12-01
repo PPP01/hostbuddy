@@ -30,6 +30,8 @@ import {
   parseSmbAlias,
   smbEntries,
   findEntry,
+  resolveSelection,
+  selectionMark,
   smbServerRows,
   smbBrowserOpenByDefault,
   smbPanelSections,
@@ -803,5 +805,46 @@ describe('portFromInput', () => {
     assert.equal(portFromInput(undefined), undefined);
     assert.equal(portFromInput(''), undefined);
     assert.equal(portFromInput('  '), undefined);
+  });
+});
+
+describe('Auswahl und Markierung', () => {
+  const fhem = { alias: 'fhem', mounts: [{ path: '/opt/fhem' }] };
+  const nas = { kind: 'smb-server', alias: 'smb:nas.test', host: 'NAS.test', mounted: true, mountedCount: 1 };
+  const groups = [{ name: '', hosts: [fhem, nas] }];
+  const entries = smbEntries([{ host: 'NAS.test', shares: [{ name: 'Filme', mounted: true }] }]);
+
+  it('resolveSelection: Ordner bleibt auswählbar, auch ausgehängt', () => {
+    assert.deepEqual(resolveSelection(groups, entries, { alias: 'fhem', path: '/opt/fhem' }), { host: fhem, path: '/opt/fhem' });
+    assert.deepEqual(resolveSelection(groups, entries, { alias: 'fhem', path: '/srv' }), { host: fhem, path: '/srv' });
+  });
+
+  it('resolveSelection: Pfad nur bei SSH; Server-Knopf-Alias wird aufgelöst', () => {
+    const share = mountTarget(entries[0].hosts[0]);
+    assert.equal(resolveSelection(groups, entries, { alias: share.alias, path: '/x' }).path, undefined);
+    assert.equal(resolveSelection(groups, entries, { alias: share.parent.alias }).host, nas);
+  });
+
+  it('resolveSelection: verwaiste Auswahl ergibt undefined', () => {
+    assert.equal(resolveSelection(groups, entries, null), undefined);
+    assert.equal(resolveSelection([{ name: '', hosts: [fhem] }], [], { alias: 'NAS.test/Filme' }), undefined);
+    assert.equal(resolveSelection(groups, entries, { alias: 'weg' }), undefined);
+  });
+
+  it('selectionMark: angeklickt kräftig, gleicher Server zurückhaltend, sonst nichts', () => {
+    const folder = mountTarget(fhem, '/opt/fhem');
+    const sel = { alias: 'FHEM', path: '/opt/fhem', server: folder.server };
+    assert.equal(selectionMark(folder, sel), 'selected');
+    assert.equal(selectionMark(mountTarget({ alias: 'FHEM' }), sel), 'related');
+    assert.equal(selectionMark(mountTarget(nas), sel), null);
+    assert.equal(selectionMark(folder, null), null);
+  });
+
+  it('selectionMark: SMB-Freigabe markiert ihren Server und umgekehrt', () => {
+    const share = mountTarget(entries[0].hosts[0]);
+    const server = mountTarget(nas);
+    assert.equal(selectionMark(server, { alias: share.alias, server: share.server }), 'related');
+    assert.equal(selectionMark(share, { alias: server.alias, server: server.server }), 'related');
+    assert.equal(selectionMark(share, { alias: share.alias, server: share.server }), 'selected');
   });
 });

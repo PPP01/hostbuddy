@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, smbEntries, withPinnedShares, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, resolveSelection, smbEntries, withPinnedShares, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -27,7 +27,8 @@
   let login = $state(null);
   let showGroupInput = $state(false);
   let editMode = $state(false);
-  let selectedAlias = $state('');
+  // Auswahl der Spaltenansicht: { alias, path?, server } oder null (siehe resolveSelection/selectionMark).
+  let selection = $state(null);
   let narrow = $state(false);
   let serverCodeOpened = false;
 
@@ -101,7 +102,7 @@
       };
       keys = keysData;
       smb = smbData.servers ?? [];
-      if (selectedAlias && !findEntry(view.groups, smbHostEntries, selectedAlias)) selectedAlias = '';
+      if (selection && !resolveSelection(view.groups, smbHostEntries, selection)) selection = null;
       // Jedes Neuladen kommt hier vorbei: veraltete Aushänge-Fehler endgültig verwerfen.
       actions.discardStale();
       globalError = '';
@@ -415,7 +416,7 @@
         {onSmbLoad}
         {onSmbRemove}
         {onSmbAutoLoad}
-        bind:selectedAlias
+        bind:selection
       />
     {:else}
       <ListView

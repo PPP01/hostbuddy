@@ -352,6 +352,23 @@ export function findEntry(groups, entries, alias) {
   return entry ? smbShareHost(entry.server, parsed.share) : undefined;
 }
 
+// Auswahl der Spaltenansicht { alias, path? } → { host, path } oder undefined, wenn der Eintrag fehlt.
+// Ein Ordner bleibt auswählbar, auch wenn er gerade nicht eingehängt ist; `path` gibt es nur bei SSH-Hosts.
+export function resolveSelection(groups, entries, selection) {
+  if (!selection) return undefined;
+  const host = findEntry(groups, entries, selection.alias);
+  if (!host) return undefined;
+  return { host, path: kindOf(host) === KIND.SSH ? selection.path : undefined };
+}
+
+// Markierung einer Zeile zur Auswahl { alias, path?, server }: 'selected' für die angeklickte Zeile,
+// 'related' für andere Zeilen desselben Servers, sonst null.
+export function selectionMark(target, selection) {
+  if (!selection) return null;
+  if (sameAlias(target.alias, selection.alias) && (target.path ?? undefined) === (selection.path ?? undefined)) return 'selected';
+  return target.server === selection.server ? 'related' : null;
+}
+
 // --- Favoriten, Verlauf und Filter ---
 
 export function entryAlias(entry) {

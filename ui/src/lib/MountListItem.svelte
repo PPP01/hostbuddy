@@ -8,22 +8,28 @@
 
   // Seitenleistenzeile der Spaltenansicht für alle Arten; Aktionen laufen am target (eine Teilmount-Zeile mit
   // target.path). handle: Ziehgriff der sortierbaren Zone; menuExtra: weitere Menüpunkte (Verlauf).
-  let { target, selected = false, actions, onSelect, handle, menuExtra = [] } = $props();
+  // mark: 'selected' (angeklickt), 'related' (gleicher Server wie die Auswahl) oder null.
+  let { target, mark = null, actions, onSelect, handle, menuExtra = [] } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
   const error = $derived(actions.visibleError(target));
 
   function toggle() {
-    onSelect(target.alias);
+    onSelect(target);
     actions.runAt(target, target.toggle);
   }
 </script>
 
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="item" class:selected oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}>
+<div
+  class="item"
+  class:selected={mark === 'selected'}
+  class:related={mark === 'related'}
+  oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}
+>
   {@render handle?.()}
-  <button type="button" class="select" aria-current={selected ? 'true' : undefined} onclick={() => onSelect(target.alias)}>
+  <button type="button" class="select" aria-current={mark === 'selected' ? 'true' : undefined} onclick={() => onSelect(target)}>
     <StatusDot mounted={target.mounted} partial={target.partial} />
     {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
     <span class="alias">{target.label}</span>
@@ -53,6 +59,11 @@
     border-radius: 6px;
     background: var(--card);
     padding-right: 0.3rem;
+  }
+
+  /* Verwandte Zeile (gleicher Server): nur der Balken, der Rand färbt sich allein bei der angeklickten. */
+  .item.related {
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .item.selected {
