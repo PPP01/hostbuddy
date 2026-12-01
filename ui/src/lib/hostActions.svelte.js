@@ -64,6 +64,15 @@ export function createHostActions(
     }
   }
 
+  // Blendet den Fehler eines Servers aus (✕ im Fehlerkasten): Kasten, »!« und Wiederholen-Kontext verschwinden.
+  // Ein neuer Fehlschlag ist eine neue Meldung. Ohne Fehler oder während einer laufenden Aktion: nichts.
+  function dismiss(alias) {
+    const key = aliasKey(alias);
+    const st = states[key];
+    if (!st || st.busy || st.error === '') return;
+    states[key] = { ...st, error: '', errorCode: '', failedAction: '', failedPath: '' };
+  }
+
   async function refresh() {
     try {
       await onRefresh();
@@ -203,5 +212,5 @@ export function createHostActions(
     return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled });
   }
 
-  return { stateFor, visibleError, visibleNote, discardStale, run, runAt, menuFor };
+  return { stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor };
 }

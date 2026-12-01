@@ -575,3 +575,88 @@ describe('visibleError', () => {
     assert.equal(ha.visibleNote(folder), '');
   });
 });
+
+describe('dismiss', () => {
+  const reject = (message, code) => () => Promise.reject(Object.assign(new Error(message), { code }));
+
+  function setup(hosts) {
+    const api = {
+      mount: () => Promise.resolve({}),
+      unmount: () => Promise.resolve({}),
+      open: () => Promise.resolve({})
+    };
+    const findHost = (alias) => hosts.find((h) => h.alias.toLowerCase() === String(alias).toLowerCase());
+    return { api, ha: createHostActions(api, async () => {}, { findHost }) };
+  }
+
+  it('schließt einen Host-Fehler', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const { api, ha } = setup([fhem]);
+    api.mount = reject('Verbindung abgelehnt', 'MOUNT_FAILED');
+    await ha.run('fhem', 'mount');
+    assert.notEqual(ha.visibleError(mountTarget(fhem)), null);
+    ha.dismiss('fhem');
+    assert.equal(ha.visibleError(mountTarget(fhem)), null);
+    assert.equal(ha.stateFor('fhem').error, '');
+  });
+
+  it('schließt einen Ordnerfehler samt Wiederholen-Kontext', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    const { api, ha } = setup([fhem]);
+    api.unmount = reject('busy', 'BUSY');
+    await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
+    assert.notEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem')), null);
+    ha.dismiss('fhem');
+    assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem')), null);
+    assert.equal(ha.visibleError(mountTarget(fhem)), null);
+    assert.equal(ha.stateFor('fhem').failedAction, '');
+    assert.equal(ha.stateFor('fhem').failedPath, '');
+    // Der Mount besteht weiter; das Aufräumen veralteter Fehler darf den geschlossenen nicht zurückbringen.
+    ha.discardStale();
+    assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem')), null);
+    assert.equal(ha.visibleError(mountTarget(fhem)), null);
+  });
+
+  it('trifft den Alias unabhängig von der Schreibweise', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const { api, ha } = setup([fhem]);
+    api.mount = reject('Verbindung abgelehnt', 'MOUNT_FAILED');
+    await ha.run('fhem', 'mount');
+    ha.dismiss('FHEM');
+    assert.equal(ha.visibleError(mountTarget(fhem)), null);
+  });
+
+  it('lässt den Fehler anderer Server stehen', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const nas = { alias: 'nas', mounted: false, mounts: [] };
+    const { api, ha } = setup([fhem, nas]);
+    api.mount = reject('Verbindung abgelehnt', 'MOUNT_FAILED');
+    await ha.run('fhem', 'mount');
+    await ha.run('nas', 'mount');
+    ha.dismiss('fhem');
+    assert.equal(ha.visibleError(mountTarget(fhem)), null);
+    assert.deepEqual(ha.visibleError(mountTarget(nas)), { text: 'Verbindung abgelehnt', code: 'MOUNT_FAILED' });
+  });
+
+  it('ein neuer Fehlschlag erscheint wieder', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const { api, ha } = setup([fhem]);
+    api.mount = reject('Verbindung abgelehnt', 'MOUNT_FAILED');
+    await ha.run('fhem', 'mount');
+    ha.dismiss('fhem');
+    await ha.run('fhem', 'mount');
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'Verbindung abgelehnt', code: 'MOUNT_FAILED' });
+  });
+
+  it('ändert nichts ohne Fehler', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const { ha } = setup([fhem]);
+    await ha.run('fhem', 'mount');
+    const before = { ...ha.stateFor('fhem') };
+    ha.dismiss('fhem');
+    assert.deepEqual({ ...ha.stateFor('fhem') }, before);
+    // Ein unbekannter Server bekommt keinen eigenen Zustand.
+    ha.dismiss('unbekannt');
+    assert.equal(Object.isFrozen(ha.stateFor('unbekannt')), true);
+  });
+});
