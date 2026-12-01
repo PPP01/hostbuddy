@@ -18,16 +18,15 @@
 
   let root = $state();
 
-  // Der ✕-Knopf verschwindet mit der Meldung; der Fokus geht an den Knopf davor (letzter aktiver der
-  // Aktionsleiste), statt auf die Seite zurückzufallen.
+  // Der ✕-Knopf verschwindet mit der Meldung; der Fokus geht an den Block der Aktionen, statt auf die
+  // Seite zurückzufallen. Bewusst nicht an einen Knopf: ein gehaltenes Enter löste sonst z. B. »Aushängen« aus.
   function dismiss() {
-    const buttons = root?.querySelectorAll('.action-bar button:not(:disabled)') ?? [];
     actions.dismiss(target.alias);
-    buttons[buttons.length - 1]?.focus();
+    root?.focus();
   }
 </script>
 
-<div class="host-actions" bind:this={root}>
+<div class="host-actions" bind:this={root} tabindex="-1">
   <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
 
   <!-- Der Hinweis gehört dem Kopf, nicht den Ordnerzeilen darunter. -->
@@ -71,6 +70,16 @@
     flex-direction: column;
     gap: 0.4rem;
     align-items: flex-end;
+  }
+
+  .host-actions:focus {
+    outline: none;
+  }
+
+  .host-actions:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 
   .host-actions :global(.action-bar) {
