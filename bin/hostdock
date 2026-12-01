@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Startet ssh-mounter.
+# Startet HostDock.
 #   ohne Argumente  Fenster zeigen (über die GNOME-Erweiterung, sonst Server sicherstellen und Fenster anfordern)
 #   --background    nur den Server sicherstellen (startet ihn bzw. startet ihn bei neuem Code neu); für die Erweiterung
 #   --automount     dauerhafte Einträge einhängen (systemd-Benutzerdienst)
+#   --migrate       Daten aus ssh-mounter (früherer Name) übernehmen; für bin/install-desktop
 set -euo pipefail
 umask 077
 
@@ -26,11 +27,14 @@ MODE="${1:-}"
 if [[ "$MODE" == "--automount" ]]; then
   exec node "$ROOT_DIR/server/automount.js"
 fi
+if [[ "$MODE" == "--migrate" ]]; then
+  exec node "$ROOT_DIR/server/legacy.js"
+fi
 
 # Mit der GNOME-Erweiterung zeigt diese das Fenster (sie kann es unter Wayland auch nach vorn holen).
 if [[ -z "$MODE" && "${SSM_NO_DBUS:-}" != "1" ]] && command -v gdbus >/dev/null 2>&1; then
-  if gdbus call --session --timeout 5 --dest org.gnome.Shell --object-path /de/patric/SshMounter \
-    --method de.patric.SshMounter.ShowWindow >/dev/null 2>&1; then
+  if gdbus call --session --timeout 5 --dest org.gnome.Shell --object-path /de/patric/HostDock \
+    --method de.patric.HostDock.ShowWindow >/dev/null 2>&1; then
     exit 0
   fi
 fi
@@ -70,7 +74,7 @@ node "$ROOT_DIR/server/client.js" window || EC=$?
 if [[ "$EC" -eq 4 ]]; then
   # Ohne Erweiterung kann unter Wayland niemand das offene Fenster nach vorn holen.
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send ssh-mounter "ssh-mounter ist bereits geöffnet." >/dev/null 2>&1 || true
+    notify-send HostDock "HostDock ist bereits geöffnet." >/dev/null 2>&1 || true
   fi
   exit 0
 fi

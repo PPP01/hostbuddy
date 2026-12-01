@@ -1,6 +1,6 @@
 node_modules
 ui/dist
-desktop/ssh-mounter.desktop
+desktop/hostdock.desktop
 .superpowers/
 
 # Interne Pläne und Reviews – nicht veröffentlichen

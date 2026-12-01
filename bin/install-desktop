@@ -3,8 +3,11 @@ set -euo pipefail
 
 SCRIPT_PATH="$(readlink -f "$0")"
 ROOT_DIR="$(dirname "$(dirname "$SCRIPT_PATH")")"
-EXEC_PATH="$ROOT_DIR/bin/ssh-mounter"
-ICON_PATH="$ROOT_DIR/desktop/ssh-mounter.svg"
+EXEC_PATH="$ROOT_DIR/bin/hostdock"
+ICON_PATH="$ROOT_DIR/desktop/hostdock.svg"
+# Früherer Name der App; nur für das Aufräumen beim Umstieg.
+LEGACY_ID="ssh-mounter"
+LEGACY_UUID="ssh-mounter@patric"
 
 escape_exec() {
   local s="$1"
@@ -14,9 +17,18 @@ escape_exec() {
   printf '%s' "$s"
 }
 
-ESCAPED_EXEC="$(escape_exec "$EXEC_PATH")"
 APPS_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$ROOT_DIR/desktop/ssh-mounter.desktop"
+EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+
+# Umstieg von ssh-mounter: Konfiguration, Cache und systemd-Units übernehmen (idempotent), dann alte Links
+# entfernen – nur Symlinks, nie fremde Dateien gleichen Namens.
+"$EXEC_PATH" --migrate || echo "Hinweis: Übernahme aus $LEGACY_ID nicht vollständig (siehe oben)." >&2
+if [[ -L "$APPS_DIR/$LEGACY_ID.desktop" ]]; then rm -f "$APPS_DIR/$LEGACY_ID.desktop"; fi
+rm -f "$ROOT_DIR/desktop/$LEGACY_ID.desktop"
+if [[ -L "$EXT_DIR/$LEGACY_UUID" ]]; then rm -f "$EXT_DIR/$LEGACY_UUID"; fi
+
+ESCAPED_EXEC="$(escape_exec "$EXEC_PATH")"
+DESKTOP_FILE="$ROOT_DIR/desktop/hostdock.desktop"
 mkdir -p "$APPS_DIR"
 
 # Die Datei liegt im Projekt (enthält den absoluten Pfad, daher nicht im Git);
@@ -24,35 +36,46 @@ mkdir -p "$APPS_DIR"
 cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=ssh-mounter
-Comment=SSH-Server einhängen
+Name=HostDock
+Comment=Terminal, VS Code und Mounts für deine Server
 Exec="$ESCAPED_EXEC"
 Icon=$ICON_PATH
 Terminal=false
 Categories=Network;Utility;
 EOF
 
-ln -sfn "$DESKTOP_FILE" "$APPS_DIR/ssh-mounter.desktop"
+ln -sfn "$DESKTOP_FILE" "$APPS_DIR/hostdock.desktop"
 
 # GNOME-Erweiterung (Tray-Menü): Symlink auf diesen Checkout und in die Liste der aktiven Erweiterungen eintragen.
-EXT_UUID="ssh-mounter@patric"
+EXT_UUID="hostdock@patric"
 EXT_SRC="$ROOT_DIR/gnome-extension/$EXT_UUID"
+GSETTINGS="${SSM_GSETTINGS:-gsettings}"
 if [[ -d "$EXT_SRC" ]]; then
-  EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
   mkdir -p "$EXT_DIR"
   ln -sfn "$EXT_SRC" "$EXT_DIR/$EXT_UUID"
   # SSM_NO_DBUS=1 (Tests): keine Änderung an der laufenden Sitzung.
-  if [[ "${SSM_NO_DBUS:-}" != "1" ]] && command -v gsettings >/dev/null 2>&1; then
+  if [[ "${SSM_NO_DBUS:-}" != "1" ]] && command -v "$GSETTINGS" >/dev/null 2>&1; then
     # Eine neue Erweiterung kennt die Shell unter Wayland erst nach dem Anmelden; daher direkt eintragen
-    # statt »gnome-extensions enable« (das für Unbekanntes scheitert).
-    CURRENT="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
-    if [[ -n "$CURRENT" && "$CURRENT" != *"'$EXT_UUID'"* ]]; then
-      if [[ "$CURRENT" == "@as []" || "$CURRENT" == "[]" ]]; then
-        NEW="['$EXT_UUID']"
-      else
-        NEW="${CURRENT%]}, '$EXT_UUID']"
+    # statt »gnome-extensions enable« (das für Unbekanntes scheitert). Die alte UUID wird ersetzt, nie doppelt.
+    CURRENT="$("$GSETTINGS" get org.gnome.shell enabled-extensions 2>/dev/null || true)"
+    if [[ -n "$CURRENT" ]]; then
+      NEW="$CURRENT"
+      if [[ "$NEW" == *"'$LEGACY_UUID'"* && "$NEW" != *"'$EXT_UUID'"* ]]; then
+        NEW="${NEW//"'$LEGACY_UUID'"/"'$EXT_UUID'"}"
+      elif [[ "$NEW" == *"'$LEGACY_UUID'"* ]]; then
+        NEW="${NEW//", '$LEGACY_UUID'"/}"
+        NEW="${NEW//"'$LEGACY_UUID', "/}"
+        NEW="${NEW//"'$LEGACY_UUID'"/}"
+      elif [[ "$NEW" != *"'$EXT_UUID'"* ]]; then
+        if [[ "$NEW" == "@as []" || "$NEW" == "[]" ]]; then
+          NEW="['$EXT_UUID']"
+        else
+          NEW="${NEW%]}, '$EXT_UUID']"
+        fi
       fi
-      gsettings set org.gnome.shell enabled-extensions "$NEW" || true
+      if [[ "$NEW" != "$CURRENT" ]]; then
+        "$GSETTINGS" set org.gnome.shell enabled-extensions "$NEW" || true
+      fi
     fi
   fi
   echo "GNOME-Erweiterung installiert ($EXT_DIR/$EXT_UUID) – unter Wayland nach Ab- und Anmelden aktiv."
