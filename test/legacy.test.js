@@ -46,6 +46,7 @@ function fakeDeps({ enabled = true } = {}) {
       return {};
     },
     isOldServer: () => false,
+    profileBusy: () => false,
     stopOld: async () => {
       calls.push('stopOld');
       return true;
@@ -121,6 +122,44 @@ describe('server/legacy.js – Übernahme aus ssh-mounter', () => {
       assert.equal(fs.existsSync(s.newConfig), false);
       assert.deepEqual(res.moved, []);
       assert.ok(res.notes.some((n) => n.includes('PID 4242') && n.includes('übersprungen')), res.notes.join('\n'));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('wartet, bis der alte Browser sein Profil freigibt, und verschiebt dann', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const s = setup(home, { endpointPid: 4242 });
+      const deps = fakeDeps();
+      deps.isOldServer = () => true;
+      let checks = 0;
+      const seen = [];
+      deps.profileBusy = (dir) => {
+        seen.push(dir);
+        checks += 1;
+        return checks < 3;
+      };
+      const res = await migrateLegacy({ home, ...deps, busyPollMs: 1, busyTimeoutMs: 1000 });
+      assert.equal(seen[0], path.join(s.oldCache, 'profile'));
+      assert.equal(checks, 3);
+      assert.deepEqual(res.moved, [s.newConfig, s.newCache]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('verschiebt nichts, solange ein alter Browser das Profil noch benutzt', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const s = setup(home);
+      const deps = fakeDeps();
+      deps.profileBusy = () => true;
+      const res = await migrateLegacy({ home, ...deps, busyPollMs: 1, busyTimeoutMs: 20 });
+      assert.ok(fs.existsSync(path.join(s.oldConfig, 'state.json')));
+      assert.equal(fs.existsSync(s.newCache), false);
+      assert.deepEqual(res.moved, []);
+      assert.ok(res.notes.some((n) => n.includes('Browser') && n.includes('übersprungen')), res.notes.join('\n'));
     } finally {
       cleanup();
     }

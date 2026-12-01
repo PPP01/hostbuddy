@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PROTOCOL, endpointPath, readEndpoint } from './endpoint.js';
 import { isServerProcess } from './lifecycle.js';
+import { migrateLegacy } from './legacy.js';
 import { APP_NAME, cacheDir as appCacheDir } from './appId.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,7 +105,8 @@ export async function ensure({
   spawn = defaultSpawn,
   env = process.env,
   stale = (ep) => isStale(ep, rootDir),
-  startTimeoutMs = 10000
+  startTimeoutMs = 10000,
+  migrate = (h) => migrateLegacy({ home: h })
 }) {
   const live = () => liveEndpoint({ home, serverEntry });
   let ep = await live();
@@ -118,6 +120,9 @@ export async function ensure({
     const gone = await waitFor(async () => !(await live()), 5000);
     if (!gone) throw new Error(`Laufender ${APP_NAME}-Server ließ sich nicht beenden.`);
   }
+
+  // Daten aus ssh-mounter übernehmen, bevor der neue Cache-Ordner entsteht – sonst gälte er als »schon vorhanden«.
+  for (const n of (await migrate(home)).notes) process.stderr.write(`Hinweis: ${n}\n`);
 
   const cacheDir = appCacheDir(home);
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });

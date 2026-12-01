@@ -36,6 +36,28 @@ export function isProfileMainProcess(args, profileDir) {
   return args.includes(`--user-data-dir=${profileDir}`) && !args.some((a) => a.startsWith('--type='));
 }
 
+/** PIDs der Browser-Hauptprozesse mit diesem Profil (über /proc); leer, wenn /proc nicht lesbar ist. */
+export function profileProcessIds(profileDir, procRoot = '/proc') {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(procRoot);
+  } catch {
+    return [];
+  }
+  const pids = [];
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    let args;
+    try {
+      args = fs.readFileSync(path.join(procRoot, name, 'cmdline'), 'utf8').split('\0').filter(Boolean);
+    } catch {
+      continue;
+    }
+    if (isProfileMainProcess(args, profileDir)) pids.push(Number(name));
+  }
+  return pids;
+}
+
 export function createBrowser({
   env = process.env,
   profileDir,
@@ -63,23 +85,9 @@ export function createBrowser({
 
     // Chromium leitet weitere Starts mit demselben Profil an den ersten Prozess weiter; daher über /proc suchen.
     killAll() {
-      let entries = [];
-      try {
-        entries = fs.readdirSync(procRoot);
-      } catch {
-        return;
-      }
-      for (const name of entries) {
-        if (!/^\d+$/.test(name)) continue;
-        let args;
+      for (const pid of profileProcessIds(profileDir, procRoot)) {
         try {
-          args = fs.readFileSync(path.join(procRoot, name, 'cmdline'), 'utf8').split('\0').filter(Boolean);
-        } catch {
-          continue;
-        }
-        if (!isProfileMainProcess(args, profileDir)) continue;
-        try {
-          kill(Number(name), 'SIGTERM');
+          kill(pid, 'SIGTERM');
         } catch {
           // Prozess schon weg
         }

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LEGACY_ID, cacheDir, configDir, unitPrefix } from './appId.js';
 import { createAutomountService } from './automountService.js';
+import { profileProcessIds } from './browser.js';
 import { request } from './client.js';
 import { endpointPath, readEndpoint } from './endpoint.js';
 import { isServerProcess } from './lifecycle.js';
@@ -21,6 +22,16 @@ const OLD_FAILED = `${unitPrefix(LEGACY_ID)}-failed.service`;
 const STOP_TIMEOUT_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Prüft check bis zum Erfolg oder Ablauf; true, sobald check true liefert. */
+async function waitUntil(check, timeoutMs, pollMs) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    if (check()) return true;
+    if (Date.now() >= until) return false;
+    await sleep(pollMs);
+  }
+}
 
 /** Alter Server aus diesem Checkout (PID der alten endpoint.json führt unser server/index.js aus)? */
 const defaultIsOldServer = (pid) => isServerProcess(pid, SERVER_ENTRY);
@@ -88,7 +99,10 @@ export async function migrateLegacy({
   run = defaultRun,
   isOldServer = defaultIsOldServer,
   stopOld = defaultStopOld,
-  syncUnits = (n) => createAutomountService({ unitDir, rootDir: fs.realpathSync(ROOT_DIR), run }).sync(n)
+  syncUnits = (n) => createAutomountService({ unitDir, rootDir: fs.realpathSync(ROOT_DIR), run }).sync(n),
+  profileBusy = (profileDir) => profileProcessIds(profileDir).length > 0,
+  busyPollMs = 100,
+  busyTimeoutMs = STOP_TIMEOUT_MS
 }) {
   const moved = [];
   const notes = [];
@@ -97,6 +111,11 @@ export async function migrateLegacy({
     const ep = readEndpoint(endpointPath(home, LEGACY_ID));
     if (ep && isOldServer(ep.pid) && !(await stopOld(ep))) {
       notes.push(`Alter ssh-mounter-Server läuft noch (PID ${ep.pid}) – Übernahme der Ordner übersprungen.`);
+      skipDirs = true;
+    }
+    // Der Server beendet seine Fenster nur per SIGTERM; der Browser schreibt beim Herunterfahren noch ins Profil.
+    if (!skipDirs && !(await waitUntil(() => !profileBusy(path.join(cacheDir(home, LEGACY_ID), 'profile')), busyTimeoutMs, busyPollMs))) {
+      notes.push('Ein Browserfenster von ssh-mounter läuft noch – Übernahme der Ordner übersprungen.');
       skipDirs = true;
     }
     if (!skipDirs) {

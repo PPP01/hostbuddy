@@ -78,6 +78,21 @@ describe('client.js', () => {
     }
   });
 
+  it('ensure übernimmt den Cache aus ssh-mounter, bevor es den neuen Cache-Ordner anlegt', async () => {
+    const { home, cleanup } = makeTempHome();
+    const serverEntry = writeFakeServer(home);
+    try {
+      fs.mkdirSync(path.join(home, '.cache/ssh-mounter/profile'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.cache/ssh-mounter/profile/Preferences'), '{}');
+      await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => false });
+      assert.equal(fs.existsSync(path.join(home, '.cache/ssh-mounter')), false);
+      assert.ok(fs.existsSync(path.join(home, '.cache/hostdock/profile/Preferences')));
+    } finally {
+      await quitIfRunning(home, serverEntry);
+      cleanup();
+    }
+  });
+
   it('ensure startet den Server einmal und startet ihn bei veraltetem Code neu', async () => {
     const { home, cleanup } = makeTempHome();
     const serverEntry = writeFakeServer(home);
