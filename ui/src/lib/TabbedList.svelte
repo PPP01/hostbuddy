@@ -6,6 +6,7 @@
     resolveEntries,
     filterGroups,
     matchesQuery,
+    smbShareNames,
     favoriteItems,
     reorderFavorites,
     mountedItems,
@@ -63,7 +64,7 @@
   // Links stehen nur gepinnte Einträge (Stufe 1); Stufe 2 (nur Stern) erscheint im rechten Panel.
   const pinnedEntries = $derived(view.favorites.filter((e) => e.level === 1));
   const pinnedRows = $derived(resolveEntries(pinnedEntries, view.groups, smb));
-  const pinnedVisible = $derived(favoriteItems(pinnedRows.filter((r) => matchesQuery(r.host, query))));
+  const pinnedVisible = $derived(favoriteItems(pinnedRows.filter((r) => matchesQuery(r.host, query, smbShareNames(r.host, smb), r.path))));
 
   const recentRows = $derived(resolveEntries(view.recent, view.groups, smb));
   // Gleiches ID-Schema wie bei den Favoriten; der Zeitpunkt steht als Tooltip am Eintrag.
@@ -119,7 +120,7 @@
   function reorder(visibleEntries) {
     return mutate(
       () => api.setFavoritesOrder(reorderFavorites(pinnedEntries, visibleEntries)),
-      'Die Reihenfolge der Favoriten konnte nicht gespeichert werden.'
+      'Die Reihenfolge der gepinnten Einträge konnte nicht gespeichert werden.'
     );
   }
 

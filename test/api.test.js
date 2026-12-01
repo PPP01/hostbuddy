@@ -2015,6 +2015,7 @@ describe('Favoriten und Verlauf', () => {
       await expectStatus({ entry: { kind: 'ssh', alias: 'docker1' }, level: 2 }, 400, 'INVALID');
       await expectStatus({ entry: { kind: 'smb', host: 'nas.local' }, level: 2 }, 400, 'INVALID');
       await expectStatus({ entry: { kind: 'ssh', alias: 'docker1', path: 'C:\\x' }, level: 2 }, 400, 'INVALID');
+      await expectStatus({ entry: { kind: 'ssh', alias: 'gibtsnicht' }, level: 2 }, 400, 'INVALID');
       await expectStatus({ entry: { kind: 'ssh', alias: 'gibtsnicht' }, level: 9 }, 400, 'INVALID');
       await expectStatus({ entry: { kind: 'ssh', alias: 'docker1' }, level: '1' }, 400, 'INVALID');
       await expectStatus({ entry: { kind: 'foo' }, level: 1 }, 400, 'INVALID');

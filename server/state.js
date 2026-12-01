@@ -612,11 +612,11 @@ export function setFavoritesOrder(state, entries) {
     const normalized = normalizeFavoriteEntry({ ...raw, level: 1 });
     if (!normalized) throw makeCodedError('INVALID', 'Ungültiger Eintrag in der Reihenfolge.');
     const key = entryKey(normalized);
-    if (!pinned.has(key) || seen.has(key)) throw makeCodedError('FAVORITES_STALE', 'Die Favoriten haben sich geändert.');
+    if (!pinned.has(key) || seen.has(key)) throw makeCodedError('FAVORITES_STALE', 'Die gepinnten Einträge haben sich geändert.');
     seen.add(key);
     ordered.push(pinned.get(key));
   }
-  if (ordered.length !== pinned.size) throw makeCodedError('FAVORITES_STALE', 'Die Favoriten haben sich geändert.');
+  if (ordered.length !== pinned.size) throw makeCodedError('FAVORITES_STALE', 'Die gepinnten Einträge haben sich geändert.');
   const queue = [...ordered];
   const favorites = current.map((e) => (e.level === 1 ? queue.shift() : e));
   return { ...state, ...carry(state), favorites };

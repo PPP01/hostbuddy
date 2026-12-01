@@ -572,7 +572,8 @@ export function createApp(deps) {
 
     ['POST /api/favorites', async (_req, res, body) => {
       // Form und Stufe vor dem Ziel prüfen: Ein ungültiger Eintrag ist 400, nicht 404.
-      const entry = normalizeFavoriteEntry({ ...body.entry, level: 1 });
+      // Stufe 0 (entfernen) prüft nur die Form; für 1 und 2 muss die Stufe zur Art des Eintrags passen.
+      const entry = normalizeFavoriteEntry({ ...body.entry, level: body.level === 0 ? 1 : body.level });
       if (!entry || ![0, 1, 2].includes(body.level)) {
         sendJson(res, 400, { error: 'Ungültiger Favorit.', code: 'INVALID' });
         return;

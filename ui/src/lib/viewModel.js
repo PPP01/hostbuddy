@@ -439,22 +439,24 @@ export function resolveEntries(entries, groups, smbServers) {
   return result;
 }
 
-export function matchesQuery(host, query, shareNames = []) {
+export function matchesQuery(host, query, shareNames = [], path = undefined) {
   const needle = String(query ?? '').trim().toLowerCase();
   if (!needle) return true;
-  const fields = [host.alias, host.hostName, host.user, host.host, host.share, ...(kindOf(host) === KIND.SMB_SERVER ? shareNames : [])];
+  const fields = [host.alias, host.hostName, host.user, host.host, host.share, path, ...(kindOf(host) === KIND.SMB_SERVER ? shareNames : [])];
   return fields.some((f) => typeof f === 'string' && f.toLowerCase().includes(needle));
+}
+
+// Freigabenamen (inkl. Favoriten) eines SMB-Servers für die Suche; für andere Ziele leer.
+export function smbShareNames(host, smbServers) {
+  const server = kindOf(host) === KIND.SMB_SERVER ? findSmbData(smbServers, host.host) : undefined;
+  return server ? [...(server.shares ?? []).map((s) => s.name), ...(server.favorites ?? [])] : [];
 }
 
 export function filterGroups(groups, query, smbServers) {
   if (!String(query ?? '').trim()) return groups;
   const result = [];
   for (const group of groups) {
-    const hosts = group.hosts.filter((host) => {
-      const server = kindOf(host) === KIND.SMB_SERVER ? findSmbData(smbServers, host.host) : undefined;
-      const shareNames = server ? [...(server.shares ?? []).map((s) => s.name), ...(server.favorites ?? [])] : [];
-      return matchesQuery(host, query, shareNames);
-    });
+    const hosts = group.hosts.filter((host) => matchesQuery(host, query, smbShareNames(host, smbServers)));
     if (hosts.length > 0) result.push({ ...group, collapsed: false, hosts });
   }
   return result;

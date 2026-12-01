@@ -197,7 +197,7 @@ export function createHostActions(
   }
 
   // Kontextmenü eines Ziels; jede Aktion läuft über runAt. `extra`: weitere Menüpunkte. Ist die
-  // SSH-Konfiguration unvollständig, sperrt targetMenuItems Stern und Anker von SSH-Zielen (configLocked).
+  // SSH-Konfiguration unvollständig, sperrt targetMenuItems Stern, Pin und Anker von SSH-Zielen (configLocked).
   function menuFor(target, extra = []) {
     const disabled = !(isConfigComplete?.() ?? true);
     return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled });

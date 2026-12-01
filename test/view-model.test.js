@@ -46,6 +46,7 @@ import {
   smbShareHost,
   resolveEntries,
   matchesQuery,
+  smbShareNames,
   filterGroups,
   PINNED_ZONE,
   favoriteItems,
@@ -60,6 +61,7 @@ import {
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
+import { entryKey as serverEntryKey } from '../server/state.js';
 
 const groups = [
   { name: 'G1', collapsed: false, hosts: [{ alias: 'zeta', mounted: true, group: 'G1' }] },
@@ -535,10 +537,13 @@ describe('Favoriten, Verlauf und Filter in der Ansicht', () => {
   });
 
   it('entryKey: gleiche Schlüssel wie der Server', () => {
-    assert.equal(entryKey({ kind: 'ssh', alias: 'Fhem' }), 'ssh:fhem');
-    assert.equal(entryKey({ kind: 'ssh', alias: 'Fhem', path: '/Opt' }), 'ssh:fhem:/Opt');
-    assert.equal(entryKey({ kind: 'smb', host: 'NAS' }), 'smb:nas');
-    assert.equal(entryKey({ kind: 'smb', host: 'NAS', share: 'Filme' }), 'smb:nas/filme');
+    const entries = [
+      { kind: 'ssh', alias: 'Fhem' },
+      { kind: 'ssh', alias: 'Fhem', path: '/Opt' },
+      { kind: 'smb', host: 'NAS' },
+      { kind: 'smb', host: 'NAS', share: 'Filme' }
+    ];
+    for (const entry of entries) assert.equal(entryKey(entry), serverEntryKey(entry), JSON.stringify(entry));
   });
 
   it('withFavorites trennt Favoriten und gepinnte Freigaben, alphabetisch', () => {
@@ -638,6 +643,14 @@ describe('Favoriten, Verlauf und Filter in der Ansicht', () => {
     assert.equal(matchesQuery({ kind: 'smb-server', alias: 'smb:nas', host: 'nas' }, 'film', ['Filme']), true);
     assert.equal(matchesQuery({ kind: 'smb-server', alias: 'smb:nas', host: 'nas' }, 'film'), false);
     assert.equal(matchesQuery({ kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme' }, 'FILME'), true);
+    assert.equal(matchesQuery({ alias: 'docker1' }, 'fhem', [], '/opt/fhem'), true);
+    assert.equal(matchesQuery({ alias: 'docker1' }, 'fhem', [], '/opt/x'), false);
+  });
+
+  it('smbShareNames liefert Freigaben und Favoriten nur für SMB-Server', () => {
+    const nas = { host: 'nas', shares: [{ name: 'Filme' }], favorites: ['Musik'] };
+    assert.deepEqual(smbShareNames({ kind: 'smb-server', alias: 'smb:nas', host: 'nas' }, [nas]), ['Filme', 'Musik']);
+    assert.deepEqual(smbShareNames({ alias: 'docker1' }, [nas]), []);
   });
 
   it('filterGroups entfernt leere Gruppen und klappt Treffer-Gruppen auf', () => {
