@@ -532,4 +532,40 @@ describe('visibleError', () => {
     assert.deepEqual(ha.visibleError(mountTarget({ ...fhem, mounted: false })), { text: 'busy', code: 'BUSY' });
     assert.equal(ha.stateFor('fhem').failedAction, 'unmount');
   });
+
+  it('Kopf der Ordneransicht (panelHead) zeigt einen fehlgeschlagenen Ordner-Mount, die Ordnerzeile nicht', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const { api, findHost } = setup([fhem]);
+    api.mount = failing(() => {}, 'Host nicht erreichbar', 'MOUNT_FAILED');
+    const ha = createHostActions(api, async () => {}, { findHost });
+    await ha.run('fhem', 'mount', { path: '/opt/fhem' });
+    const folder = mountTarget(fhem, '/opt/fhem');
+    assert.deepEqual(ha.visibleError(folder, { panelHead: true }), { text: 'Host nicht erreichbar', code: 'MOUNT_FAILED' });
+    // Als Zeile unter dem Host-Kopf bleibt der Ordner still; der Host-Kopf zeigt den Fehler wie bisher.
+    assert.equal(ha.visibleError(folder), null);
+    assert.deepEqual(ha.visibleError(mountTarget(fhem)), { text: 'Host nicht erreichbar', code: 'MOUNT_FAILED' });
+  });
+
+  it('panelHead übernimmt die Regel des Host-Kopfs: veralteter Aushänge-Fehler bleibt unsichtbar', async () => {
+    const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] };
+    const { api, findHost } = setup([fhem]);
+    api.unmount = failing(() => {}, 'busy', 'BUSY');
+    const ha = createHostActions(api, async () => {}, { findHost });
+    await ha.run('fhem', 'unmount', { path: '/opt/fhem' });
+    assert.deepEqual(ha.visibleError(mountTarget(fhem, '/opt/fhem'), { panelHead: true }), { text: 'busy', code: 'BUSY' });
+    fhem.mounts = [];
+    assert.equal(ha.visibleError(mountTarget(fhem, '/opt/fhem'), { panelHead: true }), null);
+  });
+
+  it('visibleNote: Host-Kopf und panelHead zeigen den Hinweis, Ordnerzeilen nicht', async () => {
+    const fhem = { alias: 'fhem', mounted: true, mounts: [] };
+    const { api, findHost } = setup([fhem]);
+    api.open = () => Promise.resolve({ note: 'Ordner wurde auf dem Mount nicht gefunden.' });
+    const ha = createHostActions(api, async () => {}, { findHost });
+    await ha.run('fhem', 'files', { path: '/opt/fhem' });
+    const folder = mountTarget(fhem, '/opt/fhem');
+    assert.equal(ha.visibleNote(folder, { panelHead: true }), 'Ordner wurde auf dem Mount nicht gefunden.');
+    assert.equal(ha.visibleNote(mountTarget(fhem)), 'Ordner wurde auf dem Mount nicht gefunden.');
+    assert.equal(ha.visibleNote(folder), '');
+  });
 });

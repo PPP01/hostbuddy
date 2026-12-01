@@ -71,7 +71,7 @@
     <p class="endpoint">{target.endpoint}</p>
     <MountLocation {target} />
     <div class="actions">
-      <HostActions {target} {actions} {buttonStyle} />
+      <HostActions {target} {actions} {buttonStyle} panelHead />
     </div>
     {#if target.kind === KIND.SSH}
       <section class="favorites">

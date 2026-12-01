@@ -835,6 +835,7 @@ describe('Auswahl und Markierung', () => {
     const folder = mountTarget(fhem, '/opt/fhem');
     const sel = { alias: 'FHEM', path: '/opt/fhem', server: folder.server };
     assert.equal(selectionMark(folder, sel), 'selected');
+    assert.equal(selectionMark(mountTarget({ alias: 'FHEM' }, '/opt/fhem'), { alias: 'fhem', path: '/opt/fhem', server: 'fhem' }), 'selected');
     assert.equal(selectionMark(mountTarget({ alias: 'FHEM' }), sel), 'related');
     assert.equal(selectionMark(mountTarget(nas), sel), null);
     assert.equal(selectionMark(folder, null), null);

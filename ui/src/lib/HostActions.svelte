@@ -4,10 +4,12 @@
 
   // Knöpfe, Hinweis und Fehler eines Ziels (Eintrag oder Ordner, auch »/«).
   // hostLine: Host-Zeile der Listenansicht – ohne Ordnerfehler (der steht an der Teilmount-Zeile).
-  let { target, actions, buttonStyle = 'both', detail = '', hostLine = false } = $props();
+  // panelHead: Kopf der rechten Ansicht – zeigt wie der Host-Kopf Hinweis und Fehler, auch für einen Ordner.
+  let { target, actions, buttonStyle = 'both', detail = '', hostLine = false, panelHead = false } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
-  const error = $derived(hostLine && hostLineHidesError(target, st) ? null : actions.visibleError(target));
+  const error = $derived(hostLine && hostLineHidesError(target, st) ? null : actions.visibleError(target, { panelHead }));
+  const note = $derived(actions.visibleNote(target, { panelHead }));
   const errorText = $derived(
     error?.code === 'BUSY' ? 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' : error?.text
   );
@@ -18,9 +20,9 @@
 <div class="host-actions">
   <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
 
-  <!-- Der Hinweis gehört dem Host, nicht den Ordnerzeilen darunter. -->
-  {#if st.note && target.path === undefined}
-    <p class="note-warn">{st.note}</p>
+  <!-- Der Hinweis gehört dem Kopf, nicht den Ordnerzeilen darunter. -->
+  {#if note}
+    <p class="note-warn">{note}</p>
   {/if}
 
   {#if error}
