@@ -9,6 +9,7 @@ import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { parseSshConfig } from './sshconfig.js';
 import { entryKey, loadState } from './state.js';
+import { APP_ID, APP_NAME, statePath as appStatePath } from './appId.js';
 
 const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED', 'HOSTKEY_UNKNOWN']);
 const DEFAULT_GRACE_MS = 300000;
@@ -143,7 +144,7 @@ export async function runAutomount(deps) {
 
 export async function main() {
   const home = process.env.HOME || os.homedir();
-  const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
+  const statePath = appStatePath(home);
   const sshConfigPath = path.join(home, '.ssh', 'config');
   const runtimeDir = process.env.XDG_RUNTIME_DIR;
 
@@ -156,9 +157,9 @@ export async function main() {
     secrets: createSecrets(),
     notify: async (text) => {
       // Fehlt notify-send (spawnError ENOENT), bleibt es bei der Logzeile.
-      await defaultRun('notify-send', ['--app-name=ssh-mounter', 'ssh-mounter', text], { timeoutMs: 5000 });
+      await defaultRun('notify-send', [`--app-name=${APP_ID}`, APP_NAME, text], { timeoutMs: 5000 });
     },
-    memory: createRunMemory(runtimeDir ? path.join(runtimeDir, 'ssh-mounter') : null),
+    memory: createRunMemory(runtimeDir ? path.join(runtimeDir, APP_ID) : null),
     now: () => new Date(),
     log: (line) => process.stdout.write(`${line}\n`)
   };
@@ -177,7 +178,7 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   main().catch((err) => {
-    process.stderr.write(`ssh-mounter-automount fehlgeschlagen: ${err?.message ?? err}\n`);
+    process.stderr.write(`${APP_ID}-automount fehlgeschlagen: ${err?.message ?? err}\n`);
     process.exitCode = 1;
   });
 }

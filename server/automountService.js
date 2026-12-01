@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONTROL_CHARS_RE } from './paths.js';
+import { APP_ID, APP_NAME, unitPrefix } from './appId.js';
 
-const MAIN_UNIT = 'ssh-mounter-automount.service';
-const FAILED_UNIT = 'ssh-mounter-automount-failed.service';
+const MAIN_UNIT = `${unitPrefix()}.service`;
+const FAILED_UNIT = `${unitPrefix()}-failed.service`;
 const TIMEOUT_MS = 10000;
 
 // systemd expandiert %-Specifier und $VAR auch in Anführungszeichen; Steuerzeichen würden Zeilen einschleusen.
@@ -15,7 +16,7 @@ const quoteExec = (p) => {
 /** Inhalt der beiden Unit-Dateien (Spec §5). */
 export function unitTexts(rootDir) {
   const main = `[Unit]
-Description=ssh-mounter: dauerhafte Mounts einhängen
+Description=${APP_NAME}: dauerhafte Mounts einhängen
 After=graphical-session.target
 StartLimitIntervalSec=600
 StartLimitBurst=20
@@ -24,7 +25,7 @@ OnFailure=${FAILED_UNIT}
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=${quoteExec(`${rootDir}/bin/ssh-mounter`)} --automount
+ExecStart=${quoteExec(`${rootDir}/bin/${APP_ID}`)} --automount
 TimeoutStartSec=180
 Restart=on-failure
 RestartSec=20
@@ -33,11 +34,11 @@ RestartSec=20
 WantedBy=graphical-session.target
 `;
   const failed = `[Unit]
-Description=ssh-mounter: Hinweis bei fehlgeschlagenen dauerhaften Mounts
+Description=${APP_NAME}: Hinweis bei fehlgeschlagenen dauerhaften Mounts
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/notify-send ssh-mounter "Nicht alle dauerhaften Mounts konnten eingehängt werden – Details: journalctl --user -u ssh-mounter-automount"
+ExecStart=/usr/bin/notify-send ${APP_NAME} "Nicht alle dauerhaften Mounts konnten eingehängt werden – Details: journalctl --user -u ${unitPrefix()}"
 `;
   return { main, failed };
 }

@@ -21,9 +21,9 @@ export function commandExists(cmd, env = process.env) {
   return (env.PATH ?? '').split(':').some((dir) => dir && isExecutable(path.join(dir, cmd)));
 }
 
-/** Browser aus SSH_MOUNTER_BROWSER, sonst microsoft-edge, sonst brave-browser; null, wenn keiner da ist. */
+/** Browser aus HOSTDOCK_BROWSER, sonst microsoft-edge, sonst brave-browser; null, wenn keiner da ist. */
 export function pickBrowser(env, exists) {
-  if (env.SSH_MOUNTER_BROWSER) return exists(env.SSH_MOUNTER_BROWSER) ? env.SSH_MOUNTER_BROWSER : null;
+  if (env.HOSTDOCK_BROWSER) return exists(env.HOSTDOCK_BROWSER) ? env.HOSTDOCK_BROWSER : null;
   return CANDIDATES.find((c) => exists(c)) ?? null;
 }
 

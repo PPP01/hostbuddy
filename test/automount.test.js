@@ -326,7 +326,7 @@ describe('createRunMemory', () => {
   it('Datei 0600, Ordner 0700, Rundreise', () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const dir = path.join(home, 'rt', 'ssh-mounter');
+      const dir = path.join(home, 'rt', 'hostdock');
       const mem = createRunMemory(dir);
       assert.deepEqual(mem.load(), { firstRunAt: null, notified: [] });
       mem.save({ firstRunAt: 'T', notified: ['ssh:a'] });

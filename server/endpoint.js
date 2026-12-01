@@ -1,14 +1,15 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { APP_ID, cacheDir } from './appId.js';
 
 /** Version der Schnittstelle zwischen Server, Startprogramm und GNOME-Erweiterung. */
 export const PROTOCOL = 1;
 
 const KEY_RE = /^[0-9a-f]{64}$/;
 
-export function endpointPath(home) {
-  return path.join(home, '.cache', 'ssh-mounter', 'endpoint.json');
+export function endpointPath(home, id = APP_ID) {
+  return path.join(cacheDir(home, id), 'endpoint.json');
 }
 
 /**

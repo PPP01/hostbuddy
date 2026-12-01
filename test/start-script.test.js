@@ -31,7 +31,7 @@ function makeToolDir(dir, { withNode }) {
 describe('bin/ssh-mounter & bin/install-desktop', () => {
   // Gemeinsame Umgebung: kein D-Bus (sonst spräche der Test mit der echten Sitzung), kurze Leerlaufzeiten.
   const baseEnv = (home, extra = {}) => ({ HOME: home, SSM_NO_DBUS: '1', SSM_IDLE_GRACE_MS: '300', SSM_STARTUP_MS: '1500', ...extra });
-  const endpointFile = (home) => path.join(home, '.cache/ssh-mounter/endpoint.json');
+  const endpointFile = (home) => path.join(home, '.cache/hostdock/endpoint.json');
   const quitServer = (home) => run(process.execPath, [path.resolve('server/client.js'), 'quit'], { timeoutMs: 8000, env: { HOME: home } });
 
   async function waitForFile(file, ms = 5000) {
@@ -46,13 +46,13 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
       const argsFile = path.join(home, 'browser-args.txt');
       const fake = makeFakeBrowser(home, 'fake-browser', `printf '%s\\n' "$@" > "${argsFile}"`);
 
-      const res = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env: baseEnv(home, { SSH_MOUNTER_BROWSER: fake }) });
+      const res = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env: baseEnv(home, { HOSTDOCK_BROWSER: fake }) });
       assert.equal(res.code, 0, res.stderr);
       assert.equal(res.timedOut, false);
       assert.equal(await waitForFile(argsFile), true);
 
       const argsText = fs.readFileSync(argsFile, 'utf8');
-      const cacheDir = path.join(home, '.cache/ssh-mounter');
+      const cacheDir = path.join(home, '.cache/hostdock');
       assert.match(argsText, new RegExp(`--app=file://${cacheDir}/start-[0-9a-f]{16}\\.html`));
       assert.ok(argsText.includes(`--user-data-dir=${cacheDir}/profile`));
       assert.ok(argsText.includes('--no-first-run'));
@@ -74,7 +74,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     try {
       const marker = path.join(home, 'browser-started');
       const fake = makeFakeBrowser(home, 'fake-browser', `touch "${marker}"`);
-      const env = baseEnv(home, { SSH_MOUNTER_BROWSER: fake, SSM_STARTUP_MS: '30000' });
+      const env = baseEnv(home, { HOSTDOCK_BROWSER: fake, SSM_STARTUP_MS: '30000' });
       const r1 = await run(SCRIPT_PATH, ['--background'], { timeoutMs: 15000, env });
       assert.equal(r1.code, 0, r1.stderr);
       const pid1 = JSON.parse(fs.readFileSync(endpointFile(home), 'utf8')).pid;
@@ -100,7 +100,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
 
       const res = await run(SCRIPT_PATH, [], {
         timeoutMs: 15000,
-        env: baseEnv(home, { PATH: '/usr/bin:/bin', SSH_MOUNTER_BROWSER: fake })
+        env: baseEnv(home, { PATH: '/usr/bin:/bin', HOSTDOCK_BROWSER: fake })
       });
       assert.equal(res.code, 0, res.stderr);
       assert.equal(await waitForFile(marker), true);
@@ -146,7 +146,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     const { home, cleanup } = makeTempHome();
     try {
       const fake = makeFakeBrowser(home, 'fake-browser', 'exit 0');
-      const res = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env: baseEnv(home, { SSH_MOUNTER_BROWSER: fake }) });
+      const res = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env: baseEnv(home, { HOSTDOCK_BROWSER: fake }) });
       assert.equal(res.code, 0, res.stderr);
       const deadline = Date.now() + 5000;
       while (fs.existsSync(endpointFile(home)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
@@ -161,7 +161,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     const { home, cleanup } = makeTempHome();
     try {
       const fake = makeFakeBrowser(home, 'fake-browser', 'exit 0');
-      const env = baseEnv(home, { SSH_MOUNTER_BROWSER: fake, SSM_STARTUP_MS: '30000' });
+      const env = baseEnv(home, { HOSTDOCK_BROWSER: fake, SSM_STARTUP_MS: '30000' });
       assert.equal((await run(SCRIPT_PATH, [], { timeoutMs: 15000, env })).code, 0);
       const pid1 = JSON.parse(fs.readFileSync(endpointFile(home), 'utf8')).pid;
       const t0 = Date.now();
@@ -180,7 +180,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     try {
       const res = await run(SCRIPT_PATH, [], {
         timeoutMs: 15000,
-        env: baseEnv(home, { SSH_MOUNTER_BROWSER: 'browser-gibt-es-nicht-xyz' })
+        env: baseEnv(home, { HOSTDOCK_BROWSER: 'browser-gibt-es-nicht-xyz' })
       });
       assert.equal(res.code, 1);
       assert.match(res.stderr, /Kein unterstützter Browser gefunden/);
@@ -284,7 +284,7 @@ function makeFakeProject(home, { npmExit = 0 } = {}) {
   const browser = makeFakeBrowser(home, 'fake-browser', 'exit 0');
   const start = () => run(path.join(proj, 'bin/ssh-mounter'), [], {
     timeoutMs: 10000,
-    env: { HOME: home, PATH: `${tools}:/usr/bin:/bin`, SSH_MOUNTER_BROWSER: browser, SSM_NO_DBUS: '1' }
+    env: { HOME: home, PATH: `${tools}:/usr/bin:/bin`, HOSTDOCK_BROWSER: browser, SSM_NO_DBUS: '1' }
   });
   const readLog = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
   return { proj, start, readLog };

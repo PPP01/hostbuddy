@@ -7,9 +7,9 @@ import { makeTempHome } from './helpers.js';
 import { browserArgs, createBrowser, pickBrowser } from '../server/browser.js';
 
 describe('pickBrowser', () => {
-  it('nimmt SSH_MOUNTER_BROWSER, wenn vorhanden, sonst nichts', () => {
-    assert.equal(pickBrowser({ SSH_MOUNTER_BROWSER: 'foo' }, (c) => c === 'foo'), 'foo');
-    assert.equal(pickBrowser({ SSH_MOUNTER_BROWSER: 'foo' }, () => false), null);
+  it('nimmt HOSTDOCK_BROWSER, wenn vorhanden, sonst nichts', () => {
+    assert.equal(pickBrowser({ HOSTDOCK_BROWSER: 'foo' }, (c) => c === 'foo'), 'foo');
+    assert.equal(pickBrowser({ HOSTDOCK_BROWSER: 'foo' }, () => false), null);
   });
 
   it('bevorzugt microsoft-edge vor brave-browser', () => {
@@ -55,7 +55,7 @@ describe('createBrowser', () => {
     await assert.rejects(browser.open('file:///s.html'), /Kein unterstützter Browser gefunden \(microsoft-edge oder brave-browser\)\./);
   });
 
-  it('beendet nur Browser-Hauptprozesse mit dem ssh-mounter-Profil', () => {
+  it('beendet nur Browser-Hauptprozesse mit dem hostdock-Profil', () => {
     const { home: procRoot, cleanup } = makeTempHome();
     try {
       const proc = (pid, args) => {

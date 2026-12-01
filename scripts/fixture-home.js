@@ -12,7 +12,7 @@ import { createFakeBinaries } from './fixture-bin.js';
  * Mount-Tabelle, CIFS-Helfer).
  */
 export function createFixtureHome(baseDir = os.tmpdir()) {
-  const home = fs.mkdtempSync(path.join(baseDir, 'ssh-mounter-fixture-'));
+  const home = fs.mkdtempSync(path.join(baseDir, 'hostdock-fixture-'));
   const sshDir = path.join(home, '.ssh');
   fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
 

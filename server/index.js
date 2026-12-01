@@ -18,6 +18,7 @@ import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, saveState } from './state.js';
 import { createWorkspace } from './workspace.js';
+import { APP_ID, APP_NAME, cacheDir as appCacheDir, statePath as appStatePath } from './appId.js';
 
 // Gültigkeit eines Einmal-Tokens (und seiner Startdatei) für ein neues Fenster.
 const TOKEN_TTL_MS = 60000;
@@ -26,10 +27,10 @@ export const pathExists =(p) => fs.promises.access(p).then(() => true, () => fal
 
 function buildStartHtml(port, token) {
   return (
-    '<!doctype html><html><head><meta charset="utf-8"><title>ssh-mounter</title></head><body>' +
+    '<!doctype html><html><head><meta charset="utf-8"><title>' + APP_NAME + '</title></head><body>' +
     `<form id="auth" method="post" action="http://127.0.0.1:${port}/auth">` +
     `<input type="hidden" name="t" value="${token}">` +
-    '<noscript><button type="submit">ssh-mounter öffnen</button></noscript>' +
+    '<noscript><button type="submit">' + APP_NAME + ' öffnen</button></noscript>' +
     '</form><script>document.getElementById("auth").submit();</script></body></html>'
   );
 }
@@ -65,20 +66,20 @@ export function main() {
   const cifsHints = cifsNotice();
   if (cifsHints) process.stderr.write(cifsHints);
 
-  const cacheDir = path.join(home, '.cache', 'ssh-mounter');
+  const cacheDir = appCacheDir(home);
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(cacheDir, 0o700);
 
   const lockPath = path.join(cacheDir, 'lock');
   const lock = acquireLock(lockPath);
   if (!lock) {
-    process.stderr.write('ssh-mounter läuft bereits.\n');
+    process.stderr.write(`${APP_NAME} läuft bereits.\n`);
     process.exit(1);
   }
 
   const sshDir = path.join(home, '.ssh');
   const sshConfigPath = path.join(sshDir, 'config');
-  const statePath = path.join(home, '.config', 'ssh-mounter', 'state.json');
+  const statePath = appStatePath(home);
   const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'dist');
   const automountService = createAutomountService({
     unitDir: path.join(home, '.config', 'systemd', 'user'),
@@ -181,7 +182,7 @@ export function main() {
       mounts,
       secrets: createSecrets(),
       launcher,
-      workspace: createWorkspace({ file: path.join(cacheDir, 'ssh-mounter.code-workspace'), launcher }),
+      workspace: createWorkspace({ file: path.join(cacheDir, `${APP_ID}.code-workspace`), launcher }),
       remote: createRemote(),
       smb,
       automountService,
@@ -236,7 +237,7 @@ if (isDirectRun()) {
   try {
     main();
   } catch (err) {
-    process.stderr.write(`ssh-mounter konnte nicht starten: ${err?.message ?? err}\n`);
+    process.stderr.write(`${APP_NAME} konnte nicht starten: ${err?.message ?? err}\n`);
     process.exit(1);
   }
 }

@@ -178,11 +178,11 @@ describe('Fake-Starter und Fake-ssh', () => {
   it('systemctl und notify-send protokollieren wie wezterm', () => {
     const t = setupLaunch();
     try {
-      exec(t, 'systemctl', ['--user', 'enable', 'ssh-mounter-automount.service']);
+      exec(t, 'systemctl', ['--user', 'enable', 'hostdock-automount.service']);
       exec(t, 'notify-send', ['Titel mit Leerzeichen', 'Text']);
       assert.equal(
         fs.readFileSync(t.launchLog, 'utf8'),
-        'CALL systemctl\nARG --user\nARG enable\nARG ssh-mounter-automount.service\nCALL notify-send\nARG Titel mit Leerzeichen\nARG Text\n'
+        'CALL systemctl\nARG --user\nARG enable\nARG hostdock-automount.service\nCALL notify-send\nARG Titel mit Leerzeichen\nARG Text\n'
       );
     } finally {
       t.cleanup();
@@ -502,7 +502,7 @@ describe('Fake-secret-tool', () => {
     const t = setup();
     try {
       const env = { ...process.env, PATH: `${t.bin}:${process.env.PATH}` };
-      const attrs = ['application', 'ssh-mounter', 'kind', 'smb', 'host', 'nas.test'];
+      const attrs = ['application', 'hostdock', 'kind', 'smb', 'host', 'nas.test'];
 
       // lookup vor store → exit 1
       const miss = await run('secret-tool', ['lookup', ...attrs], { env });

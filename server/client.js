@@ -1,4 +1,4 @@
-// Startprogramm für bin/ssh-mounter und die GNOME-Erweiterung: Server sicherstellen (starten, bei veraltetem
+// Startprogramm für bin/hostdock und die GNOME-Erweiterung: Server sicherstellen (starten, bei veraltetem
 // Code neu starten), Fenster anfordern, beenden. Spricht die API über den Client-Schlüssel aus endpoint.json.
 //
 // Aufruf: node server/client.js ensure|window|quit|ping
@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PROTOCOL, endpointPath, readEndpoint } from './endpoint.js';
 import { isServerProcess } from './lifecycle.js';
+import { APP_NAME, cacheDir as appCacheDir } from './appId.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT_DIR, 'server', 'index.js');
@@ -20,8 +21,8 @@ const REQUEST_TIMEOUT_MS = 5000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Endpunkt eines laufenden, passenden Servers – oder null (keine Datei, fremde PID, anderes Protokoll). */
-export async function liveEndpoint({ home, serverEntry = SERVER_ENTRY, isOurProcess = (pid) => isServerProcess(pid, serverEntry) }) {
-  const ep = readEndpoint(endpointPath(home));
+export async function liveEndpoint({ home, file = endpointPath(home), serverEntry = SERVER_ENTRY, isOurProcess = (pid) => isServerProcess(pid, serverEntry) }) {
+  const ep = readEndpoint(file);
   if (!ep || ep.protocol !== PROTOCOL) return null;
   return isOurProcess(ep.pid) ? ep : null;
 }
@@ -115,10 +116,10 @@ export async function ensure({
       // Antwortet er nicht mehr, entscheidet das Warten unten.
     }
     const gone = await waitFor(async () => !(await live()), 5000);
-    if (!gone) throw new Error('Laufender ssh-mounter-Server ließ sich nicht beenden.');
+    if (!gone) throw new Error(`Laufender ${APP_NAME}-Server ließ sich nicht beenden.`);
   }
 
-  const cacheDir = path.join(home, '.cache', 'ssh-mounter');
+  const cacheDir = appCacheDir(home);
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
   const logFile = path.join(cacheDir, 'server.log');
   const fd = fs.openSync(logFile, 'w', 0o600);
@@ -130,7 +131,7 @@ export async function ensure({
     fs.closeSync(fd);
   }
   ep = await waitFor(live, startTimeoutMs);
-  if (!ep) throw new Error(`ssh-mounter-Server ist nicht gestartet (siehe ${logFile}).`);
+  if (!ep) throw new Error(`${APP_NAME}-Server ist nicht gestartet (siehe ${logFile}).`);
   return ep;
 }
 
@@ -153,7 +154,7 @@ export async function main(argv, opts = {}) {
     }
     const ep = await liveEndpoint({ home, serverEntry });
     if (!ep) {
-      if (cmd !== 'quit') say('ssh-mounter läuft nicht.');
+      if (cmd !== 'quit') say(`${APP_NAME} läuft nicht.`);
       return 3;
     }
     if (cmd === 'ping') return 0;
@@ -163,7 +164,7 @@ export async function main(argv, opts = {}) {
       return 1;
     }
     if (cmd === 'window' && res.data.alreadyOpen) {
-      say('ssh-mounter ist bereits geöffnet.');
+      say(`${APP_NAME} ist bereits geöffnet.`);
       return 4;
     }
     if (cmd === 'quit') await waitFor(async () => !(await liveEndpoint({ home, serverEntry })), 5000);

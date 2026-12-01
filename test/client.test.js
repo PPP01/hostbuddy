@@ -83,7 +83,7 @@ describe('client.js', () => {
     const serverEntry = writeFakeServer(home);
     try {
       const a = await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => false });
-      assert.equal(fs.statSync(path.join(home, '.cache/ssh-mounter/server.log')).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.join(home, '.cache/hostdock/server.log')).mode & 0o777, 0o600);
       const b = await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => false });
       assert.equal(b.pid, a.pid);
       const c = await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => true });

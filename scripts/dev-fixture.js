@@ -11,7 +11,7 @@ process.stdout.write(`Simulierter Mount: busyFile anlegen → Aushängen meldet 
 process.stdout.write(`Gestartete Programme (wezterm, code, xdg-open) werden protokolliert: ${launchLog}\n`);
 process.stdout.write(`systemctl und notify-send werden protokolliert: ${launchLog}\n`);
 process.stdout.write(
-  `Einhängen beim Login simulieren: HOME=${home} XDG_RUNTIME_DIR=${runtimeDir} PATH=${binDir}:$PATH SSM_PROC_MOUNTS=${procFile} SSM_CIFS_HELPER=${path.join(binDir, 'ssm-cifs')} SSM_CIFS_MOUNT_ROOT=${mountRoot} SSM_SMB_PROBE=0 bin/ssh-mounter --automount\n`
+  `Einhängen beim Login simulieren: HOME=${home} XDG_RUNTIME_DIR=${runtimeDir} PATH=${binDir}:$PATH SSM_PROC_MOUNTS=${procFile} SSM_CIFS_HELPER=${path.join(binDir, 'ssm-cifs')} SSM_CIFS_MOUNT_ROOT=${mountRoot} SSM_SMB_PROBE=0 bin/hostdock --automount\n`
 );
 process.stdout.write('SMB in der Fixture:\n');
 process.stdout.write('  nas.test   – Passwort »geheim«; Freigaben: Filme, Meine Fotos, Musik, admin$.\n');
@@ -32,7 +32,7 @@ const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
     HOME: home,
-    SSH_MOUNTER_BROWSER: fakeBrowser,
+    HOSTDOCK_BROWSER: fakeBrowser,
     SSM_PROC_MOUNTS: procFile,
     SSM_CIFS_HELPER: path.join(binDir, 'ssm-cifs'),
     SSM_CIFS_MOUNT_ROOT: mountRoot,

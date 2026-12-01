@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAutomountService, unitTexts } from '../server/automountService.js';
 
-const MAIN = 'ssh-mounter-automount.service';
-const FAILED = 'ssh-mounter-automount-failed.service';
+const MAIN = 'hostdock-automount.service';
+const FAILED = 'hostdock-automount-failed.service';
 
 function setup(runImpl) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssm-svc-'));
@@ -27,10 +27,10 @@ describe('unitTexts', () => {
     const { main, failed } = unitTexts('/opt/ssm');
     for (const line of ['Type=oneshot', 'Restart=on-failure', 'RestartSec=20', 'StartLimitIntervalSec=600',
       'StartLimitBurst=20', 'TimeoutStartSec=180', 'After=graphical-session.target',
-      'WantedBy=graphical-session.target', 'OnFailure=ssh-mounter-automount-failed.service',
-      'ExecStart="/opt/ssm/bin/ssh-mounter" --automount']) assert.ok(main.includes(line), line);
+      'WantedBy=graphical-session.target', 'OnFailure=hostdock-automount-failed.service',
+      'ExecStart="/opt/ssm/bin/hostdock" --automount']) assert.ok(main.includes(line), line);
     assert.equal(/^(Before|Requires)=/m.test(main), false);
-    assert.ok(failed.includes('ExecStart=/usr/bin/notify-send ssh-mounter'));
+    assert.ok(failed.includes('ExecStart=/usr/bin/notify-send HostDock'));
   });
 
   it('behält die Prozesse des Dienstes nach dem Lauf (sshfs läuft als Hintergrundprozess)', () => {
@@ -42,17 +42,17 @@ describe('unitTexts', () => {
   });
 
   it('quotet Leerzeichen, Anführungszeichen und Prozent im Projektpfad', () => {
-    assert.ok(unitTexts('/home/a b/100%"x').main.includes('ExecStart="/home/a b/100%%\\"x/bin/ssh-mounter" --automount'));
+    assert.ok(unitTexts('/home/a b/100%"x').main.includes('ExecStart="/home/a b/100%%\\"x/bin/hostdock" --automount'));
   });
 
   it('verdoppelt Backslashes im Projektpfad', () => {
-    assert.ok(unitTexts('/a\\b').main.includes('ExecStart="/a\\\\b/bin/ssh-mounter" --automount'));
+    assert.ok(unitTexts('/a\\b').main.includes('ExecStart="/a\\\\b/bin/hostdock" --automount'));
   });
 });
 
 describe('quoteExec Sonderzeichen', () => {
   it('verdoppelt Dollarzeichen im Projektpfad', () => {
-    assert.ok(unitTexts('/a/$HOME/${USER}').main.includes('ExecStart="/a/$$HOME/$${USER}/bin/ssh-mounter" --automount'));
+    assert.ok(unitTexts('/a/$HOME/${USER}').main.includes('ExecStart="/a/$$HOME/$${USER}/bin/hostdock" --automount'));
   });
 
   it('weist Steuerzeichen im Projektpfad ab', () => {
@@ -101,7 +101,7 @@ describe('createAutomountService.sync', () => {
       await s.make('/opt/ssm').sync(1);
       s.calls.length = 0;
       await s.make('/opt/neu').sync(1);
-      assert.ok(fs.readFileSync(path.join(s.unitDir, MAIN), 'utf8').includes('"/opt/neu/bin/ssh-mounter"'));
+      assert.ok(fs.readFileSync(path.join(s.unitDir, MAIN), 'utf8').includes('"/opt/neu/bin/hostdock"'));
       assert.deepEqual(sub(s.calls), ['--user daemon-reload', `--user enable ${MAIN}`]);
     } finally { s.cleanup(); }
   });
