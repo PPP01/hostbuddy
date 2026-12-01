@@ -894,3 +894,71 @@ describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Zie
     });
   });
 });
+
+describe('Eigene Ziele (#9): Symlinks im Zielpfad (Review I-1)', () => {
+  // realpaths: bekannte Pfade → echter Pfad; alles darunter wird über den nächsten bekannten Vorfahren aufgelöst.
+  function setup(realpaths) {
+    let proc = '';
+    const calls = [];
+    const dirs = [];
+    const mounts = createMounts({
+      base: '/home/u/mnt',
+      home: '/home/u',
+      uid: 1000,
+      readProcMounts: () => proc,
+      mkdir: async (p) => { dirs.push(p); },
+      rmdir: async () => {},
+      stat: async () => null,
+      readdir: async () => [],
+      realpath: async (p) => {
+        if (p in realpaths) return realpaths[p];
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' });
+      },
+      run: async (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'sshfs') proc += `${args[0]} ${args[1]} fuse.sshfs rw,user_id=1000,group_id=1000 0 0\n`;
+        return result();
+      }
+    });
+    return { mounts, calls, dirs };
+  }
+
+  it('lehnt ein Ziel ab, das über einen Symlink aus dem Home herausführt', async () => {
+    const { mounts, calls, dirs } = setup({ '/home/u': '/home/u', '/home/u/projekte': '/data/projekte' });
+    await assert.rejects(mounts.mount('ha', { path: '/config', target: { path: '/home/u/projekte/ha/config', shared: false } }), {
+      code: 'MOUNT_FAILED',
+      message: 'Ziel führt über einen symbolischen Link aus dem Home-Verzeichnis heraus: /home/u/projekte/ha/config → /data/projekte/ha/config'
+    });
+    assert.equal(calls.length, 0);
+    assert.deepEqual(dirs, []);
+  });
+
+  it('hängt bei einem Symlink innerhalb des Home am echten Pfad ein und erkennt den Mount', async () => {
+    const { mounts, calls } = setup({ '/home/u': '/home/u', '/home/u/projekte': '/home/u/platte/projekte' });
+    const info = await mounts.mount('ha', { path: '/config', target: { path: '/home/u/projekte/ha/config', shared: false } });
+    assert.equal(calls[0].args[1], '/home/u/platte/projekte/ha/config');
+    assert.equal(info.mountpoint, '/home/u/platte/projekte/ha/config');
+    assert.equal(mounts.list().length, 1);
+  });
+
+  it('erkennt Mounts bei einem Home, das selbst ein Symlink ist', async () => {
+    const { mounts } = setup({ '/home/u': '/data/home/u', '/home/u/p': '/data/home/u/p' });
+    const info = await mounts.mount('ha', { path: '/config', target: { path: '/home/u/p/ha', shared: false } });
+    assert.equal(info.mountpoint, '/data/home/u/p/ha');
+  });
+
+  it('meldet einen Pfad, der sich nicht auflösen lässt, verständlich', async () => {
+    const { mounts } = setup({});
+    const m = createMounts({
+      base: '/home/u/mnt', home: '/home/u', uid: 1000, readProcMounts: () => '',
+      mkdir: async () => {}, rmdir: async () => {}, stat: async () => null, readdir: async () => [],
+      realpath: async () => { throw Object.assign(new Error('ENOTDIR: not a directory'), { code: 'ENOTDIR' }); },
+      run: async () => result()
+    });
+    await assert.rejects(m.mount('ha', { path: '/config', target: { path: '/home/u/datei/ha', shared: false } }), {
+      code: 'MOUNT_FAILED',
+      message: 'Ziel kann nicht angelegt werden: /home/u/datei/ha'
+    });
+    assert.ok(mounts);
+  });
+});

@@ -52,15 +52,15 @@ export function toSshfsMounts(entries) {
  * sshfs-Mounts außerhalb von base (eigene Ziele, #9): erkannt an der Quelle <alias>:<pfad> mit gültigem Alias.
  * Pfad leer oder »/« = ganzer Host. Quellen wie root@192.168.1.2:/x (kein Alias) zählen nicht. Mit `home` zählen nur
  * Mounts darin, mit `uid` keine, deren user_id= jemand anderem gehört – ein fremder Benutzer soll keinen Mount mit
- * passender Quelle unterschieben können.
+ * passender Quelle unterschieben können. `home` darf auch eine Liste sein (Home und sein echter Pfad hinter Symlinks).
  */
 export function externalSshfsMounts(text, base, { home, uid } = {}) {
   const resolvedBase = path.resolve(base);
-  const homeDir = home === undefined ? undefined : path.resolve(home);
+  const homeDirs = home === undefined ? undefined : [home].flat().map((h) => path.resolve(h));
   const mounts = [];
   for (const { source, mountpoint, fstype, options } of procMountEntries(text)) {
     if (fstype !== 'fuse.sshfs' || path.dirname(mountpoint) === resolvedBase) continue;
-    if (homeDir !== undefined && !mountpoint.startsWith(`${homeDir}/`)) continue;
+    if (homeDirs !== undefined && !homeDirs.some((h) => mountpoint.startsWith(`${h}/`))) continue;
     const owner = /(?:^|,)user_id=(\d+)(?:,|$)/.exec(options ?? '');
     if (uid !== undefined && owner && Number(owner[1]) !== uid) continue;
     const colonIdx = source.indexOf(':');
@@ -160,6 +160,15 @@ function sshfsRules({ alias, hasPassword }) {
   ];
 }
 
+// Echter Pfad (synchron) für die Erkennung beim Start; ohne auflösbaren Pfad der Pfad selbst.
+function realpathSyncOr(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 /**
  * Erstellt die Mount-Steuerung mit injizierbaren Abhängigkeiten; readProcMounts belegt createBackends vor.
  */
@@ -172,8 +181,49 @@ export function createMounts(deps) {
   // Für die Prüfung eines eigenen Ziels: stat liefert null, wenn es den Pfad nicht gibt.
   const stat = deps.stat ?? ((p) => fs.promises.stat(p).catch((err) => (err.code === 'ENOENT' ? null : Promise.reject(err))));
   const readdir = deps.readdir ?? ((p) => fs.promises.readdir(p));
-  // Eigentümer für die Erkennung außerhalb von base (externalSshfsMounts); ohne Angabe keine Einschränkung.
-  const owner = { home: deps.home, uid: deps.uid };
+  const realpath = deps.realpath ?? ((p) => fs.promises.realpath(p));
+  // Eigentümer für die Erkennung außerhalb von base (externalSshfsMounts); ohne Angabe keine Einschränkung. Der Kernel
+  // trägt Mountpunkte mit aufgelösten Symlinks ein, daher zählt neben dem Home auch sein echter Pfad (#9, Review I-1).
+  const home = deps.home;
+  const homes = home === undefined ? undefined : new Set([home, realpathSyncOr(home)]);
+  const owner = { get home() { return homes && [...homes]; }, uid: deps.uid };
+
+  // Echter Pfad oder Ersatzwert, falls es den Pfad nicht gibt bzw. er sich nicht auflösen lässt.
+  const realpathOr = (p, fallback) => realpath(p).catch(() => fallback);
+
+  /**
+   * Echter Pfad eines eigenen Ziels: der nächste vorhandene Vorfahr aufgelöst, der Rest angehängt. Er muss im (echten)
+   * Home und außerhalb von base liegen – sonst stünde der Mount in /proc/mounts an einem Ort, an dem die Erkennung ihn
+   * nie findet, und ließe sich über die App weder sehen noch aushängen.
+   */
+  async function realTarget(target) {
+    let current = target;
+    const rest = [];
+    let real;
+    while (real === undefined) {
+      try {
+        real = path.join(await realpath(current), ...rest);
+      } catch (err) {
+        const parent = path.dirname(current);
+        if (err.code !== 'ENOENT' || parent === current) {
+          throw makeCodedError('MOUNT_FAILED', `Ziel kann nicht angelegt werden: ${target}`);
+        }
+        rest.unshift(path.basename(current));
+        current = parent;
+      }
+    }
+    if (home === undefined) return real;
+    const realHome = await realpathOr(home, home);
+    homes.add(realHome);
+    const realBase = await realpathOr(base, base);
+    if (!real.startsWith(`${realHome}/`) && !real.startsWith(`${home}/`)) {
+      throw makeCodedError('MOUNT_FAILED', `Ziel führt über einen symbolischen Link aus dem Home-Verzeichnis heraus: ${target} → ${real}`);
+    }
+    if (real === realBase || real.startsWith(`${realBase}/`)) {
+      throw makeCodedError('MOUNT_FAILED', `Ziel führt über einen symbolischen Link nach ~/mnt: ${target} → ${real}`);
+    }
+    return real;
+  }
 
   const queue = createKeyedQueue();
 
@@ -252,7 +302,7 @@ export function createMounts(deps) {
         return findMount(sshfsMountsOf(text), alias, partialPath);
       },
       // Belegte Mountpunkte meldet bzw. umgeht mountpointFor; ein eigenes Ziel prüft prepareTarget.
-      mountpoint: async () => (target ? target.path : mountpointFor(atStart, alias, partialPath)),
+      mountpoint: async () => (target ? realTarget(target.path) : mountpointFor(atStart, alias, partialPath)),
       before: target ? prepareTarget : mkdir,
       exec: (mountpoint) =>
         runFn('sshfs', sshfsArgs(alias, mountpoint, { password: hasPassword, path: partialPath, allowOther: Boolean(target?.shared) }), runOpts),
