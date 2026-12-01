@@ -1,0 +1,18 @@
+/* Zeilen des Tray-Menüs: Statuspunkt, Name, Knöpfe rechts (wie das Laufwerksmenü). */
+.ssm-dot {
+  min-width: 1.2em;
+}
+
+.ssm-action {
+  padding: 4px;
+  border-radius: 99px;
+  margin-left: 4px;
+}
+
+.ssm-action .popup-menu-icon {
+  icon-size: 16px;
+}
+
+.ssm-hint {
+  color: #888;
+}
