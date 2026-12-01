@@ -202,9 +202,12 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
       fs.writeFileSync(path.join(projDir, 'desktop/ssh-mounter.svg'), '<svg/>', 'utf8');
 
       const res = await run(path.join(projDir, 'bin/install-desktop'), [], {
-        env: { HOME: home }
+        env: { HOME: home, SSM_NO_DBUS: '1' },
+        dropEnv: ['DBUS_SESSION_BUS_ADDRESS', 'XDG_DATA_HOME']
       });
       assert.equal(res.code, 0, res.stderr);
+      // Ohne gnome-extension/ im Projekt wird keine Erweiterung verlinkt.
+      assert.equal(fs.existsSync(path.join(home, '.local/share/gnome-shell/extensions/ssh-mounter@patric')), false);
 
       const desktopFile = path.join(home, '.local/share/applications/ssh-mounter.desktop');
       assert.ok(fs.lstatSync(desktopFile).isSymbolicLink());
@@ -222,6 +225,33 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
           throw err;
         }
       }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('verlinkt die GNOME-Erweiterung und trägt sie ein, ohne die echte Sitzung anzusprechen', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const projDir = path.join(home, 'proj');
+      const extSrc = path.join(projDir, 'gnome-extension/ssh-mounter@patric');
+      fs.mkdirSync(path.join(projDir, 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(projDir, 'desktop'), { recursive: true });
+      fs.mkdirSync(extSrc, { recursive: true });
+      fs.copyFileSync(INSTALL_DESKTOP_PATH, path.join(projDir, 'bin/install-desktop'));
+      fs.chmodSync(path.join(projDir, 'bin/install-desktop'), 0o755);
+      fs.writeFileSync(path.join(projDir, 'bin/ssh-mounter'), '#!/bin/sh\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(projDir, 'desktop/ssh-mounter.svg'), '<svg/>', 'utf8');
+
+      const res = await run(path.join(projDir, 'bin/install-desktop'), [], {
+        env: { HOME: home, SSM_NO_DBUS: '1' },
+        dropEnv: ['DBUS_SESSION_BUS_ADDRESS', 'XDG_DATA_HOME']
+      });
+      assert.equal(res.code, 0, res.stderr);
+      const link = path.join(home, '.local/share/gnome-shell/extensions/ssh-mounter@patric');
+      assert.ok(fs.lstatSync(link).isSymbolicLink());
+      assert.equal(fs.realpathSync(link), fs.realpathSync(extSrc));
+      assert.match(res.stdout + res.stderr, /nach Ab- und Anmelden/);
     } finally {
       cleanup();
     }

@@ -33,3 +33,27 @@ Categories=Network;Utility;
 EOF
 
 ln -sfn "$DESKTOP_FILE" "$APPS_DIR/ssh-mounter.desktop"
+
+# GNOME-Erweiterung (Tray-Menü): Symlink auf diesen Checkout und in die Liste der aktiven Erweiterungen eintragen.
+EXT_UUID="ssh-mounter@patric"
+EXT_SRC="$ROOT_DIR/gnome-extension/$EXT_UUID"
+if [[ -d "$EXT_SRC" ]]; then
+  EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+  mkdir -p "$EXT_DIR"
+  ln -sfn "$EXT_SRC" "$EXT_DIR/$EXT_UUID"
+  # SSM_NO_DBUS=1 (Tests): keine Änderung an der laufenden Sitzung.
+  if [[ "${SSM_NO_DBUS:-}" != "1" ]] && command -v gsettings >/dev/null 2>&1; then
+    # Eine neue Erweiterung kennt die Shell unter Wayland erst nach dem Anmelden; daher direkt eintragen
+    # statt »gnome-extensions enable« (das für Unbekanntes scheitert).
+    CURRENT="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
+    if [[ -n "$CURRENT" && "$CURRENT" != *"'$EXT_UUID'"* ]]; then
+      if [[ "$CURRENT" == "@as []" || "$CURRENT" == "[]" ]]; then
+        NEW="['$EXT_UUID']"
+      else
+        NEW="${CURRENT%]}, '$EXT_UUID']"
+      fi
+      gsettings set org.gnome.shell enabled-extensions "$NEW" || true
+    fi
+  fi
+  echo "GNOME-Erweiterung installiert ($EXT_DIR/$EXT_UUID) – unter Wayland nach Ab- und Anmelden aktiv."
+fi

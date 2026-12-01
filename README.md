@@ -20,6 +20,26 @@ bin/ssh-mounter
 
 Über `SSH_MOUNTER_BROWSER` lässt sich ein bestimmter Chromium-Browser wählen; Standard ist `microsoft-edge`, ersatzweise `brave-browser`.
 
+Das Startskript startet den Server abgekoppelt im Hintergrund (Ausgaben in `~/.cache/ssh-mounter/server.log`) und bittet ihn um ein Fenster; es wartet nicht auf das Fenster. `bin/ssh-mounter --background` stellt nur den Server sicher, ohne Fenster. Ist der laufende Server älter als der Code (Dateien unter `server/` oder `ui/dist/index.html` neuer als sein Start, etwa nach einem Pull oder Branch-Wechsel), beendet das Skript ihn und startet ihn neu.
+
+### Tray-Menü (GNOME-Erweiterung)
+
+`bin/install-desktop` installiert zusätzlich die GNOME-Shell-Erweiterung `ssh-mounter@patric` (GNOME 46): Sie wird als Symlink auf `gnome-extension/ssh-mounter@patric` dieses Checkouts unter `~/.local/share/gnome-shell/extensions/` abgelegt und in die Liste der aktiven Erweiterungen eingetragen. Unter Wayland lädt die Shell eine neue oder geänderte Erweiterung erst nach Ab- und Anmelden.
+
+Die Erweiterung legt ein Symbol in den Statusbereich (Zorin: rechts in der Taskleiste) und startet den Server bei der Anmeldung ohne Fenster. Ein Klick auf das Symbol öffnet das Menü:
+
+- **Fenster öffnen** holt ein offenes ssh-mounter-Fenster nach vorn oder öffnet ein neues.
+- **Eingehängt:** alles Eingehängte (ganze Hosts, Ordner, SMB-Freigaben) mit den Knöpfen Code, Dateien und Aushängen.
+- **Pinned:** die gepinnten Einträge in ihrer Reihenfolge, mit Statuspunkt (● eingehängt, ◐ teilweise, ○ nicht eingehängt). SSH-Hosts und -Ordner haben Terminal, Remote und Ein- bzw. Aushängen, SMB-Freigaben Einhängen bzw. Code, Dateien und Aushängen; ein gepinnter SMB-Server öffnet die App.
+- **Alle Server:** die SSH-Hosts nach Gruppen wie im Reiter »Alle«, jede Gruppe zum Aufklappen, mit denselben Knöpfen wie unter Pinned.
+- **Beenden** beendet Server und Fenster; das Menü bietet danach »ssh-mounter starten«.
+
+Ein Klick auf eine Zeile selbst löst ihren ersten Knopf aus (bei SSH-Hosts also das Terminal). »Code« öffnet im Modus der Einstellung »Standard beim Öffnen in VS Code«, ohne Rückfrage. Fehler und Hinweise erscheinen als GNOME-Benachrichtigung; braucht ein Mount ein Passwort, öffnet sich zusätzlich die App. Das Menü lädt bei jedem Öffnen frisch aus dem Server.
+
+Solange die Erweiterung aktiv ist, schließt das Fenster »in den Tray«: Der Server läuft weiter, das Menü bleibt nutzbar. Ein Klick im Anwendungsmenü zeigt das Fenster der laufenden Instanz.
+
+Für Entwickler prüft `scripts/shell-test.sh [ordner]` die Erweiterung in einer headless GNOME Shell mit Fixture-HOME, eigenem D-Bus und eigener dconf-Datenbank (die echte Sitzung bleibt unberührt) und legt einen Screenshot des Menüs als `tray-menu.png` ab.
+
 ### Installation (CIFS)
 
 Für SMB-Freigaben müssen die Pakete `cifs-utils`, `smbclient` und `libsecret-tools` installiert sein. Danach Helfer und sudoers-Regel einrichten:
@@ -68,7 +88,7 @@ Falls `sudo` systemweit mit `log_input` oder `log_stdin` konfiguriert ist, warnt
 - **SMB und VS Code:** »Code« öffnet den Symlink `~/mnt/<host>-<freigabe>` (bzw. den echten CIFS-Pfad) in VS Code – mit der üblichen Rückfrage (ersetzen, zusätzlich oder neues Fenster). Als Kernel-Dateisystem verhält sich der Mount wie ein lokales Laufwerk; Programme, die Dateien gleichzeitig zum Lesen und Schreiben öffnen (etwa jDownloader), funktionieren ebenfalls.
 - **SMB-Status:** Der Status stammt aus `/proc/mounts`; nur CIFS-Mounts der App unter `/run/ssm-cifs/mnt/<uid>/…` werden berücksichtigt. Freigaben, die über den Dateimanager (gvfs) eingehängt wurden, erscheinen nicht mehr. Schlägt das Aushängen fehl und meldet die App »belegt«, erscheint auch für SMB-Freigaben »Trotzdem lösen« (verzögertes Lösen, offene Dateien können Daten verlieren).
 - **SMB-Fehlersuche:** »CIFS-Helfer nicht eingerichtet« (`NOT_INSTALLED`) bedeutet, dass `sudo bin/install-cifs` noch nicht ausgeführt wurde oder der Helfer danach nicht mehr unter `/usr/local/sbin/ssm-cifs` liegt. `mount error(13)` bedeutet, dass die Zugangsdaten abgelehnt wurden – Passwort, Benutzer oder Domain stimmen nicht. Lautet der Fehler `… vermutlich spricht der Server nur SMB1`, lässt er sich oft durch Aktivieren von SMB2/3 auf dem Server beheben. `BUSY` bedeutet, dass noch offene Dateien oder Prozesse auf die Freigabe zugreifen – »Trotzdem lösen« trennt den Mount trotzdem. Zeitgrenzen: Der Helfer wartet beim Einhängen 18 Sekunden und beim Aushängen 8 Sekunden; die App bricht nach 25 Sekunden (Einhängen) bzw. 15 Sekunden (Aushängen) ab; das Laden der Freigabeliste hat ebenfalls eine Grenze von 15 Sekunden.
-- **Zweitstart:** Läuft bereits eine Instanz, meldet `bin/ssh-mounter` »ssh-mounter läuft bereits.« und beendet sich. Die Meldung erscheint nur im Terminal; ein zweiter Klick im Anwendungsmenü bleibt ohne sichtbare Wirkung. Beim Schließen des Fensters beendet sich der Server nach spätestens 30 Sekunden Leerlauf.
+- **Zweitstart:** Läuft bereits eine Instanz, nutzt `bin/ssh-mounter` sie weiter. Mit der GNOME-Erweiterung holt ein zweiter Start das offene Fenster nach vorn bzw. öffnet eins. Ohne Erweiterung öffnet er ein Fenster, wenn keins verbunden ist; sonst meldet er »ssh-mounter ist bereits geöffnet.« (im Terminal und, falls `notify-send` vorhanden ist, als Benachrichtigung), denn unter Wayland kann kein Programm ein fremdes Fenster nach vorn holen. Ohne Erweiterung beendet sich der Server 30 Sekunden nach dem Schließen des letzten Fensters; mit Erweiterung läuft er weiter.
 - **Umstieg von gvfs:** Freigaben, die noch über den Dateimanager (gvfs) eingehängt sind, erscheinen in der App nicht mehr und müssen im Dateimanager ausgehängt werden. Bestehende Symlinks unter `~/mnt` ersetzt die App nur dann automatisch, wenn sie auf den eigenen CIFS-Baum zeigen; Ordner, Dateien und fremde Symlinks lässt sie unverändert. Nach einem Update des Helfers `sudo bin/install-cifs` erneut ausführen.
 
 ### Reiter und Filter
@@ -110,5 +130,5 @@ Beim Einhängen oder Laden der Freigabeliste erscheint der Anmeldedialog mit dem
 
 ## Sicherheitsmodell & Hinweise
 
-- **Bedrohungsmodell:** Der lokale Server bindet nur an `127.0.0.1`, prüft bei jeder Anfrage den `Host`-Header, tauscht ein privates Einmal-Token (`~/.cache/ssh-mounter/start.html`, Modus `0600`) gegen ein `HttpOnly; SameSite=Strict`-Cookie und verlangt bei Änderungen `X-SSM: 1` sowie `application/json`. Die App schützt vor fremden Webseiten und vor anderen lokalen Benutzern; gegen Schadcode unter derselben Benutzerkennung beansprucht sie keine Sicherheitsgrenze.
+- **Bedrohungsmodell:** Der lokale Server bindet nur an `127.0.0.1`, prüft bei jeder Anfrage den `Host`-Header, tauscht je Fenster ein privates Einmal-Token (eigene Startdatei `~/.cache/ssh-mounter/start-<zufall>.html`, Modus `0600`, nach 60 Sekunden ungültig) gegen ein `HttpOnly; SameSite=Strict`-Cookie und verlangt bei Änderungen `X-SSM: 1` sowie `application/json`. Die GNOME-Erweiterung und das Startskript melden sich stattdessen mit einem Client-Schlüssel im Header `X-SSM-Key` an; er steht nur in `~/.cache/ssh-mounter/endpoint.json` (Modus `0600`) und wechselt bei jedem Serverstart. Vor der Nutzung der Datei wird geprüft, dass ihre PID wirklich der ssh-mounter-Server ist. Die App schützt vor fremden Webseiten und vor anderen lokalen Benutzern; gegen Schadcode unter derselben Benutzerkennung beansprucht sie keine Sicherheitsgrenze.
 - **Schreiben der SSH-Konfiguration (Restrisiko):** Neue Hosts werden in einer Warteschlange per `ssh -G` geprüft, mit Sicherung (`config.bak-*`, die letzten 5 bleiben) versehen und atomar per `rename` ersetzt. Zwischen der zweiten Inhaltsprüfung und dem `rename` verbleibt ein kurzes Zeitfenster von wenigen Millisekunden gegenüber fremden Schreibzugriffen außerhalb der App.
