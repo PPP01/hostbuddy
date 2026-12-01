@@ -36,7 +36,8 @@ import {
   normalizeFavorites,
   normalizePinned,
   setTarget,
-  resolveMountTarget
+  resolveMountTarget,
+  mountBasePath
 } from './state.js';
 import { validateTarget } from './targets.js';
 import { buildTrayMenu } from './trayMenu.js';
@@ -168,9 +169,10 @@ export function createApp(deps) {
     },
     hasWindow = () => false,
     quit = () => {},
-    // Für eigene Mount-Ziele (#9): Home zum Auflösen von »~«, mountsBase (~/mnt) als verbotener Bereich.
+    // Für eigene Mount-Ziele (#9) und das Basisverzeichnis (#8): Home zum Auflösen von »~«; mountRoot (CIFS-Baum)
+    // für den Umzug der SMB-Links.
     home,
-    mountsBase
+    mountRoot
   } = deps;
   // Die Adapter in kinds.js erwarten die Backends als ein Objekt.
   const backends = { mounts, smb };
@@ -716,7 +718,7 @@ export function createApp(deps) {
       }
       let stored = null;
       if (body.target !== null && body.target !== '') {
-        const checked = validateTarget(body.target, { home, base: mountsBase });
+        const checked = validateTarget(body.target, { home, base: mountBasePath(stateStore.load(), home) });
         if (!checked.ok) {
           sendJson(res, 400, { error: checked.message, code: 'INVALID' });
           return;

@@ -962,3 +962,50 @@ describe('Eigene Ziele (#9): Symlinks im Zielpfad (Review I-1)', () => {
     assert.ok(mounts);
   });
 });
+
+describe('Basisverzeichnis als Getter (#8)', () => {
+  function setup(getBase, extra = {}) {
+    let proc = '';
+    const rmdirs = [];
+    const mounts = createMounts({
+      base: getBase,
+      readProcMounts: () => proc,
+      mkdir: async () => {},
+      rmdir: async (p) => { rmdirs.push(p); },
+      run: async (cmd, args) => {
+        if (cmd === 'sshfs') proc += `${args[0]} ${args[1]} fuse.sshfs rw 0 0\n`;
+        if (cmd === 'fusermount3') proc = proc.split('\n').filter((l) => !l.includes(` ${args[1]} `)).join('\n');
+        return result();
+      },
+      ...extra
+    });
+    return { mounts, rmdirs };
+  }
+
+  it('Review Focus 5: ein Wechsel wirkt sofort auf das nächste Einhängen', async () => {
+    let current = '/m';
+    const { mounts } = setup(() => current);
+    assert.equal((await mounts.mount('web')).mountpoint, '/m/web');
+    current = '/n';
+    assert.equal((await mounts.mount('db')).mountpoint, '/n/db');
+    assert.equal((await mounts.mount('fhem', { path: '/opt/fhem' })).mountpoint, '/n/fhem.opt-fhem');
+    // Der alte Mount bleibt über seine Quelle erkennbar.
+    assert.deepEqual(mounts.list().map((m) => m.mountpoint).sort(), ['/m/web', '/n/db', '/n/fhem.opt-fhem']);
+  });
+
+  it('räumt Ordner in alten Basisverzeichnissen (ownBases) beim Aushängen weg', async () => {
+    let current = '/m';
+    const withOld = setup(() => current, { ownBases: () => ['/m'] });
+    await withOld.mounts.mount('web');
+    current = '/n';
+    await withOld.mounts.unmount('web');
+    assert.deepEqual(withOld.rmdirs, ['/m/web']);
+
+    let cur2 = '/m';
+    const without = setup(() => cur2);
+    await without.mounts.mount('web');
+    cur2 = '/n';
+    await without.mounts.unmount('web');
+    assert.deepEqual(without.rmdirs, []);
+  });
+});

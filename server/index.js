@@ -16,7 +16,8 @@ import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
 import { createRemote } from './remote.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
-import { loadState, migrateStateFile, saveState, smbLinkTargets } from './state.js';
+import { loadState, migrateStateFile, mountBasePath, saveState, smbLinkTargets } from './state.js';
+import { expandTarget } from './targets.js';
 import { createWorkspace } from './workspace.js';
 import { migrateLegacy } from './legacy.js';
 import { APP_ID, APP_NAME, cacheDir as appCacheDir, statePath as appStatePath } from './appId.js';
@@ -183,7 +184,13 @@ export async function main() {
 
     const launcher = createLauncher();
     // Eigene SMB-Ziele (#9) aus dem Zustand, damit Links an Zielen statt unter ~/mnt entstehen.
-    const { mounts, smb, mountsBase } = createBackends({ home, linkTargets: () => smbLinkTargets(loadState(statePath), home) });
+    const { mounts, smb, mountRoot } = createBackends({
+      home,
+      linkTargets: () => smbLinkTargets(loadState(statePath), home),
+      // Basisverzeichnis (#8) und alte Verzeichnisse eines offenen Umzugs, bei jedem Zugriff aus dem Zustand.
+      mountBase: () => mountBasePath(loadState(statePath), home),
+      ownBases: () => (loadState(statePath).mountBaseMigration?.from ?? []).map((f) => expandTarget(f, home)).filter(Boolean)
+    });
     appHandler = createApp({
       guard,
       mounts,
@@ -196,7 +203,7 @@ export async function main() {
       loadHosts: () => parseSshConfig(sshConfigPath, { home }),
       addHost: (input) => appendHost(sshConfigPath, input, { home }),
       home,
-      mountsBase,
+      mountRoot,
       stateStore: {
         load: () => loadState(statePath),
         save: (state) => saveState(statePath, state)

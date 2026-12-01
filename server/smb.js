@@ -355,7 +355,8 @@ export const DEFAULT_CIFS_HELPER = '/usr/local/sbin/ssm-cifs';
  */
 export function createSmb(deps = {}) {
   const runFn = deps.run ?? defaultRun;
-  const base = deps.base ?? '';
+  // Basisverzeichnis (#8): fester String oder Getter, der bei jedem Abruf neu gelesen wird.
+  const baseOf = typeof deps.base === 'function' ? deps.base : () => deps.base ?? '';
   const mountRoot = (deps.mountRoot ?? '').replace(/\/+$/, '');
   const readProcMounts = deps.readProcMounts;
   const probe = deps.probe ?? defaultProbe;
@@ -369,7 +370,7 @@ export function createSmb(deps = {}) {
   function list() {
     const text = readProcMounts();
     const mounted = parseCifsMounts(text, mountRoot);
-    const links = syncLinks(base, mountRoot, mounted, fs, linkTargets());
+    const links = syncLinks(baseOf(), mountRoot, mounted, fs, linkTargets());
     return mounted.map(({ host, share, mountpoint }) => {
       const linkPath = links.get(entryKey(host, share));
       return linkPath ? { host, share, mountpoint, linkPath } : { host, share, mountpoint };

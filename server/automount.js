@@ -8,7 +8,8 @@ import { MOUNT_KINDS } from './kinds.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { parseSshConfig } from './sshconfig.js';
-import { entryKey, loadState, resolveMountTarget, smbLinkTargets } from './state.js';
+import { entryKey, loadState, mountBasePath, resolveMountTarget, smbLinkTargets } from './state.js';
+import { expandTarget } from './targets.js';
 import { APP_ID, APP_NAME, statePath as appStatePath } from './appId.js';
 
 const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED', 'HOSTKEY_UNKNOWN']);
@@ -149,7 +150,13 @@ export async function main() {
   const runtimeDir = process.env.XDG_RUNTIME_DIR;
 
   // Eigene SMB-Ziele (#9) aus dem Zustand, damit Links an Zielen statt unter ~/mnt entstehen.
-  const { mounts, smb } = createBackends({ home, linkTargets: () => smbLinkTargets(loadState(statePath), home) });
+  const { mounts, smb } = createBackends({
+    home,
+    linkTargets: () => smbLinkTargets(loadState(statePath), home),
+    // Basisverzeichnis (#8) und alte Verzeichnisse eines offenen Umzugs, bei jedem Zugriff aus dem Zustand.
+    mountBase: () => mountBasePath(loadState(statePath), home),
+    ownBases: () => (loadState(statePath).mountBaseMigration?.from ?? []).map((f) => expandTarget(f, home)).filter(Boolean)
+  });
   const deps = {
     home,
     loadState: () => loadState(statePath),

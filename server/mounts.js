@@ -173,7 +173,11 @@ function realpathSyncOr(p) {
  * Erstellt die Mount-Steuerung mit injizierbaren Abhängigkeiten; readProcMounts belegt createBackends vor.
  */
 export function createMounts(deps) {
-  const base = path.resolve(deps.base);
+  // Basisverzeichnis (#8): fester String oder Getter, der bei jedem Zugriff neu gelesen wird.
+  const baseOf = typeof deps.base === 'function' ? deps.base : () => deps.base;
+  const base = () => path.resolve(baseOf());
+  // Alte Basisverzeichnisse eines offenen Umzugs: deren direkte Kind-Ordner zählen beim Aufräumen ebenfalls als eigene.
+  const ownBases = deps.ownBases ?? (() => []);
   const runFn = deps.run ?? defaultRun;
   const readProcMounts = deps.readProcMounts;
   const mkdir = deps.mkdir ?? ((p) => fs.promises.mkdir(p, { recursive: true }).then(() => {}));
@@ -215,7 +219,7 @@ export function createMounts(deps) {
     if (home === undefined) return real;
     const realHome = await realpathOr(home, home);
     homes.add(realHome);
-    const realBase = await realpathOr(base, base);
+    const realBase = await realpathOr(base(), base());
     if (!real.startsWith(`${realHome}/`) && !real.startsWith(`${home}/`)) {
       throw makeCodedError('MOUNT_FAILED', `Ziel führt über einen symbolischen Link aus dem Home-Verzeichnis heraus: ${target} → ${real}`);
     }
@@ -229,7 +233,8 @@ export function createMounts(deps) {
 
   // Mounts unter base zuerst (deren Ordnernamen-Regeln), dann Alias-Quellen an eigenen Zielen außerhalb (#9).
   function sshfsMountsOf(text) {
-    return [...toSshfsMounts(parseProcMounts(text, base)), ...externalSshfsMounts(text, base, owner)];
+    const current = base();
+    return [...toSshfsMounts(parseProcMounts(text, current)), ...externalSshfsMounts(text, current, owner)];
   }
 
   function list() {
@@ -237,7 +242,10 @@ export function createMounts(deps) {
   }
 
   // Nur Ordner, die die App unter base selbst anlegt, räumt sie wieder weg – ein eigenes Ziel bleibt stehen.
-  const isOwnFolder = (mountpoint) => path.dirname(mountpoint) === base;
+  const isOwnFolder = (mountpoint) => {
+    const dir = path.dirname(mountpoint);
+    return dir === base() || ownBases().some((b) => path.resolve(b) === dir);
+  };
 
   /**
    * Vorbereitung eines eigenen Ziels: schon belegt (irgendein Eintrag in /proc/mounts genau dort)? Datei statt Ordner?
@@ -272,10 +280,10 @@ export function createMounts(deps) {
    * ist er belegt. Teilmount: erster freier Ordner <alias>.<slug>. entries ist die Belegung zu Beginn des Auftrags.
    */
   async function mountpointFor(entries, alias, partialPath) {
-    if (partialPath !== undefined) return path.join(base, freeFolderName(entries, partialMountName(alias, partialPath)));
+    if (partialPath !== undefined) return path.join(base(), freeFolderName(entries, partialMountName(alias, partialPath)));
     const taken = entries.find((e) => e.folder.toLowerCase() === alias.toLowerCase());
     if (taken) throw occupiedError(taken.mountpoint, taken);
-    return path.join(base, alias);
+    return path.join(base(), alias);
   }
 
   /**
@@ -298,7 +306,7 @@ export function createMounts(deps) {
       key: alias,
       findMounted: () => {
         const text = readProcMounts();
-        atStart ??= parseProcMounts(text, base);
+        atStart ??= parseProcMounts(text, base());
         return findMount(sshfsMountsOf(text), alias, partialPath);
       },
       // Belegte Mountpunkte meldet bzw. umgeht mountpointFor; ein eigenes Ziel prüft prepareTarget.

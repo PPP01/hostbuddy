@@ -25,7 +25,7 @@ describe('createBackends', () => {
       run: async () => ({ code: 0, stdout: '', stderr: '' }),
       readProcMounts: () => procText
     });
-    assert.equal(mountsBase, path.join(home, 'mnt'));
+    assert.equal(mountsBase(), path.join(home, 'mnt'));
     assert.deepEqual(mounts.list().map((m) => m.alias), ['nas']);
     assert.deepEqual(smb.list().map((m) => [m.host, m.share, m.mountpoint]), [['srv', 'daten', '/x/srv/daten']]);
   });
@@ -99,5 +99,23 @@ describe('createBackends', () => {
     });
     assert.equal(smb.list()[0].linkPath, target);
     assert.equal(fs.readlinkSync(target), '/x/srv/daten');
+  });
+  it('Review Focus 3: ohne mountBase bleibt es bei home/mnt; mit Getter gilt dessen echter Pfad (#8)', async () => {
+    const plain = createBackends({ home, env: { SSM_SMB_PROBE: '0' }, uid: 1, readProcMounts: () => '' });
+    assert.equal(plain.mountsBase(), path.join(home, 'mnt'));
+    fs.mkdirSync(path.join(home, 'platte', 'netz'), { recursive: true });
+    fs.symlinkSync(path.join(home, 'platte', 'netz'), path.join(home, 'netz'));
+    const calls = [];
+    const { mounts, mountsBase } = createBackends({
+      home,
+      env: { SSM_SMB_PROBE: '0' },
+      uid: 1,
+      mountBase: () => path.join(home, 'netz'),
+      run: async (cmd, args) => { calls.push([cmd, ...args.slice(0, 2)]); return { code: 0, stdout: '', stderr: '' }; },
+      readProcMounts: () => (calls.length ? `nas:/ ${fs.realpathSync(home)}/platte/netz/nas fuse.sshfs rw 0 0` : '')
+    });
+    assert.equal(mountsBase(), path.join(fs.realpathSync(home), 'platte', 'netz'));
+    const entry = await mounts.mount('nas');
+    assert.equal(entry.mountpoint, path.join(fs.realpathSync(home), 'platte', 'netz', 'nas'));
   });
 });

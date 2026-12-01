@@ -1202,3 +1202,25 @@ describe('createSmb mit eigenen Zielen', () => {
     }
   });
 });
+
+describe('createSmb mit Basisverzeichnis als Getter (#8)', () => {
+  it('legt Links im jeweils aktuellen Basisverzeichnis an', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'smb-base-'));
+    try {
+      let current = path.join(root, 'a');
+      const smb = createSmb({
+        base: () => current,
+        mountRoot: MOUNT_ROOT,
+        readProcMounts: () => '//nas/Filme /r/nas/Filme cifs rw 0 0\n',
+        probe: async () => true,
+        helper: HELPER,
+        run: async () => ({ code: 0, stdout: '', stderr: '' })
+      });
+      assert.equal(smb.list()[0].linkPath, path.join(root, 'a', 'nas-Filme'));
+      current = path.join(root, 'b');
+      assert.equal(smb.list()[0].linkPath, path.join(root, 'b', 'nas-Filme'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
