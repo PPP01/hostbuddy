@@ -32,8 +32,11 @@ import {
   smbKey,
   passwordKey,
   setPasswordFlag,
-  hasPasswordFlag
+  hasPasswordFlag,
+  normalizeFavorites,
+  normalizePinned
 } from './state.js';
+import { buildTrayMenu } from './trayMenu.js';
 import { buildSmbView, buildSmbHosts, findShare, isValidPassword, isValidCredField } from './smb.js';
 
 const AUTH_MAX_BYTES = 4 * 1024;
@@ -156,7 +159,12 @@ export function createApp(deps) {
     uiDir,
     onClientConnected,
     onClientDisconnected,
-    automountService = { sync: async () => ({}) }
+    automountService = { sync: async () => ({}) },
+    openWindow = async () => {
+      throw new Error('Fenster öffnen wird nicht unterstützt.');
+    },
+    hasWindow = () => false,
+    quit = () => {}
   } = deps;
   // Die Adapter in kinds.js erwarten die Backends als ein Objekt.
   const backends = { mounts, smb };
@@ -419,34 +427,89 @@ export function createApp(deps) {
     return parsed.path;
   }
 
+  /**
+   * Gemeinsame Ladekette von /api/hosts und /api/tray: Zustand fortschreiben (SMB-Gruppen migrieren; bei
+   * vollständiger SSH-Konfiguration Gruppen-Hinweise übernehmen und Verwaistes entfernen), bei Änderung speichern,
+   * Ansicht bauen.
+   */
+  function loadView() {
+    const { hosts, groupHints, complete } = loadHosts();
+    const loaded = stateStore.load();
+    const before = JSON.stringify(loaded);
+    let state = migrateSmbGroups(loaded);
+    if (complete) {
+      const aliases = hosts.map((h) => h.alias);
+      state = seedFromHints(state, groupHints, aliases);
+      state = pruneState(state, aliases);
+    }
+    if (JSON.stringify(state) !== before) {
+      // Ein nicht beschreibbarer Zustandsordner darf die Liste nicht blockieren; alles wird pro Request neu berechnet.
+      try {
+        stateStore.save(state);
+      } catch {
+        // Ansicht stimmt auch ohne erfolgreichen Save.
+      }
+    }
+    let smbMounted = [];
+    try {
+      smbMounted = smb.list();
+    } catch {
+      smbMounted = [];
+    }
+    const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
+    return { state, complete, smbMounted, view };
+  }
+
+  // SMB-Ansicht (Server mit Freigaben) aus Zustand und eingehängten Freigaben.
+  function smbViewOf(state, smbMounted) {
+    return buildSmbView(
+      state.smb ?? [],
+      smbMounted,
+      (h) => smb.cachedShares(h),
+      (h) => smb.isLoaded(h),
+      (h) => hasPasswordFlag(state, passwordKey('smb', h))
+    );
+  }
+
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
-      const { hosts, groupHints, complete } = loadHosts();
-      const loaded = stateStore.load();
-      const before = JSON.stringify(loaded);
-      // Die Migration der SMB-Gruppen läuft immer, Seeding und Pruning nur bei vollständiger SSH-Konfiguration.
-      let state = migrateSmbGroups(loaded);
-      if (complete) {
-        const aliases = hosts.map((h) => h.alias);
-        state = seedFromHints(state, groupHints, aliases);
-        state = pruneState(state, aliases);
-      }
-      if (JSON.stringify(state) !== before) {
-        // Ein nicht beschreibbarer Zustandsordner darf die Liste nicht blockieren; alles wird pro Request neu berechnet.
-        try {
-          stateStore.save(state);
-        } catch {
-          // Ansicht stimmt auch ohne erfolgreichen Save.
-        }
-      }
-      let smbMounted = [];
-      try {
-        smbMounted = smb.list();
-      } catch {
-        smbMounted = [];
-      }
-      const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
+      const { state, complete, view } = loadView();
       sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], complete, codeOpened: workspace.hasOpened() });
+    }],
+
+    ['GET /api/tray', async (_req, res) => {
+      const { state, smbMounted, view } = loadView();
+      let smbServers = [];
+      try {
+        smbServers = smbViewOf(state, smbMounted).servers;
+      } catch {
+        smbServers = [];
+      }
+      sendJson(res, 200, buildTrayMenu({
+        groups: view.groups,
+        favorites: normalizeFavorites(state.favorites),
+        persistent: normalizePinned(state.persistent),
+        smbServers,
+        codeOpen: view.settings.codeOpen
+      }));
+    }],
+
+    ['POST /api/window', async (_req, res, body) => {
+      if (body.force !== true && hasWindow()) {
+        sendJson(res, 200, { ok: true, alreadyOpen: true });
+        return;
+      }
+      try {
+        await openWindow();
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendJson(res, 500, { error: err?.message || 'Fenster konnte nicht geöffnet werden.', code: 'WINDOW_FAILED' });
+      }
+    }],
+
+    ['POST /api/quit', async (_req, res) => {
+      res.on('finish', () => quit());
+      sendJson(res, 200, { ok: true });
     }],
 
     ['GET /api/keys', async (_req, res) => {
@@ -460,12 +523,13 @@ export function createApp(deps) {
         Connection: 'keep-alive'
       });
       res.write(': connected\n\n');
-      onClientConnected();
+      const client = req.ssmClient ?? 'window';
+      onClientConnected(client);
       let closed = false;
       const cleanup = () => {
         if (closed) return;
         closed = true;
-        onClientDisconnected();
+        onClientDisconnected(client);
       };
       req.on('close', cleanup);
       res.on('close', cleanup);
@@ -599,14 +663,7 @@ export function createApp(deps) {
 
     ['GET /api/smb', async (_req, res) => {
       try {
-        const state = stateStore.load();
-        sendJson(res, 200, buildSmbView(
-          state.smb ?? [],
-          smb.list(),
-          (h) => smb.cachedShares(h),
-          (h) => smb.isLoaded(h),
-          (h) => hasPasswordFlag(state, passwordKey('smb', h))
-        ));
+        sendJson(res, 200, smbViewOf(stateStore.load(), smb.list()));
       } catch (err) {
         sendJson(res, 200, { servers: [], error: err?.message || 'SMB-Status nicht lesbar.' });
       }
@@ -893,6 +950,8 @@ export function createApp(deps) {
       sendJson(res, auth.status, { error: auth.message });
       return;
     }
+    // Art des Clients (Fenster mit Cookie oder Erweiterung mit Schlüssel) für die SSE-Zählung.
+    req.ssmClient = auth.client;
 
     const handler = routes.get(`${method} ${urlPath}`);
     if (handler) {

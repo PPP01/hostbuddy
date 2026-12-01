@@ -10,6 +10,8 @@ import { createSmb } from '../server/smb.js';
 import { createMounts } from '../server/mounts.js';
 import { normalizeRemotePath } from '../server/paths.js';
 
+const TRAY_KEY = 'k'.repeat(64);
+
 function makeHarness(overrides = {}) {
   const { home, cleanup } = makeTempHome();
   const uiDir = path.join(home, 'ui-dist');
@@ -21,7 +23,7 @@ function makeHarness(overrides = {}) {
 
   let state = overrides.initialState ?? { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: {} };
   let saveCalls = 0;
-  const events = { connected: 0, disconnected: 0 };
+  const events = { connected: 0, disconnected: 0, log: [] };
   const mountCalls = [];
   const openCalls = [];
   const addCalls = [];
@@ -119,8 +121,8 @@ function makeHarness(overrides = {}) {
     listKeys: () => ['id_ed25519'],
     exists: overrides.exists ?? (async () => true),
     uiDir,
-    onClientConnected: () => { events.connected += 1; },
-    onClientDisconnected: () => { events.disconnected += 1; },
+    onClientConnected: (client) => { events.connected += 1; events.log.push(`+${client}`); },
+    onClientDisconnected: (client) => { events.disconnected += 1; events.log.push(`-${client}`); },
     ...overrides.deps
   };
 
@@ -147,7 +149,7 @@ function makeHarness(overrides = {}) {
         server.listen(0, '127.0.0.1', () => {
           const { port } = server.address();
           hostHeader = `127.0.0.1:${port}`;
-          deps.guard = createGuard({ bootstrapToken: 'tok123', hostHeader });
+          deps.guard = createGuard({ bootstrapToken: 'tok123', hostHeader, clientKey: TRAY_KEY });
           deps.app = createApp(deps);
           resolve();
         });
@@ -2546,5 +2548,148 @@ describe('Routen über die Adapter', () => {
       assert.deepEqual(await bad.json(), { error: 'Ungültiger Host oder Freigabename.', code: 'INVALID' });
       assert.equal(h.smbCalls.filter((c) => c.fn === 'unmount').length, 1);
     });
+  });
+});
+
+describe('Tray-Schnittstelle', () => {
+  const trayHeaders = { 'X-SSM-Key': TRAY_KEY };
+  const trayPost = { ...trayHeaders, 'X-SSM': '1', 'Content-Type': 'application/json' };
+
+  it('liefert das Menümodell mit Cookie und mit Client-Schlüssel', async () => {
+    const h = makeHarness({ mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }] });
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const r1 = await fetch(`${baseUrl}/api/tray`, { headers: { Cookie: cookie } });
+      assert.equal(r1.status, 200);
+      const m1 = await r1.json();
+      assert.deepEqual(Object.keys(m1).sort(), ['groups', 'mounted', 'pinned']);
+      assert.deepEqual(m1.mounted.map((r) => r.label), ['docker1']);
+      assert.deepEqual(m1.groups.map((g) => g.name), ['Docker']);
+
+      const r2 = await fetch(`${baseUrl}/api/tray`, { headers: trayHeaders });
+      assert.equal(r2.status, 200);
+      assert.deepEqual(await r2.json(), m1);
+
+      const r3 = await fetch(`${baseUrl}/api/tray`, { headers: { 'X-SSM-Key': 'falsch' } });
+      assert.equal(r3.status, 401);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('nutzt dieselbe Ladekette wie /api/hosts (neue Hosts landen in der Hinweis-Gruppe)', async () => {
+    const h = makeHarness({
+      initialState: { seeded: false, groups: [], hostGroup: {}, favorites: [] },
+      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: { docker1: 'Docker' }, complete: true }
+    });
+    const baseUrl = await h.start();
+    try {
+      const r = await fetch(`${baseUrl}/api/tray`, { headers: trayHeaders });
+      assert.equal(r.status, 200);
+      assert.deepEqual((await r.json()).groups.map((g) => g.name), ['Docker']);
+      assert.equal(h.getState().seeded, true);
+      assert.deepEqual(h.getState().groups, ['Docker']);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('liefert bei unvollständiger SSH-Konfiguration trotzdem ein Modell und beschneidet nichts', async () => {
+    const h = makeHarness({
+      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: false },
+      initialState: {
+        seeded: true,
+        groups: ['Docker'],
+        hostGroup: { docker1: 'Docker', verschwunden: 'Docker' },
+        favorites: [{ kind: 'ssh', alias: 'verschwunden', level: 1 }],
+        smb: [],
+        smbGrouped: true
+      }
+    });
+    const baseUrl = await h.start();
+    try {
+      const r = await fetch(`${baseUrl}/api/tray`, { headers: trayHeaders });
+      assert.equal(r.status, 200);
+      const m = await r.json();
+      assert.deepEqual(m.groups.map((g) => g.rows.map((x) => x.label)), [['docker1']]);
+      assert.equal(h.getSaveCalls(), 0);
+      assert.equal(h.getState().hostGroup.verschwunden, 'Docker');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('öffnet Fenster nur, wenn keins verbunden ist oder force gesetzt ist', async () => {
+    let opened = 0;
+    let windowOpen = true;
+    const h = makeHarness({ deps: { openWindow: async () => { opened += 1; }, hasWindow: () => windowOpen } });
+    const baseUrl = await h.start();
+    try {
+      const post = (body) => fetch(`${baseUrl}/api/window`, { method: 'POST', headers: trayPost, body: JSON.stringify(body) });
+      const r1 = await post({});
+      assert.equal(r1.status, 200);
+      assert.deepEqual(await r1.json(), { ok: true, alreadyOpen: true });
+      assert.equal(opened, 0);
+
+      const r2 = await post({ force: true });
+      assert.deepEqual(await r2.json(), { ok: true });
+      assert.equal(opened, 1);
+
+      windowOpen = false;
+      const r3 = await post({});
+      assert.deepEqual(await r3.json(), { ok: true });
+      assert.equal(opened, 2);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('meldet einen Fehler beim Fensteröffnen als WINDOW_FAILED', async () => {
+    const h = makeHarness({
+      deps: { openWindow: async () => { throw new Error('Kein unterstützter Browser gefunden.'); }, hasWindow: () => false }
+    });
+    const baseUrl = await h.start();
+    try {
+      const r = await fetch(`${baseUrl}/api/window`, { method: 'POST', headers: trayPost, body: '{}' });
+      assert.equal(r.status, 500);
+      assert.deepEqual(await r.json(), { error: 'Kein unterstützter Browser gefunden.', code: 'WINDOW_FAILED' });
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('beendet nach der Antwort genau einmal', async () => {
+    let quits = 0;
+    const h = makeHarness({ deps: { quit: () => { quits += 1; } } });
+    const baseUrl = await h.start();
+    try {
+      const r = await fetch(`${baseUrl}/api/quit`, { method: 'POST', headers: trayPost, body: '{}' });
+      assert.equal(r.status, 200);
+      assert.deepEqual(await r.json(), { ok: true });
+      await new Promise((res) => setTimeout(res, 30));
+      assert.equal(quits, 1);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('meldet SSE-Clients mit ihrer Art', async () => {
+    const h = makeHarness();
+    const baseUrl = await h.start();
+    try {
+      const cookie = await authCookie(baseUrl);
+      const acW = new AbortController();
+      await fetch(`${baseUrl}/api/events`, { headers: { Cookie: cookie }, signal: acW.signal });
+      const acT = new AbortController();
+      await fetch(`${baseUrl}/api/events`, { headers: trayHeaders, signal: acT.signal });
+      acT.abort();
+      await new Promise((r) => setTimeout(r, 30));
+      acW.abort();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(h.events.log, ['+window', '+tray', '-tray', '-window']);
+    } finally {
+      await h.stop();
+    }
   });
 });
