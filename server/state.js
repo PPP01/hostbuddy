@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONTROL_CHARS_RE, normalizeRemotePath, parseFolderPath } from './paths.js';
+import { CONTROL_CHARS_RE, parseFolderPath } from './paths.js';
 import { makeCodedError } from './errors.js';
 import { isValidHost, isValidCredField, isValidShare } from './smb.js';
 
@@ -41,24 +41,6 @@ export function normalizeSettings(raw) {
 function normalizeCollapsed(raw) {
   if (!Array.isArray(raw)) return [];
   return [...new Set(raw.filter((n) => typeof n === 'string'))];
-}
-
-/**
- * Normalisiert Favoriten: je Alias nur gültige, nicht leere, absolute Pfade, ohne Doppelte, sortiert.
- */
-export function normalizeFavorites(raw) {
-  const out = {};
-  if (!isPlainObject(raw)) return out;
-  for (const [alias, list] of Object.entries(raw)) {
-    if (alias === '__proto__' || !Array.isArray(list)) continue;
-    const paths = new Set();
-    for (const entry of list) {
-      const normalized = normalizeRemotePath(entry);
-      if (typeof normalized === 'string' && normalized !== '') paths.add(normalized);
-    }
-    if (paths.size > 0) out[alias] = [...paths].sort((a, b) => a.localeCompare(b, 'de'));
-  }
-  return out;
 }
 
 /**
@@ -107,11 +89,45 @@ export function normalizeEntry(raw) {
 
 /** Vergleichsschlüssel eines Eintrags ohne Beachtung der Schreibweise. */
 export function entryKey(entry) {
-  if (entry.kind === 'smb') return `smb:${entry.host.toLowerCase()}/${entry.share.toLowerCase()}`;
+  if (entry.kind === 'smb') {
+    return entry.share === undefined ? `smb:${entry.host.toLowerCase()}` : `smb:${entry.host.toLowerCase()}/${entry.share.toLowerCase()}`;
+  }
   return entry.path === undefined ? `ssh:${entry.alias.toLowerCase()}` : `ssh:${entry.alias.toLowerCase()}:${entry.path}`;
 }
 
-/** Normalisiert die Favoritenliste: Ungültiges und Doppelte (erster gewinnt) fallen weg, die Reihenfolge bleibt. */
+/** Erlaubte Stufen eines Favoriten: Hosts und Server nur 1 (angeheftet), Ordner und Freigaben 1 und 2 (Stufe 2 = nur beim Server). */
+function allowedLevels(entry) {
+  return entry.path !== undefined || entry.share !== undefined ? [1, 2] : [1];
+}
+
+/**
+ * Normalisiert einen Favoriten: Eintrag wie `normalizeEntry`, zusätzlich der SMB-Server `{ kind: 'smb', host }`,
+ * plus `level` (muss für die Art erlaubt sein). Liefert null bei ungültigen Eingaben.
+ */
+export function normalizeFavoriteEntry(raw) {
+  if (!isPlainObject(raw)) return null;
+  const entry = raw.kind === 'smb' && raw.share === undefined
+    ? (isValidHost(raw.host) ? { kind: 'smb', host: raw.host } : null)
+    : normalizeEntry(raw);
+  if (!entry || !allowedLevels(entry).includes(raw.level)) return null;
+  return { ...entry, level: raw.level };
+}
+
+/** Normalisiert die Favoritenliste: Ungültiges und Doppelte (nach entryKey, erster gewinnt) fallen weg, die Reihenfolge bleibt. */
+export function normalizeFavorites(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const entry = normalizeFavoriteEntry(item);
+    if (!entry || seen.has(entryKey(entry))) continue;
+    seen.add(entryKey(entry));
+    out.push(entry);
+  }
+  return out;
+}
+
+/** Normalisiert eine Liste von Einträgen (dauerhaft, Verlauf-Basis): Ungültiges und Doppelte (erster gewinnt) fallen weg, die Reihenfolge bleibt. */
 export function normalizePinned(raw) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
@@ -136,18 +152,6 @@ export function normalizeRecent(raw, limit) {
     seen.add(entryKey(entry));
     out.push({ ...entry, at: item.at });
     if (out.length >= limit) break;
-  }
-  return out;
-}
-
-// Gespeicherte Freigaben-Favoriten der Altdaten (smb[].favorites) je Server alphabetisch als Favoritenliste.
-function legacySmbPinned(rawSmb) {
-  if (!Array.isArray(rawSmb)) return [];
-  const out = [];
-  for (const server of rawSmb) {
-    if (!isPlainObject(server) || !Array.isArray(server.favorites)) continue;
-    const shares = server.favorites.filter((n) => typeof n === 'string').sort((a, b) => a.localeCompare(b, 'de'));
-    for (const share of shares) out.push({ kind: 'smb', host: server.host, share });
   }
   return out;
 }
@@ -217,7 +221,6 @@ export const STATE_FIELDS = {
   groups: (raw) => (Array.isArray(raw) ? raw.filter((g) => typeof g === 'string' && g !== '' && g !== '__proto__') : []),
   hostGroup: (raw) => (raw && typeof raw === 'object' ? { ...raw } : {}),
   favorites: normalizeFavorites,
-  pinned: normalizePinned,
   persistent: normalizePinned,
   recent: (raw, ctx) => normalizeRecent(raw, ctx.settings.recentLimit),
   settings: (_raw, ctx) => ctx.settings,
@@ -256,8 +259,8 @@ export function emptyState() {
   return normalizeState({});
 }
 
-/** Die drei Eintragslisten des Zustands (Gleichheit nach entryKey). */
-const ENTRY_LISTS = ['pinned', 'persistent', 'recent'];
+/** Die Eintragslisten des Zustands (Gleichheit nach entryKey). */
+const ENTRY_LISTS = ['favorites', 'persistent', 'recent'];
 
 /** Behält in allen Eintragslisten nur Einträge, für die das Prädikat wahr ist; gibt einen neuen Zustand zurück. */
 function filterEntries(state, predicate) {
@@ -267,7 +270,7 @@ function filterEntries(state, predicate) {
 }
 
 /**
- * Nimmt einen bereits normalisierten Eintrag in eine Liste (pinned/persistent) auf oder entfernt ihn (neu ans Ende).
+ * Nimmt einen bereits normalisierten Eintrag in eine Liste (persistent) auf oder entfernt ihn (neu ans Ende).
  * Ordner-Einträge (path gesetzt) lehnt die Funktion ab, außer allowFolder ist wahr.
  */
 function setEntryMembership(state, list, entry, on, { allowFolder = false } = {}) {
@@ -294,21 +297,6 @@ function findKeyInsensitive(obj, alias) {
   return Object.keys(obj).find((k) => k.toLowerCase() === lower);
 }
 
-// Übernimmt gültige, nicht leere defaultPath-Einträge (Alt-Format) als Favoriten.
-function mergeLegacyDefaultPaths(rawFavorites, rawDefaultPath) {
-  const merged = normalizeFavorites(rawFavorites);
-  if (isPlainObject(rawDefaultPath)) {
-    for (const [alias, p] of Object.entries(rawDefaultPath)) {
-      if (alias === '__proto__') continue;
-      const normalized = normalizeRemotePath(p);
-      if (typeof normalized !== 'string' || normalized === '') continue;
-      const key = findKeyInsensitive(merged, alias) ?? alias;
-      merged[key] = [...(Object.hasOwn(merged, key) ? merged[key] : []), normalized];
-    }
-  }
-  return normalizeFavorites(merged);
-}
-
 /**
  * Lädt state.json oder benennt eine ungültige Datei um und startet leer.
  */
@@ -322,13 +310,8 @@ export function loadState(statePath, now = () => new Date()) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Ungültige Struktur');
     }
-    // Migrationen der Altdaten bereiten die Rohdaten vor; die Feldtabelle normalisiert danach alles einheitlich.
-    return normalizeState({
-      ...parsed,
-      // Ohne pinned: Freigaben-Favoriten der Altdaten einmalig übernehmen (Serverreihenfolge, je Server alphabetisch).
-      pinned: Object.hasOwn(parsed, 'pinned') ? parsed.pinned : legacySmbPinned(parsed.smb),
-      favorites: mergeLegacyDefaultPaths(parsed.favorites, parsed.defaultPath)
-    });
+    // Altdaten (pinned, favorites als Objekt, smb[].favorites, defaultPath) fallen bei der Normalisierung einfach weg.
+    return normalizeState(parsed);
   } catch {
     const stamp = now().toISOString().replace(/[:.]/g, '-');
     const corruptPath = `${statePath}.corrupt-${stamp}`;
@@ -403,10 +386,6 @@ export function pruneState(state, aliases) {
     if (allowed.has(k.toLowerCase())) hostGroup[k] = v;
   }
   const carried = carry(state);
-  const favorites = {};
-  for (const [k, v] of Object.entries(carried.favorites)) {
-    if (allowed.has(k.toLowerCase())) favorites[k] = v;
-  }
   // Einträge gehören nur zu bekannten SSH-Aliasen und gespeicherten SMB-Servern.
   const known = (e) => (e.kind === 'ssh' ? allowed.has(e.alias.toLowerCase()) : allowed.has(smbKey(e.host)));
   return {
@@ -414,7 +393,6 @@ export function pruneState(state, aliases) {
     groups: [...state.groups],
     hostGroup,
     ...filterEntries(carried, known),
-    favorites,
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),
     passwords: carried.passwords.filter((k) => allowed.has(k))
@@ -594,30 +572,54 @@ export function setHostGroup(state, alias, group) {
   };
 }
 
-export function setFavorite(state, alias, rawPath, favorite) {
-  if (typeof alias !== 'string' || alias === '' || alias === '__proto__') {
-    throw makeCodedError('INVALID', 'Ungültiger Alias.');
+/**
+ * Setzt die Stufe eines Favoriten: 0 entfernt, 1 heftet an, 2 merkt nur beim Server vor (je nach Art erlaubt, sonst INVALID).
+ * Ein neuer Eintrag kommt ans Ende, Pinnen (2 → 1) verschiebt ihn ans Ende, Pin lösen (1 → 2) behält die Position.
+ */
+export function setFavoriteLevel(state, entry, level) {
+  if (![0, 1, 2].includes(level)) throw makeCodedError('INVALID', 'Ungültige Favoritenstufe.');
+  const normalized = normalizeFavoriteEntry({ ...entry, level: 1 });
+  if (!normalized || (level !== 0 && !allowedLevels(normalized).includes(level))) {
+    throw makeCodedError('INVALID', 'Ungültiger Favorit.');
   }
-  const normalized = normalizeRemotePath(rawPath);
-  if (typeof normalized !== 'string' || normalized === '') {
-    throw makeCodedError('INVALID', 'Ungültiger Favoritenpfad.');
+  const key = entryKey(normalized);
+  const list = normalizeFavorites(state.favorites);
+  const index = list.findIndex((e) => entryKey(e) === key);
+  let favorites;
+  if (level === 0) {
+    favorites = list.filter((e) => entryKey(e) !== key);
+  } else if (index < 0) {
+    favorites = [...list, { ...normalized, level }];
+  } else if (level === 1 && list[index].level === 2) {
+    favorites = [...list.filter((e) => entryKey(e) !== key), { ...list[index], level }];
+  } else {
+    favorites = list.map((e, i) => (i === index ? { ...e, level } : e));
   }
-  if (typeof favorite !== 'boolean') {
-    throw makeCodedError('INVALID', 'Ungültiger Favoritenwert.');
+  return { ...state, ...carry(state), favorites };
+}
+
+/**
+ * Übernimmt eine neue Reihenfolge der Stufe-1-Favoriten (Gleichheit nach entryKey);
+ * Stufe-2-Einträge behalten ihre Listenplätze. Weicht die Menge ab, gilt FAVORITES_STALE.
+ */
+export function setFavoritesOrder(state, entries) {
+  if (!Array.isArray(entries)) throw makeCodedError('INVALID', 'Ungültige Reihenfolge.');
+  const current = normalizeFavorites(state.favorites);
+  const pinned = new Map(current.filter((e) => e.level === 1).map((e) => [entryKey(e), e]));
+  const ordered = [];
+  const seen = new Set();
+  for (const raw of entries) {
+    const normalized = normalizeFavoriteEntry({ ...raw, level: 1 });
+    if (!normalized) throw makeCodedError('INVALID', 'Ungültiger Eintrag in der Reihenfolge.');
+    const key = entryKey(normalized);
+    if (!pinned.has(key) || seen.has(key)) throw makeCodedError('FAVORITES_STALE', 'Die Favoriten haben sich geändert.');
+    seen.add(key);
+    ordered.push(pinned.get(key));
   }
-  const favorites = normalizeFavorites(state.favorites);
-  const key = findKeyInsensitive(favorites, alias) ?? alias;
-  const list = new Set(Object.hasOwn(favorites, key) ? favorites[key] : []);
-  if (favorite) list.add(normalized);
-  else list.delete(normalized);
-  delete favorites[key];
-  if (list.size > 0) favorites[key] = [...list];
-  return {
-    ...state,
-    groups: [...state.groups],
-    hostGroup: { ...state.hostGroup },
-    ...carry({ ...state, favorites })
-  };
+  if (ordered.length !== pinned.size) throw makeCodedError('FAVORITES_STALE', 'Die Favoriten haben sich geändert.');
+  const queue = [...ordered];
+  const favorites = current.map((e) => (e.level === 1 ? queue.shift() : e));
+  return { ...state, ...carry(state), favorites };
 }
 
 export function setSettings(state, patch) {
@@ -720,15 +722,6 @@ export function removeSmbServer(state, host) {
   };
 }
 
-/** Setzt oder entfernt einen Favoriten (neu ans Ende, Gleichheit nach entryKey); gibt einen neuen Zustand zurück. */
-export function setPinned(state, entry, pinned) {
-  const normalized = normalizeEntry(entry);
-  if (!normalized || typeof pinned !== 'boolean') {
-    throw makeCodedError('INVALID', 'Ungültiger Favorit.');
-  }
-  return setEntryMembership(state, 'pinned', normalized, pinned);
-}
-
 /** Markiert einen Eintrag als dauerhaft (beim Login automatisch eingehängt) oder hebt das auf; neu ans Ende, Gleichheit nach entryKey. */
 export function setPersistent(state, entry, persistent) {
   const normalized = normalizeEntry(entry);
@@ -736,25 +729,6 @@ export function setPersistent(state, entry, persistent) {
     throw makeCodedError('INVALID', 'Ungültiger Eintrag.');
   }
   return setEntryMembership(state, 'persistent', normalized, persistent, { allowFolder: true });
-}
-
-/** Übernimmt eine neue Reihenfolge der Favoriten; die Menge muss (nach entryKey) die aktuelle sein. */
-export function setPinnedOrder(state, entries) {
-  if (!Array.isArray(entries)) throw makeCodedError('INVALID', 'Ungültige Reihenfolge.');
-  const current = normalizePinned(state.pinned);
-  const byKey = new Map(current.map((e) => [entryKey(e), e]));
-  const ordered = [];
-  const seen = new Set();
-  for (const raw of entries) {
-    const normalized = normalizeEntry(raw);
-    if (!normalized) throw makeCodedError('INVALID', 'Ungültiger Eintrag in der Reihenfolge.');
-    const key = entryKey(normalized);
-    if (!byKey.has(key) || seen.has(key)) throw makeCodedError('PINNED_STALE', 'Die Favoriten haben sich geändert.');
-    seen.add(key);
-    ordered.push(byKey.get(key));
-  }
-  if (ordered.length !== current.length) throw makeCodedError('PINNED_STALE', 'Die Favoriten haben sich geändert.');
-  return { ...state, ...carry(state), pinned: ordered };
 }
 
 /** Stellt einen Eintrag an den Anfang des Verlaufs (Doppelte entfernt) und kürzt auf recentLimit. */
@@ -818,7 +792,8 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   }
 
   const favorites = normalizeFavorites(state.favorites);
-  const pinnedSshKeys = new Set(normalizePinned(state.pinned).filter((e) => e.kind === 'ssh').map(entryKey));
+  const sshFolders = favorites.filter((e) => e.kind === 'ssh' && e.path !== undefined);
+  const pinnedKeys = new Set(favorites.filter((e) => e.level === 1).map(entryKey));
   const persistentEntries = normalizePinned(state.persistent).filter((e) => e.kind === 'ssh');
   const persistentSshKeys = new Set(persistentEntries.filter((e) => e.path === undefined).map(entryKey));
   const passwordSet = new Set(normalizePasswords(state.passwords));
@@ -832,13 +807,18 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   for (const host of [...hosts, ...smbHosts]) {
     const groupKey = findKeyInsensitive(state.hostGroup, host.alias);
     const groupName = groupKey !== undefined ? state.hostGroup[groupKey] : '';
-    const favKey = findKeyInsensitive(favorites, host.alias);
+    const ownFolders = sshFolders.filter((e) => e.alias.toLowerCase() === host.alias.toLowerCase());
     const mount = mountMap.get(host.alias.toLowerCase());
 
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
     // SMB-Server bringen mounted selbst mit.
     const viewEntry = host.kind === 'smb-server'
-      ? { ...host, group: inGroup ? groupName : '', hasPassword: passwordSet.has(passwordKey('smb', host.host)) }
+      ? {
+          ...host,
+          group: inGroup ? groupName : '',
+          pinned: pinnedKeys.has(entryKey({ kind: 'smb', host: host.host })),
+          hasPassword: passwordSet.has(passwordKey('smb', host.host))
+        }
       : {
           ...host,
           kind: 'ssh',
@@ -849,8 +829,9 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
           persistentPaths: persistentEntries
             .filter((e) => e.path !== undefined && e.alias.toLowerCase() === host.alias.toLowerCase())
             .map((e) => e.path),
-          favorites: favKey !== undefined ? [...favorites[favKey]] : [],
-          pinned: pinnedSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
+          favorites: ownFolders.map((e) => e.path).sort((a, b) => a.localeCompare(b, 'de')),
+          pinnedPaths: ownFolders.filter((e) => e.level === 1).map((e) => e.path),
+          pinned: pinnedKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           hasPassword: passwordSet.has(passwordKey('ssh', host.alias))
         };
@@ -901,7 +882,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
 }
 
 /**
- * Schreibt eine Zustandsdatei im Alt-Format (defaultPath, ohne favorites/pinned/codeOpen) einmalig neu.
+ * Schreibt eine Zustandsdatei im Alt-Format (defaultPath, pinned, favorites als Objekt, ohne codeOpen) einmalig neu.
  * Fehlende oder ungültige Dateien bleiben unberührt (loadState behandelt ungültige weiterhin).
  */
 export function migrateStateFile(statePath) {
@@ -914,8 +895,8 @@ export function migrateStateFile(statePath) {
   if (!isPlainObject(parsed)) return false;
   const needsMigration =
     Object.hasOwn(parsed, 'defaultPath') ||
-    !Object.hasOwn(parsed, 'favorites') ||
-    !Object.hasOwn(parsed, 'pinned') ||
+    Object.hasOwn(parsed, 'pinned') ||
+    !Array.isArray(parsed.favorites) ||
     !isPlainObject(parsed.settings) ||
     !Object.hasOwn(parsed.settings, 'codeOpen');
   if (!needsMigration) return false;
