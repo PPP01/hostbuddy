@@ -21,7 +21,7 @@ export function createBackends({
   linkTargets
 }) {
   const mountsBase = path.join(home, 'mnt');
-  const mounts = createMounts({ base: mountsBase, readProcMounts, run });
+  const mounts = createMounts({ base: mountsBase, home, uid, readProcMounts, run });
   const smb = createSmb({
     base: mountsBase,
     mountRoot: env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${uid}`,

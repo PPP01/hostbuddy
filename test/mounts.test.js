@@ -771,6 +771,19 @@ describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Zie
     ]);
   });
 
+  it('nimmt außerhalb von base nur Mounts im eigenen Home mit eigener user_id', () => {
+    const text = [
+      'ssh.ha:/x/ /home/u/p/ok fuse.sshfs rw,user_id=1000,group_id=1000 0 0',
+      'ssh.ha:/x/ /home/u/p/fremd fuse.sshfs rw,user_id=1001,group_id=1001 0 0',
+      'ssh.ha:/x/ /home/other/p fuse.sshfs rw,user_id=1000,group_id=1000 0 0',
+      'ssh.ha:/x/ /home/u/p/ohne fuse.sshfs rw 0 0'
+    ].join('\n');
+    assert.deepEqual(
+      externalSshfsMounts(text, '/home/u/mnt', { home: '/home/u', uid: 1000 }).map((m) => m.mountpoint),
+      ['/home/u/p/ok', '/home/u/p/ohne']
+    );
+  });
+
   function setup(initial = '', { entries = {}, sshfs = result() } = {}) {
     let proc = initial;
     const calls = [];

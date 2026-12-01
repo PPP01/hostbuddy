@@ -6,7 +6,7 @@ export function decodeOctalEscapes(str) {
 
 /**
  * Parst /proc/mounts-Text in dekodierte Einträge.
- * Jede nicht-leere Zeile mit mindestens drei Feldern ergibt { source, mountpoint, fstype }.
+ * Jede nicht-leere Zeile mit mindestens drei Feldern ergibt { source, mountpoint, fstype, options } (options ggf. '').
  */
 export function procMountEntries(text) {
   const entries = [];
@@ -18,7 +18,8 @@ export function procMountEntries(text) {
     entries.push({
       source: decodeOctalEscapes(fields[0]),
       mountpoint: decodeOctalEscapes(fields[1]),
-      fstype: fields[2]
+      fstype: fields[2],
+      options: fields[3] ?? ''
     });
   }
   return entries;

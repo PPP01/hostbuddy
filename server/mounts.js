@@ -49,14 +49,20 @@ export function toSshfsMounts(entries) {
 }
 
 /**
- * sshfs-Mounts außerhalb von base (eigene Ziele, #9): erkannt an der Quelle <alias>:<pfad> mit gültigem Alias, egal wo
- * sie liegen. Pfad leer oder »/« = ganzer Host. Quellen wie root@192.168.1.2:/x (kein Alias) zählen nicht.
+ * sshfs-Mounts außerhalb von base (eigene Ziele, #9): erkannt an der Quelle <alias>:<pfad> mit gültigem Alias.
+ * Pfad leer oder »/« = ganzer Host. Quellen wie root@192.168.1.2:/x (kein Alias) zählen nicht. Mit `home` zählen nur
+ * Mounts darin, mit `uid` keine, deren user_id= jemand anderem gehört – ein fremder Benutzer soll keinen Mount mit
+ * passender Quelle unterschieben können.
  */
-export function externalSshfsMounts(text, base) {
+export function externalSshfsMounts(text, base, { home, uid } = {}) {
   const resolvedBase = path.resolve(base);
+  const homeDir = home === undefined ? undefined : path.resolve(home);
   const mounts = [];
-  for (const { source, mountpoint, fstype } of procMountEntries(text)) {
+  for (const { source, mountpoint, fstype, options } of procMountEntries(text)) {
     if (fstype !== 'fuse.sshfs' || path.dirname(mountpoint) === resolvedBase) continue;
+    if (homeDir !== undefined && !mountpoint.startsWith(`${homeDir}/`)) continue;
+    const owner = /(?:^|,)user_id=(\d+)(?:,|$)/.exec(options ?? '');
+    if (uid !== undefined && owner && Number(owner[1]) !== uid) continue;
     const colonIdx = source.indexOf(':');
     if (colonIdx <= 0) continue;
     const alias = source.slice(0, colonIdx);
@@ -166,12 +172,14 @@ export function createMounts(deps) {
   // Für die Prüfung eines eigenen Ziels: stat liefert null, wenn es den Pfad nicht gibt.
   const stat = deps.stat ?? ((p) => fs.promises.stat(p).catch((err) => (err.code === 'ENOENT' ? null : Promise.reject(err))));
   const readdir = deps.readdir ?? ((p) => fs.promises.readdir(p));
+  // Eigentümer für die Erkennung außerhalb von base (externalSshfsMounts); ohne Angabe keine Einschränkung.
+  const owner = { home: deps.home, uid: deps.uid };
 
   const queue = createKeyedQueue();
 
   // Mounts unter base zuerst (deren Ordnernamen-Regeln), dann Alias-Quellen an eigenen Zielen außerhalb (#9).
   function sshfsMountsOf(text) {
-    return [...toSshfsMounts(parseProcMounts(text, base)), ...externalSshfsMounts(text, base)];
+    return [...toSshfsMounts(parseProcMounts(text, base)), ...externalSshfsMounts(text, base, owner)];
   }
 
   function list() {
