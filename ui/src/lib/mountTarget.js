@@ -43,8 +43,8 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: true,
     icon: null,
-    // Schreibweise von sshfs/scp: Der Pfad ist absolut, ein » / «-Trenner ergäbe »fhem / /opt«.
-    label: (host, path) => `${host.alias}:${path}`
+    // Anzeige »alias: /pfad«, einheitlich mit der SMB-Freigabe »server: /freigabe«.
+    label: (host, path) => `${host.alias}: ${path}`
   }),
   [KIND.SMB_SHARE]: kindEntry({
     actions: (t) => (t.mounted ? ['code', 'files', 'unmount'] : ['mount']),
@@ -52,7 +52,7 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: false,
     icon: 'smb',
-    label: (host) => `${host.host} / ${host.share}`
+    label: (host) => `${host.host}: /${host.share}`
   }),
   [KIND.SMB_SERVER]: kindEntry({
     actions: () => ['password'],

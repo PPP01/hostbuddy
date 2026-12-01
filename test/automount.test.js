@@ -144,7 +144,7 @@ describe('runAutomount', () => {
     const res = await runAutomount(env.deps);
     assert.deepEqual(res.results.map((r) => r.status), ['skipped', 'mounted']);
     assert.deepEqual(env.smbCalls, [{ host: 'nas', share: 'b', user: 'u', domain: 'd', password: undefined }]);
-    assert.equal(res.results[1].label, 'nas / b');
+    assert.equal(res.results[1].label, 'nas: /b');
   });
 
   it('nutzt das Passwort aus dem Schlüsselbund, wenn das Merkzeichen gesetzt ist', async () => {
@@ -381,12 +381,12 @@ describe('runAutomount mit Ordner-Einträgen (Teilmounts)', () => {
     ...extra
   });
 
-  it('hängt einen fehlenden Teilmount mit path ein und bezeichnet ihn als alias:/pfad', async () => {
+  it('hängt einen fehlenden Teilmount mit path ein und bezeichnet ihn als »alias: /pfad«', async () => {
     const env = makeEnv({ state: folderState() });
     const res = await runAutomount(env.deps);
     assert.deepEqual(env.mountCalls, [{ alias: 'alpha', opts: { path: '/opt/a' } }]);
     assert.equal(res.results[0].status, 'mounted');
-    assert.equal(res.results[0].label, 'alpha:/opt/a');
+    assert.equal(res.results[0].label, 'alpha: /opt/a');
     assert.equal(res.results[0].key, 'ssh:alpha:/opt/a');
   });
 
@@ -414,7 +414,7 @@ describe('runAutomount mit Ordner-Einträgen (Teilmounts)', () => {
     const res = await runAutomount(env.deps);
     assert.equal(res.results[0].status, 'failed');
     assert.equal(res.results[0].kind, 'permanent');
-    assert.equal(res.results[0].label, 'weg:/x');
+    assert.equal(res.results[0].label, 'weg: /x');
   });
 
   it('Ganz-Host- und Teilmount-Eintrag desselben Hosts sind unabhängig', async () => {

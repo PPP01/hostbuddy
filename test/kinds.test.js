@@ -50,7 +50,7 @@ const cases = [
     partialOther: { kind: 'ssh', alias: 'pi', path: '/opt/y' },
     unknown: { kind: 'ssh', alias: 'weg' },
     targetCanon: { kind: 'ssh', alias: 'Fhem' },
-    labels: ['FHEM', 'pi:/opt/x'],
+    labels: ['FHEM', 'pi: /opt/x'],
     recent: [{ kind: 'ssh', alias: 'Fhem' }, null],
     unknownCode: 'UNKNOWN_HOST'
   },
@@ -59,7 +59,7 @@ const cases = [
     whole: { kind: 'smb', host: 'nas', share: 'Filme' },
     unknown: { kind: 'smb', host: 'weg', share: 'x' },
     targetCanon: { kind: 'smb', host: 'NAS', share: 'Filme' },
-    labels: ['nas / Filme'],
+    labels: ['nas: /Filme'],
     recent: [{ kind: 'smb', host: 'NAS', share: 'Filme' }],
     unknownCode: 'UNKNOWN_SERVER'
   }

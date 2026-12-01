@@ -37,7 +37,7 @@ const ssh = {
     return mounts.mount(host.alias, Object.keys(opts).length > 0 ? opts : undefined);
   },
   unmount: (entry, { lazy }, { mounts }) => mounts.unmount(entry.alias, { lazy, path: entry.path }),
-  label: (entry) => (entry.path ? `${entry.alias}:${entry.path}` : entry.alias),
+  label: (entry) => (entry.path ? `${entry.alias}: ${entry.path}` : entry.alias),
   /** Teilmounts landen nicht im Verlauf; der Verlauf gehört dem Host. */
   recentEntry: (entry) => (entry.path === undefined ? { kind: KIND.SSH, alias: entry.alias } : null),
   unknownError: () => makeCodedError('UNKNOWN_HOST', 'Unbekannter Host.')
@@ -58,7 +58,7 @@ const smb = {
   mount: (server, entry, creds, { smb: backend }) =>
     backend.mount({ host: server.host, share: entry.share, user: creds.user, domain: creds.domain, password: creds.password }),
   unmount: (entry, { lazy }, { smb: backend }) => backend.unmount({ host: entry.host, share: entry.share, lazy }),
-  label: (entry) => `${entry.host} / ${entry.share}`,
+  label: (entry) => `${entry.host}: /${entry.share}`,
   recentEntry: (entry) => ({ kind: KIND.SMB, host: entry.host, share: entry.share }),
   unknownError: () => makeCodedError('UNKNOWN_SERVER', 'Unbekannter SMB-Server.')
 };

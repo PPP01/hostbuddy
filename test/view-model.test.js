@@ -211,8 +211,8 @@ describe('viewModel', () => {
     assert.equal(t.path, '/opt/a');
     assert.equal(t.mounted, true);
     assert.equal(t.persistent, true);
-    assert.equal(t.label, 'fhem:/opt/a');
-    assert.equal(rowTarget(items.find((i) => i.key === 'nur:/srv')).label, 'nur:/srv');
+    assert.equal(t.label, 'fhem: /opt/a');
+    assert.equal(rowTarget(items.find((i) => i.key === 'nur:/srv')).label, 'nur: /srv');
     assert.equal(rowTarget(items.find((i) => i.key === 'fhem:/opt/b')).persistent, false);
   });
 

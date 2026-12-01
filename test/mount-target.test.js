@@ -73,16 +73,16 @@ describe('label: eine Regel je Art', () => {
     assert.equal(KIND_TABLE[KIND.SSH].label({ alias: 'web' }), 'web');
   });
 
-  it('Teilmount: <alias>:<pfad> wie bei sshfs, auch für die Zeile in »Eingehängt«', () => {
-    assert.equal(mountTarget({ alias: 'fhem' }, '/opt/a').label, 'fhem:/opt/a');
+  it('Teilmount: <alias>: <pfad>, auch für die Zeile in »Eingehängt«', () => {
+    assert.equal(mountTarget({ alias: 'fhem' }, '/opt/a').label, 'fhem: /opt/a');
     const fhem = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/a', mountpoint: '/m/fhem.opt-a' }], persistentPaths: [] };
     const [row] = mountedItems([{ name: '', hosts: [fhem] }], [], 'compact');
-    assert.equal(rowTarget(row).label, 'fhem:/opt/a');
+    assert.equal(rowTarget(row).label, 'fhem: /opt/a');
   });
 
-  it('SMB-Freigabe: <server> / <freigabe>', () => {
-    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).label, 'nas / Filme');
-    assert.equal(KIND_TABLE[KIND.SMB_SHARE].label({ kind: 'smb', host: 'nas', share: 'Meine Fotos' }), 'nas / Meine Fotos');
+  it('SMB-Freigabe: <server>: /<freigabe>', () => {
+    assert.equal(mountTarget(smbShareHost(nasData, 'Filme')).label, 'nas: /Filme');
+    assert.equal(KIND_TABLE[KIND.SMB_SHARE].label({ kind: 'smb', host: 'nas', share: 'Meine Fotos' }), 'nas: /Meine Fotos');
   });
 
   it('SMB-Server: host (kompakte »Eingehängt«-Zeile behält ihren Text)', () => {
