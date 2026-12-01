@@ -29,37 +29,62 @@ function makeToolDir(dir, { withNode }) {
 }
 
 describe('bin/ssh-mounter & bin/install-desktop', () => {
-  it('startet Server und Browser ohne Token in Prozessargumenten und räumt auf (Test 1)', async () => {
+  // Gemeinsame Umgebung: kein D-Bus (sonst spräche der Test mit der echten Sitzung), kurze Leerlaufzeiten.
+  const baseEnv = (home, extra = {}) => ({ HOME: home, SSM_NO_DBUS: '1', SSM_IDLE_GRACE_MS: '300', SSM_STARTUP_MS: '1500', ...extra });
+  const endpointFile = (home) => path.join(home, '.cache/ssh-mounter/endpoint.json');
+  const quitServer = (home) => run(process.execPath, [path.resolve('server/client.js'), 'quit'], { timeoutMs: 8000, env: { HOME: home } });
+
+  async function waitForFile(file, ms = 5000) {
+    const deadline = Date.now() + ms;
+    while (!fs.existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    return fs.existsSync(file);
+  }
+
+  it('startet den Server abgekoppelt und öffnet das Fenster ohne Token in Prozessargumenten (Test 1)', async () => {
     const { home, cleanup } = makeTempHome();
     try {
       const argsFile = path.join(home, 'browser-args.txt');
-      const psFile = path.join(home, 'ps.txt');
-      const fake = makeFakeBrowser(home, 'fake-browser', `
-        printf '%s\\n' "$@" > "${argsFile}"
-        ps -eo args > "${psFile}"
-        sleep 1
-      `);
+      const fake = makeFakeBrowser(home, 'fake-browser', `printf '%s\\n' "$@" > "${argsFile}"`);
 
-      const res = await run(SCRIPT_PATH, [], {
-        timeoutMs: 10000,
-        env: { HOME: home, SSH_MOUNTER_BROWSER: fake }
-      });
+      const res = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env: baseEnv(home, { SSH_MOUNTER_BROWSER: fake }) });
       assert.equal(res.code, 0, res.stderr);
       assert.equal(res.timedOut, false);
+      assert.equal(await waitForFile(argsFile), true);
 
       const argsText = fs.readFileSync(argsFile, 'utf8');
       const cacheDir = path.join(home, '.cache/ssh-mounter');
-      assert.ok(argsText.includes(`--app=file://${cacheDir}/start.html`));
+      assert.match(argsText, new RegExp(`--app=file://${cacheDir}/start-[0-9a-f]{16}\\.html`));
       assert.ok(argsText.includes(`--user-data-dir=${cacheDir}/profile`));
       assert.ok(argsText.includes('--no-first-run'));
       assert.ok(argsText.includes('--no-default-browser-check'));
       assert.ok(argsText.includes('--disable-background-mode'));
       assert.equal(/[0-9a-f]{32}/.test(argsText), false);
 
-      const psText = fs.readFileSync(psFile, 'utf8');
-      assert.equal(psText.includes(`${cacheDir}/start.html`), true);
-      assert.equal(/[0-9a-f]{32}/.test(psText.split('\n').filter((l) => l.includes(cacheDir)).join('\n')), false);
+      // Der Server läuft nach dem Ende des Skripts weiter.
+      const ep = JSON.parse(fs.readFileSync(endpointFile(home), 'utf8'));
+      assert.doesNotThrow(() => process.kill(ep.pid, 0));
     } finally {
+      await quitServer(home);
+      cleanup();
+    }
+  });
+
+  it('--background startet nur den Server, ohne Fenster, und ein zweiter Aufruf nutzt ihn weiter', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const marker = path.join(home, 'browser-started');
+      const fake = makeFakeBrowser(home, 'fake-browser', `touch "${marker}"`);
+      const env = baseEnv(home, { SSH_MOUNTER_BROWSER: fake, SSM_STARTUP_MS: '30000' });
+      const r1 = await run(SCRIPT_PATH, ['--background'], { timeoutMs: 15000, env });
+      assert.equal(r1.code, 0, r1.stderr);
+      const pid1 = JSON.parse(fs.readFileSync(endpointFile(home), 'utf8')).pid;
+      const r2 = await run(SCRIPT_PATH, ['--background'], { timeoutMs: 15000, env });
+      assert.equal(r2.code, 0, r2.stderr);
+      assert.equal(JSON.parse(fs.readFileSync(endpointFile(home), 'utf8')).pid, pid1);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(fs.existsSync(marker), false);
+    } finally {
+      await quitServer(home);
       cleanup();
     }
   });
@@ -71,15 +96,16 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
       fs.mkdirSync(binDir, { recursive: true });
       fs.symlinkSync(process.execPath, path.join(binDir, 'node'));
       const marker = path.join(home, 'browser-started');
-      const fake = makeFakeBrowser(home, 'fake-browser', `touch "${marker}"\nsleep 1`);
+      const fake = makeFakeBrowser(home, 'fake-browser', `touch "${marker}"`);
 
       const res = await run(SCRIPT_PATH, [], {
-        timeoutMs: 10000,
-        env: { HOME: home, PATH: '/usr/bin:/bin', SSH_MOUNTER_BROWSER: fake }
+        timeoutMs: 15000,
+        env: baseEnv(home, { PATH: '/usr/bin:/bin', SSH_MOUNTER_BROWSER: fake })
       });
       assert.equal(res.code, 0, res.stderr);
-      assert.equal(fs.existsSync(marker), true);
+      assert.equal(await waitForFile(marker), true);
     } finally {
+      await quitServer(home);
       cleanup();
     }
   });
@@ -93,7 +119,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
         env: { HOME: home, PATH: toolDir }
       });
       assert.equal(res.code, 0, res.stderr);
-      assert.equal(fs.existsSync(path.join(home, '.cache/ssh-mounter/start.html')), false);
+      assert.equal(fs.existsSync(endpointFile(home)), false);
     } finally {
       cleanup();
     }
@@ -116,119 +142,50 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
     }
   });
 
-  it('beendet Browser und Server bei SIGINT innerhalb von 3 Sekunden (Test 2)', async () => {
+  it('der Server beendet sich ohne verbundenes Fenster nach der Startfrist von selbst (Test 2)', async () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const marker = path.join(home, 'browser-started');
-      const fake = makeFakeBrowser(home, 'fake-browser', `
-        touch "${marker}"
-        exec sleep 30
-      `);
-
-      const child = spawn(SCRIPT_PATH, [], {
-        env: { ...process.env, HOME: home, SSH_MOUNTER_BROWSER: fake }
-      });
-
+      const fake = makeFakeBrowser(home, 'fake-browser', 'exit 0');
+      const res = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env: baseEnv(home, { SSH_MOUNTER_BROWSER: fake }) });
+      assert.equal(res.code, 0, res.stderr);
       const deadline = Date.now() + 5000;
-      while (!fs.existsSync(marker) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      assert.equal(fs.existsSync(marker), true);
+      while (fs.existsSync(endpointFile(home)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(fs.existsSync(endpointFile(home)), false);
+    } finally {
+      await quitServer(home);
+      cleanup();
+    }
+  });
 
+  it('ein zweiter Start nutzt den laufenden Server und startet keinen zweiten (Test 3)', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const fake = makeFakeBrowser(home, 'fake-browser', 'exit 0');
+      const env = baseEnv(home, { SSH_MOUNTER_BROWSER: fake, SSM_STARTUP_MS: '30000' });
+      assert.equal((await run(SCRIPT_PATH, [], { timeoutMs: 15000, env })).code, 0);
+      const pid1 = JSON.parse(fs.readFileSync(endpointFile(home), 'utf8')).pid;
       const t0 = Date.now();
-      child.kill('SIGINT');
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('SIGINT timeout')), 3000);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-      assert.ok(Date.now() - t0 < 3000);
+      const second = await run(SCRIPT_PATH, [], { timeoutMs: 15000, env });
+      assert.equal(second.code, 0, second.stderr);
+      assert.ok(Date.now() - t0 < 3000, 'Zweitstart dauerte zu lange');
+      assert.equal(JSON.parse(fs.readFileSync(endpointFile(home), 'utf8')).pid, pid1);
     } finally {
+      await quitServer(home);
       cleanup();
     }
   });
 
-  it('beendet Browser sofort, wenn Server vorzeitig stirbt (Test 2b)', async () => {
-    const { home, cleanup } = makeTempHome();
-    try {
-      const marker = path.join(home, 'browser-started');
-      const fake = makeFakeBrowser(home, 'fake-browser', `
-        touch "${marker}"
-        exec sleep 30
-      `);
-
-      const child = spawn(SCRIPT_PATH, [], {
-        env: { ...process.env, HOME: home, SSH_MOUNTER_BROWSER: fake }
-      });
-
-      const lockPath = path.join(home, '.cache/ssh-mounter/lock');
-      const deadline = Date.now() + 5000;
-      while ((!fs.existsSync(marker) || !fs.existsSync(lockPath)) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      assert.equal(fs.existsSync(lockPath), true);
-      const serverPid = Number(fs.readFileSync(lockPath, 'utf8').trim());
-
-      process.kill(serverPid, 'SIGTERM');
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Early server exit timeout')), 3000);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    } finally {
-      cleanup();
-    }
-  });
-
-  it('meldet Zweitstart sofort mit Exit-Code 1 (Test 3 & 3b)', async () => {
-    const { home, cleanup } = makeTempHome();
-    try {
-      const marker = path.join(home, 'browser-started');
-      const fake = makeFakeBrowser(home, 'fake-browser', `
-        touch "${marker}"
-        exec sleep 10
-      `);
-
-      const first = spawn(SCRIPT_PATH, [], {
-        env: { ...process.env, HOME: home, SSH_MOUNTER_BROWSER: fake }
-      });
-
-      const deadline = Date.now() + 5000;
-      while (!fs.existsSync(marker) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      assert.equal(fs.existsSync(marker), true);
-
-      const t0 = Date.now();
-      const second = await run(SCRIPT_PATH, [], {
-        timeoutMs: 3000,
-        env: { HOME: home, SSH_MOUNTER_BROWSER: fake }
-      });
-      const elapsed = Date.now() - t0;
-      assert.equal(second.code, 1);
-      assert.ok(second.stderr.includes('ssh-mounter läuft bereits.'));
-      assert.ok(elapsed < 2000, `Zweitstart dauerte ${elapsed} ms`);
-
-      first.kill('SIGTERM');
-      await new Promise((r) => first.once('exit', r));
-    } finally {
-      cleanup();
-    }
-  });
-
-  it('bricht bei fehlendem gesetzten Browser ohne Fallback ab (Test 4)', async () => {
+  it('meldet einen fehlenden Browser mit Exit-Code 1 (Test 4)', async () => {
     const { home, cleanup } = makeTempHome();
     try {
       const res = await run(SCRIPT_PATH, [], {
-        timeoutMs: 5000,
-        env: { HOME: home, SSH_MOUNTER_BROWSER: 'browser-gibt-es-nicht-xyz' }
+        timeoutMs: 15000,
+        env: baseEnv(home, { SSH_MOUNTER_BROWSER: 'browser-gibt-es-nicht-xyz' })
       });
       assert.equal(res.code, 1);
+      assert.match(res.stderr, /Kein unterstützter Browser gefunden/);
     } finally {
+      await quitServer(home);
       cleanup();
     }
   });
@@ -271,7 +228,7 @@ describe('bin/ssh-mounter & bin/install-desktop', () => {
   });
 });
 
-// Nachgebautes Projekt: echtes Startskript, Server-Attrappe (beendet sich sofort) und npm-Attrappe.
+// Nachgebautes Projekt: echtes Startskript, Attrappe von server/client.js (protokolliert nur) und npm-Attrappe.
 // `npmExit`: Exit-Code der npm-Attrappe; bei 0 schreibt sie wie vite ein frisches ui/dist/index.html.
 function makeFakeProject(home, { npmExit = 0 } = {}) {
   const proj = path.join(home, 'proj');
@@ -279,7 +236,10 @@ function makeFakeProject(home, { npmExit = 0 } = {}) {
   fs.copyFileSync(SCRIPT_PATH, path.join(proj, 'bin/ssh-mounter'));
   fs.chmodSync(path.join(proj, 'bin/ssh-mounter'), 0o755);
   const log = path.join(home, 'log.txt');
-  fs.writeFileSync(path.join(proj, 'server/index.js'), `require('fs').appendFileSync(${JSON.stringify(log)}, 'server\\n');\n`);
+  fs.writeFileSync(
+    path.join(proj, 'server/client.js'),
+    `require('fs').appendFileSync(${JSON.stringify(log)}, 'client ' + process.argv.slice(2).join(' ') + '\\n');\n`
+  );
   fs.writeFileSync(path.join(proj, 'package.json'), '{"type":"commonjs"}\n');
   fs.writeFileSync(path.join(proj, 'ui/index.html'), '<!doctype html>\n');
   fs.writeFileSync(path.join(proj, 'ui/src/App.svelte'), '<p>x</p>\n');
@@ -294,7 +254,7 @@ function makeFakeProject(home, { npmExit = 0 } = {}) {
   const browser = makeFakeBrowser(home, 'fake-browser', 'exit 0');
   const start = () => run(path.join(proj, 'bin/ssh-mounter'), [], {
     timeoutMs: 10000,
-    env: { HOME: home, PATH: `${tools}:/usr/bin:/bin`, SSH_MOUNTER_BROWSER: browser }
+    env: { HOME: home, PATH: `${tools}:/usr/bin:/bin`, SSH_MOUNTER_BROWSER: browser, SSM_NO_DBUS: '1' }
   });
   const readLog = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
   return { proj, start, readLog };
@@ -314,7 +274,7 @@ describe('bin/ssh-mounter baut eine veraltete Oberfläche neu (#12)', () => {
       fs.rmSync(path.join(proj, 'ui/dist'), { recursive: true });
       const res = await start();
       assert.equal(res.code, 0, res.stderr);
-      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'server']);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'client ensure', 'client window']);
     } finally {
       cleanup();
     }
@@ -329,7 +289,7 @@ describe('bin/ssh-mounter baut eine veraltete Oberfläche neu (#12)', () => {
       setAge(path.join(proj, 'ui/dist/index.html'), 300);
       const res = await start();
       assert.equal(res.code, 0, res.stderr);
-      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'server']);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'client ensure', 'client window']);
     } finally {
       cleanup();
     }
@@ -343,7 +303,7 @@ describe('bin/ssh-mounter baut eine veraltete Oberfläche neu (#12)', () => {
       for (const f of ['package.json', 'ui/index.html', 'ui/src/App.svelte', 'ui/src']) setAge(path.join(proj, f), 600);
       const res = await start();
       assert.equal(res.code, 0, res.stderr);
-      assert.deepEqual(readLog(), ['server']);
+      assert.deepEqual(readLog(), ['client ensure', 'client window']);
     } finally {
       cleanup();
     }
@@ -357,7 +317,7 @@ describe('bin/ssh-mounter baut eine veraltete Oberfläche neu (#12)', () => {
       setAge(path.join(proj, 'ui/dist/index.html'), 600);
       const res = await start();
       assert.equal(res.code, 0, res.stderr);
-      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'server']);
+      assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'client ensure', 'client window']);
       assert.match(res.stderr, /Neubau der Oberfläche fehlgeschlagen/);
     } finally {
       cleanup();
