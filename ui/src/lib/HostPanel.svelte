@@ -53,13 +53,14 @@
     <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
       <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
       {#if target.parent}
-        <!-- Eingehängter Ordner bzw. Freigabe: der Server führt zu seiner eigenen Ansicht. -->
-        <span class="title">
+        <!-- Eingehängter Ordner bzw. Freigabe: der Server führt zu seiner eigenen Ansicht.
+             Das span hält Knopf und Pfad zusammen (sonst trennt sie der Abstand der Flex-Überschrift). -->
+        <span>
           <button
             type="button"
             class="parent-link"
             title={`Zum Server ${target.parent.label}`}
-            onclick={() => onSelect?.({ alias: target.parent.alias, path: undefined, server: target.server })}
+            onclick={() => onSelect?.({ alias: target.parent.alias, server: target.server })}
           >{target.parent.label}</button>: {target.subPath}
         </span>
       {:else}

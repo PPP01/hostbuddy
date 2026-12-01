@@ -37,20 +37,23 @@ export function createHostActions(
     return Boolean(host) && !failureApplies(host, st);
   }
 
-  // Fehler, den ein Ziel zeigt: ein Ordner nur den seines eigenen Pfads – »/« also nie den Host-Fehler, der
-  // steht im Kopf des Panels –, ein Eintrag seinen eigenen, außer einem veralteten Aushänge-Fehler.
-  // panelHead: das Ziel ist der Kopf der rechten Ansicht (auch die Ordneransicht) und zeigt wie der Host-Kopf
-  // jeden Fehler seines Servers – sonst ginge z. B. ein fehlgeschlagener Ordner-Mount dort verloren.
+  // Zeigt das Ziel den ganzen Zustand seines Servers? Ja für einen Eintrag (Host-Kopf) und für den Kopf der
+  // rechten Ansicht (panelHead, auch die Ordneransicht) – sonst ginge dort z. B. ein fehlgeschlagener
+  // Ordner-Mount verloren. Ordnerzeilen darunter zeigen nur ihren eigenen Pfad.
+  const isHead = (target, panelHead) => target.path === undefined || panelHead;
+
+  // Fehler, den ein Ziel zeigt: ein Kopf jeden außer einem veralteten Aushänge-Fehler, ein Ordner nur den
+  // seines eigenen Pfads – »/« also nie den Host-Fehler, der steht im Kopf des Panels.
   function visibleError(target, { panelHead = false } = {}) {
     const st = stateFor(target.alias);
     if (st.error === '') return null;
-    const applies = target.path === undefined || panelHead ? !isStale(target.alias, st) : folderErrorApplies(target.path, st);
+    const applies = isHead(target, panelHead) ? !isStale(target.alias, st) : folderErrorApplies(target.path, st);
     return applies ? { text: st.error, code: st.errorCode } : null;
   }
 
-  // Hinweis, den ein Ziel zeigt: er gehört dem Kopf (Host-Kopf oder panelHead), nicht den Ordnerzeilen darunter.
+  // Hinweis, den ein Ziel zeigt: er gehört dem Kopf, nicht den Ordnerzeilen darunter.
   function visibleNote(target, { panelHead = false } = {}) {
-    return target.path === undefined || panelHead ? stateFor(target.alias).note : '';
+    return isHead(target, panelHead) ? stateFor(target.alias).note : '';
   }
 
   // Verwirft veraltete Aushänge-Fehler endgültig, damit sie nicht wieder auftauchen, wenn der Mount zurückkommt.
