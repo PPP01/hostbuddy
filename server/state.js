@@ -187,6 +187,17 @@ export function resolveMountTarget(state, entry, home) {
   return abs === null ? undefined : { path: abs, shared: found.shared };
 }
 
+/** Eigene SMB-Ziele für createSmb (linkTargets): Map »host/share« (klein) → absoluter Linkpfad. */
+export function smbLinkTargets(state, home) {
+  const out = new Map();
+  for (const t of normalizeTargets(state.targets)) {
+    if (t.kind !== 'smb') continue;
+    const abs = expandTarget(t.target, home);
+    if (abs !== null) out.set(`${t.host.toLowerCase()}/${t.share.toLowerCase()}`, abs);
+  }
+  return out;
+}
+
 export function normalizePinned(raw) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();

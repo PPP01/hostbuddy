@@ -48,7 +48,8 @@ import {
   normalizeTargets,
   setTarget,
   findTarget,
-  resolveMountTarget
+  resolveMountTarget,
+  smbLinkTargets
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -1446,5 +1447,13 @@ describe('targets (eigene Mount-Ziele)', () => {
     s = setTarget(s, share, '~/f');
     assert.deepEqual(pruneState(s, ['b']).targets.map((t) => t.target), ['~/b', '~/f']);
     assert.deepEqual(removeSmbServer(s, 'nas').targets.map((t) => t.target), ['~/x', '~/b']);
+  });
+});
+
+describe('smbLinkTargets', () => {
+  it('liefert nur SMB-Ziele als Map »host/share« (klein) → absoluter Pfad', () => {
+    let s = setTarget(emptyState(), { kind: 'smb', host: 'NAS', share: 'Filme' }, '~/p/filme');
+    s = setTarget(s, { kind: 'ssh', alias: 'a' }, '~/p/a');
+    assert.deepEqual([...smbLinkTargets(s, '/home/u')], [['nas/filme', '/home/u/p/filme']]);
   });
 });

@@ -120,6 +120,21 @@ describe('classifyError', () => {
 });
 
 describe('runAutomount', () => {
+  it('hängt einen dauerhaften Eintrag mit eigenem Ziel dort ein (#9)', async () => {
+    const env = makeEnv({
+      state: {
+        persistent: [{ kind: 'ssh', alias: 'alpha', path: '/opt/app' }],
+        targets: [{ kind: 'ssh', alias: 'alpha', path: '/opt/app', target: '~/projekte/app', shared: true }],
+        passwords: [],
+        smb: []
+      }
+    });
+    env.deps.home = '/home/u';
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(env.mountCalls, [{ alias: 'alpha', opts: { path: '/opt/app', target: { path: '/home/u/projekte/app', shared: true } } }]);
+  });
+
   it('überspringt eingehängte, hängt fehlende ein, Exit 0', async () => {
     const env = makeEnv({
       state: { persistent: [{ kind: 'ssh', alias: 'alpha' }, { kind: 'ssh', alias: 'passwort' }], passwords: [], smb: [] },

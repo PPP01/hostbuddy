@@ -123,6 +123,8 @@ function makeHarness(overrides = {}) {
     uiDir,
     onClientConnected: (client) => { events.connected += 1; events.log.push(`+${client}`); },
     onClientDisconnected: (client) => { events.disconnected += 1; events.log.push(`-${client}`); },
+    home,
+    mountsBase: path.join(home, 'mnt'),
     ...overrides.deps
   };
 
@@ -2688,6 +2690,110 @@ describe('Tray-Schnittstelle', () => {
       acW.abort();
       await new Promise((r) => setTimeout(r, 30));
       assert.deepEqual(h.events.log, ['+window', '+tray', '-tray', '-window']);
+    } finally {
+      await h.stop();
+    }
+  });
+});
+
+describe('Eigene Mount-Ziele (#9)', () => {
+  const NAS = { host: 'nas.local', user: '', domain: '' };
+  const folder = { kind: 'ssh', alias: 'docker1', path: '/opt/app' };
+
+  async function setup(overrides = {}) {
+    const h = makeHarness({ initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [], smb: [NAS] }, ...overrides });
+    const baseUrl = await h.start();
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body) =>
+      fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-SSM': '1' },
+        body: JSON.stringify(body)
+      });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    return { h, post, get };
+  }
+
+  it('setzt ein Ziel, liefert es in GET /api/hosts und entfernt es mit null oder leer', async () => {
+    const { h, post, get } = await setup();
+    try {
+      let res = await post('/api/targets', { entry: folder, target: '~/projekte/app', shared: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().targets, [{ ...folder, target: '~/projekte/app' }]);
+      assert.deepEqual((await (await get('/api/hosts')).json()).targets, [{ ...folder, target: '~/projekte/app' }]);
+
+      res = await post('/api/targets', { entry: folder, target: `${h.home}/projekte/app2`, shared: true });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().targets, [{ ...folder, target: '~/projekte/app2', shared: true }]);
+
+      res = await post('/api/targets', { entry: folder, target: null, shared: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().targets, []);
+
+      await post('/api/targets', { entry: folder, target: '~/x', shared: false });
+      res = await post('/api/targets', { entry: folder, target: '', shared: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().targets, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Review Focus 4: lehnt Änderungen bei eingehängtem Eintrag mit 409 ab', async () => {
+    const { h, post } = await setup({ mounted: [{ alias: 'docker1', remotePath: '/opt/app', mountpoint: '/m/x', partial: true }] });
+    try {
+      const res = await post('/api/targets', { entry: folder, target: '~/projekte/app', shared: false });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Zum Ändern des Ziels erst aushängen.', code: 'MOUNTED' });
+      assert.equal(h.getState().targets, undefined);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('meldet ungültige Ziele, Konflikte und den Haken bei SMB mit 400', async () => {
+    const { h, post } = await setup();
+    try {
+      let res = await post('/api/targets', { entry: folder, target: '/etc/x', shared: false });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error, 'Das Ziel muss im Home-Verzeichnis liegen.');
+
+      res = await post('/api/targets', { entry: folder, target: '~/mnt/x', shared: false });
+      assert.equal(res.status, 400);
+
+      await post('/api/targets', { entry: folder, target: '~/p', shared: false });
+      res = await post('/api/targets', { entry: { kind: 'ssh', alias: 'docker1' }, target: '~/p/', shared: false });
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { error: 'Ziel ist schon vergeben an docker1: /opt/app.', code: 'CONFLICT' });
+
+      res = await post('/api/targets', { entry: { kind: 'smb', host: 'nas.local', share: 'F' }, target: '~/f', shared: true });
+      assert.equal(res.status, 400);
+
+      res = await post('/api/targets', { entry: { kind: 'ssh' }, target: '~/y', shared: false });
+      assert.equal(res.status, 400);
+      res = await post('/api/targets', { entry: folder, target: 42, shared: false });
+      assert.equal(res.status, 400);
+      res = await post('/api/targets', { entry: folder, target: '~/y' });
+      assert.equal(res.status, 400);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('übergibt beim Einhängen das aufgelöste Ziel, ohne Ziel keines', async () => {
+    const { h, post } = await setup();
+    try {
+      await post('/api/targets', { entry: folder, target: '~/projekte/app', shared: true });
+      let res = await post('/api/mount', { alias: 'docker1', path: '/opt/app' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.mountCalls.at(-1), {
+        mount: 'docker1',
+        path: '/opt/app',
+        target: { path: path.join(h.home, 'projekte/app'), shared: true }
+      });
+      res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+      assert.equal(h.mountCalls.at(-1), 'docker1');
     } finally {
       await h.stop();
     }

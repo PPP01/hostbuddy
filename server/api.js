@@ -34,8 +34,11 @@ import {
   setPasswordFlag,
   hasPasswordFlag,
   normalizeFavorites,
-  normalizePinned
+  normalizePinned,
+  setTarget,
+  resolveMountTarget
 } from './state.js';
+import { validateTarget } from './targets.js';
 import { buildTrayMenu } from './trayMenu.js';
 import { buildSmbView, buildSmbHosts, findShare, isValidPassword, isValidCredField } from './smb.js';
 
@@ -124,7 +127,7 @@ function mapConfigErrorStatus(code) {
   return 409;
 }
 
-const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER', 'FAVORITES_STALE']);
+const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER', 'FAVORITES_STALE', 'CONFLICT']);
 
 function mapStateErrorStatus(code) {
   if (code === 'UNKNOWN_GROUP' || code === 'UNKNOWN_SERVER') return 404;
@@ -164,7 +167,10 @@ export function createApp(deps) {
       throw new Error('Fenster öffnen wird nicht unterstützt.');
     },
     hasWindow = () => false,
-    quit = () => {}
+    quit = () => {},
+    // Für eigene Mount-Ziele (#9): Home zum Auflösen von »~«, mountsBase (~/mnt) als verbotener Bereich.
+    home,
+    mountsBase
   } = deps;
   // Die Adapter in kinds.js erwarten die Backends als ein Objekt.
   const backends = { mounts, smb };
@@ -361,7 +367,7 @@ export function createApp(deps) {
 
     let mount;
     try {
-      mount = await adapter.mount(target, canonical, creds, backends);
+      mount = await adapter.mount(target, canonical, creds, backends, resolveMountTarget(stateStore.load(), canonical, home));
     } catch (err) {
       sendAuthError(res, err, creds.source);
       return;
@@ -474,7 +480,7 @@ export function createApp(deps) {
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
       const { state, complete, view } = loadView();
-      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], complete, codeOpened: workspace.hasOpened() });
+      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets: state.targets ?? [], complete, codeOpened: workspace.hasOpened() });
     }],
 
     ['GET /api/tray', async (_req, res) => {
@@ -685,6 +691,39 @@ export function createApp(deps) {
         return sync?.note ? { note: sync.note } : {};
       };
       await mutateEntry(res, entry, (s, resolved) => setPersistent(s, resolved, body.persistent), finish);
+    }],
+
+    ['POST /api/targets', async (_req, res, body) => {
+      // Eigenes Mount-Ziel (#9) setzen oder entfernen (target null oder leer); nur solange nicht eingehängt.
+      const entry = normalizeEntry(body.entry);
+      const targetOk = body.target === null || typeof body.target === 'string';
+      if (!entry || !targetOk || typeof body.shared !== 'boolean') {
+        sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
+        return;
+      }
+      const adapter = MOUNT_KINDS[entry.kind];
+      let data;
+      if (adapter.needsCompleteConfig) {
+        data = requireComplete(res);
+        if (!data) return;
+      }
+      const target = requireTarget(res, entry, data);
+      if (!target) return;
+      const resolved = adapter.targetEntry(target, entry);
+      if (adapter.isMounted(target, resolved, backends)) {
+        sendJson(res, 409, { error: 'Zum Ändern des Ziels erst aushängen.', code: 'MOUNTED' });
+        return;
+      }
+      let stored = null;
+      if (body.target !== null && body.target !== '') {
+        const checked = validateTarget(body.target, { home, base: mountsBase });
+        if (!checked.ok) {
+          sendJson(res, 400, { error: checked.message, code: 'INVALID' });
+          return;
+        }
+        stored = checked.stored;
+      }
+      await mutateStateLocal(res, (s) => setTarget(s, resolved, stored, { shared: body.shared }));
     }],
 
     ['POST /api/favorites/order', async (_req, res, body) => {

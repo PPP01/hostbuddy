@@ -8,7 +8,7 @@ import { MOUNT_KINDS } from './kinds.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { parseSshConfig } from './sshconfig.js';
-import { entryKey, loadState } from './state.js';
+import { entryKey, loadState, resolveMountTarget, smbLinkTargets } from './state.js';
 import { APP_ID, APP_NAME, statePath as appStatePath } from './appId.js';
 
 const PERMANENT_CODES = new Set(['INVALID', 'INVALID_ALIAS', 'UNKNOWN_HOST', 'UNKNOWN_SERVER', 'AUTH_FAILED', 'NOT_INSTALLED', 'HOSTKEY_UNKNOWN']);
@@ -115,7 +115,7 @@ export async function runAutomount(deps) {
         const creds = await adapter.resolveCreds(target, {}, state, secrets);
         password = creds.password;
         usedKeyringPassword = creds.source === 'keyring';
-        await adapter.mount(target, canonical, creds, backends);
+        await adapter.mount(target, canonical, creds, backends, resolveMountTarget(state, canonical, deps.home));
         outcome = 'mounted';
       }
       results.push({ key, label, status: outcome });
@@ -148,8 +148,10 @@ export async function main() {
   const sshConfigPath = path.join(home, '.ssh', 'config');
   const runtimeDir = process.env.XDG_RUNTIME_DIR;
 
-  const { mounts, smb } = createBackends({ home });
+  // Eigene SMB-Ziele (#9) aus dem Zustand, damit Links an Zielen statt unter ~/mnt entstehen.
+  const { mounts, smb } = createBackends({ home, linkTargets: () => smbLinkTargets(loadState(statePath), home) });
   const deps = {
+    home,
     loadState: () => loadState(statePath),
     loadHosts: () => parseSshConfig(sshConfigPath, { home }),
     mounts,

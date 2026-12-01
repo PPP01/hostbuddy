@@ -30,10 +30,12 @@ const ssh = {
   resolveCreds: (host, body, state, secrets) => resolveStoredPassword('ssh', host.alias, body, state, secrets),
   /** Nach einer Anmeldung gibt es bei SSH außer dem Passwort nichts zu merken. */
   loginUpdate: () => null,
-  mount(host, entry, creds, { mounts }) {
+  /** mountTarget: eigenes Ziel ({ path, shared }) oder undefined (#9). */
+  mount(host, entry, creds, { mounts }, mountTarget) {
     const opts = {
       ...(creds.password !== undefined ? { password: creds.password } : {}),
-      ...(entry.path ? { path: entry.path } : {})
+      ...(entry.path ? { path: entry.path } : {}),
+      ...(mountTarget ? { target: mountTarget } : {})
     };
     return mounts.mount(host.alias, Object.keys(opts).length > 0 ? opts : undefined);
   },
