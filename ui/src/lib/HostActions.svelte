@@ -15,9 +15,19 @@
   );
   // »Erneut versuchen« und »Trotzdem lösen« treffen den Ordner, dessen Aushängen fehlschlug, sonst den Host.
   const retryOpts = $derived(st.failedPath ? { path: st.failedPath } : {});
+
+  let root = $state();
+
+  // Der ✕-Knopf verschwindet mit der Meldung; der Fokus geht an den Knopf davor (letzter aktiver der
+  // Aktionsleiste), statt auf die Seite zurückzufallen.
+  function dismiss() {
+    const buttons = root?.querySelectorAll('.action-bar button:not(:disabled)') ?? [];
+    actions.dismiss(target.alias);
+    buttons[buttons.length - 1]?.focus();
+  }
 </script>
 
-<div class="host-actions">
+<div class="host-actions" bind:this={root}>
   <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
 
   <!-- Der Hinweis gehört dem Kopf, nicht den Ordnerzeilen darunter. -->
@@ -27,7 +37,17 @@
 
   {#if error}
     <div class="error-box" role="alert">
-      <span title={error.text}>{errorText}</span>
+      <div class="error-head">
+        <span title={error.text}>{errorText}</span>
+        <!-- Schließt die Meldung für den ganzen Server: auch das »!« in der Serverliste verschwindet. -->
+        <button
+          type="button"
+          class="dismiss"
+          aria-label="Fehlermeldung schließen"
+          title="Fehlermeldung schließen"
+          onclick={dismiss}>✕</button
+        >
+      </div>
       {#if st.failedAction}
         <div class="retry">
           <button type="button" class="btn" disabled={st.busy} onclick={() => actions.run(target.alias, 'unmount', retryOpts)}>
@@ -66,6 +86,37 @@
     background: var(--err-bg);
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
+  }
+
+  .error-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .error-head span {
+    flex: 1;
+  }
+
+  .dismiss {
+    flex: none;
+    padding: 0 0.2rem;
+    border: none;
+    border-radius: 3px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+
+  .dismiss:hover {
+    background: color-mix(in srgb, currentColor 15%, transparent);
+  }
+
+  .dismiss:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 
   .retry {
