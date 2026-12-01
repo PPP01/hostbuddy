@@ -14,7 +14,7 @@ function makeApi() {
     calls,
     smbUnmount: (host, share, opts) => { calls.push({ fn: 'smbUnmount', host, share, opts }); return Promise.resolve({}); },
     smbMount: (host, share, creds) => { calls.push({ fn: 'smbMount', host, share, creds }); return Promise.resolve({}); },
-    setPinned: (entry, pinned) => { calls.push({ fn: 'setPinned', entry, pinned }); return Promise.resolve({}); },
+    setFavoriteLevel: (entry, level) => { calls.push({ fn: 'setFavoriteLevel', entry, level }); return Promise.resolve({}); },
     setPersistent: (entry, persistent) => { calls.push({ fn: 'setPersistent', entry, persistent }); return Promise.resolve(api.persistRes ?? { ok: true }); },
     smbOpen: (host, share, opts) => { calls.push({ fn: 'smbOpen', host, share, opts }); return Promise.resolve({}); },
     mount: (alias, creds) => { calls.push({ fn: 'mount', alias, creds }); return Promise.resolve({}); },
@@ -42,18 +42,24 @@ describe('createHostActions', () => {
     assert.deepEqual(api.calls[1].opts, { lazy: true });
   });
 
-  it('pin-Aktion setzt Favoriten für SSH und SMB über setPinned und lädt neu', async () => {
+  it('favorite ruft setFavoriteLevel mit Eintrag und Stufe und lädt neu', async () => {
     const api = makeApi();
     let refreshed = 0;
     const ha = createHostActions(api, async () => { refreshed++; });
+    const fhem = { alias: 'fhem', mounted: false, favorites: [], pinnedPaths: [], mounts: [] };
+    const nasServer = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', pinned: true };
 
-    await ha.run('nas/Filme', 'pin', { pinned: true });
-    await ha.run('web1', 'pin', { pinned: false });
+    await ha.runAt(mountTarget(fhem, '/a'), 'favorite', { level: 1 });
+    await ha.runAt(mountTarget(nasServer), 'favorite', { level: 0 });
+    await ha.run('nas/Filme', 'favorite', { level: 2 });
+    await ha.run('web1', 'favorite', { level: 1 });
     assert.deepEqual(api.calls, [
-      { fn: 'setPinned', entry: { kind: 'smb', host: 'nas', share: 'Filme' }, pinned: true },
-      { fn: 'setPinned', entry: { kind: 'ssh', alias: 'web1' }, pinned: false }
+      { fn: 'setFavoriteLevel', entry: { kind: 'ssh', alias: 'fhem', path: '/a' }, level: 1 },
+      { fn: 'setFavoriteLevel', entry: { kind: 'smb', host: 'nas' }, level: 0 },
+      { fn: 'setFavoriteLevel', entry: { kind: 'smb', host: 'nas', share: 'Filme' }, level: 2 },
+      { fn: 'setFavoriteLevel', entry: { kind: 'ssh', alias: 'web1' }, level: 1 }
     ]);
-    assert.equal(refreshed, 2);
+    assert.equal(refreshed, 4);
   });
 
   it('password-Aktion ruft onLogin mit mode store und macht keinen API-Aufruf', async () => {
@@ -275,15 +281,15 @@ describe('createHostActions mit path (Teilmounts)', () => {
 
   it('runAt führt die Aktion am Target aus: Alias plus roher Pfad', async () => {
     const api = makePathApi();
-    api.setFavorite = (alias, path, favorite) => { api.calls.push({ fn: 'setFavorite', alias, path, favorite }); return Promise.resolve({}); };
+    api.setFavoriteLevel = (entry, level) => { api.calls.push({ fn: 'setFavoriteLevel', entry, level }); return Promise.resolve({}); };
     api.smbMount = (host, share) => { api.calls.push({ fn: 'smbMount', host, share }); return Promise.resolve({}); };
     const ha = createHostActions(api, () => Promise.resolve());
-    const fhem = { alias: 'fhem', mounted: true, favorites: ['/'], mounts: [] };
+    const fhem = { alias: 'fhem', mounted: true, favorites: ['/opt/fhem'], mounts: [] };
     await ha.runAt(mountTarget(fhem, '/opt/fhem'), 'mount');
     await ha.runAt(mountTarget(fhem), 'unmount');
     await ha.runAt(mountTarget(fhem, '/'), 'unmount');
     await ha.runAt(mountTarget(fhem, '/'), 'remote');
-    await ha.runAt(mountTarget(fhem, '/'), 'favorite', { favorite: false });
+    await ha.runAt(mountTarget(fhem, '/opt/fhem'), 'favorite', { level: 0 });
     await ha.runAt(mountTarget(fhem, '/opt/fhem'), 'persist', { persistent: false, mounted: false });
     await ha.runAt(mountTarget({ kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false }), 'mount');
     assert.deepEqual(api.calls, [
@@ -291,7 +297,7 @@ describe('createHostActions mit path (Teilmounts)', () => {
       { fn: 'unmount', alias: 'fhem', lazy: false, path: undefined },
       { fn: 'unmount', alias: 'fhem', lazy: false, path: undefined },
       { fn: 'open', alias: 'fhem', kind: 'remote', opts: { path: '/', mode: undefined } },
-      { fn: 'setFavorite', alias: 'fhem', path: '/', favorite: false },
+      { fn: 'setFavoriteLevel', entry: { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, level: 0 },
       { fn: 'setPersistent', entry: { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }, persistent: false },
       { fn: 'smbMount', host: 'nas', share: 'Filme' }
     ]);
@@ -299,33 +305,33 @@ describe('createHostActions mit path (Teilmounts)', () => {
 
   it('menuFor: Kontextmenü eines Ziels, jede Aktion läuft über runAt', async () => {
     const api = makePathApi();
-    api.setFavorite = (alias, path, favorite) => { api.calls.push({ fn: 'setFavorite', alias, path, favorite }); return Promise.resolve({}); };
+    api.setFavoriteLevel = (entry, level) => { api.calls.push({ fn: 'setFavoriteLevel', entry, level }); return Promise.resolve({}); };
     const ha = createHostActions(api, () => Promise.resolve());
     const fhem = { alias: 'fhem', mounted: false, favorites: ['/srv'], mounts: [], persistentPaths: [] };
     const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
     const items = ha.menuFor(mountTarget(fhem, '/srv'), extra);
     assert.deepEqual(items.map((i) => i.label), [
-      'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
+      'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
     ]);
     await items[2].onSelect();
     await items[3].onSelect();
     assert.deepEqual(api.calls, [
       { fn: 'mount', alias: 'fhem', creds: undefined, path: '/srv' },
-      { fn: 'setFavorite', alias: 'fhem', path: '/srv', favorite: false }
+      { fn: 'setFavoriteLevel', entry: { kind: 'ssh', alias: 'fhem', path: '/srv' }, level: 0 }
     ]);
     assert.deepEqual(ha.menuFor(mountTarget(fhem)).map((i) => i.label), [
-      'Remote', 'Terminal', 'Einhängen', 'Passwort…', '★ Als Favorit setzen', '⚓ Dauerhaft einhängen'
+      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen'
     ]);
   });
 
-  it('menuFor sperrt bei unvollständiger SSH-Konfiguration nur Stern und Anker von SSH-Zielen', () => {
+  it('menuFor sperrt bei unvollständiger SSH-Konfiguration nur Stern, Pin und Anker von SSH-Zielen', () => {
     let complete = false;
     const ha = createHostActions(makePathApi(), () => Promise.resolve(), { isConfigComplete: () => complete });
     const fhem = { alias: 'fhem', mounted: false, favorites: [], mounts: [], persistentPaths: [] };
     const share = { kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false };
     const lockedLabels = (items) => items.filter((i) => i.disabled).map((i) => i.label);
-    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['★ Als Favorit setzen', '⚓ Dauerhaft einhängen']);
-    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['★ Als Favorit setzen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['Pinnen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen']);
     assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(share))), []);
     // Gelesen wird beim Öffnen des Menüs, nicht beim Anlegen der Aktionen.
     complete = true;

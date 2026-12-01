@@ -3,7 +3,7 @@ import { KIND, kindOf } from './mountTarget.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
 
-// Bei diesen Aktionen meint path »/« den ganzen Host; beim Öffnen und bei Favoriten ist »/« ein echter Ordner.
+// Bei diesen Aktionen meint path »/« den ganzen Host; beim Öffnen ist »/« ein echter Ordner.
 const WHOLE_HOST_ACTIONS = new Set(['mount', 'unmount', 'lazyUnmount', 'persist']);
 
 const withPath = (path, opts = {}) => (path ? { ...opts, path } : opts);
@@ -92,7 +92,7 @@ export function createHostActions(
   }
 
   function call(alias, action, opts) {
-    if (action === 'pin') return api.setPinned(entryFromAlias(alias), opts.pinned);
+    if (action === 'favorite') return api.setFavoriteLevel(entryFromAlias(alias, opts.path), opts.level);
     if (action === 'persist') return api.setPersistent(entryFromAlias(alias, opts.path), opts.persistent);
     const smb = parseSmbAlias(alias);
     if (smb) return callSmb(smb, action, opts);
@@ -103,8 +103,6 @@ export function createHostActions(
         return api.unmount(alias, false, opts.path);
       case 'lazyUnmount':
         return api.unmount(alias, true, opts.path);
-      case 'favorite':
-        return api.setFavorite(alias, opts.path, opts.favorite);
       case 'code':
       case 'files':
       case 'remote':

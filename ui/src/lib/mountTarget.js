@@ -25,7 +25,8 @@ export function kindOf(host) {
 const kindEntry = (entry) => Object.freeze(entry);
 
 // Alias des SMB-Servers einer Freigabe, wie ihn der Server in die Ansicht legt (buildSmbHosts).
-const smbServerAlias = (host) => `smb:${String(host).toLowerCase()}`;
+export const SMB_SERVER_PREFIX = 'smb:';
+export const smbServerAlias = (host) => `${SMB_SERVER_PREFIX}${String(host).toLowerCase()}`;
 
 // Eingehängte Teile (Ordner, Freigabe) heißen »server: /pfad«; der Server ist ihr parent.
 const mountLabel = (parent, subPath) => `${parent.label}: ${subPath}`;
@@ -33,9 +34,9 @@ const folderParent = (host) => ({ alias: host.alias, label: host.alias });
 const shareParent = (host) => ({ alias: smbServerAlias(host.host), label: host.host });
 const shareSubPath = (host) => `/${host.share}`;
 
-// Je Art: Aktionen zum Zustand, Favorit (Anheften) und Anker erlaubt, Icon, Anzeigename ohne Umgebung.
-// needsCompleteConfig: Stern und Anker ändern den Zustand über Routen, die bei unvollständig gelesener
-// SSH-Konfiguration ablehnen (/api/pinned, /api/persistent, /api/favorites für SSH).
+// Je Art: Aktionen zum Zustand, Stern (canFavorite), Pin (canPin) und Anker erlaubt, Icon, Anzeigename ohne Umgebung.
+// needsCompleteConfig: Stern, Pin und Anker ändern den Zustand über Routen, die bei unvollständig gelesener
+// SSH-Konfiguration ablehnen (/api/favorites, /api/persistent für SSH).
 // Optional, nur wo eine Art abweicht (Standard in mountTarget): server – Schlüssel der Server-Familie für die
 // verknüpfte Markierung (Standard: aliasKey des Alias); partial – nicht selbst, aber etwas darunter eingehängt
 // (Standard: nein); parent/subPath – Server und Pfad eines eingehängten Teils (Server-Knopf der Detailansicht).
@@ -43,6 +44,7 @@ export const KIND_TABLE = Object.freeze({
   [KIND.SSH]: kindEntry({
     actions: (t) =>
       t.mounted ? ['code', 'files', 'remote', 'terminal', 'unmount', 'password'] : ['remote', 'terminal', 'mount', 'password'],
+    canFavorite: false,
     canPin: true,
     canPersist: true,
     needsCompleteConfig: true,
@@ -52,7 +54,8 @@ export const KIND_TABLE = Object.freeze({
   }),
   [KIND.SSH_FOLDER]: kindEntry({
     actions: (t) => [...(t.mounted || t.covered ? ['code', 'files'] : []), 'remote', 'terminal', t.mounted ? 'unmount' : 'mount'],
-    canPin: false,
+    canFavorite: true,
+    canPin: true,
     canPersist: true,
     needsCompleteConfig: true,
     icon: null,
@@ -62,6 +65,7 @@ export const KIND_TABLE = Object.freeze({
   }),
   [KIND.SMB_SHARE]: kindEntry({
     actions: (t) => (t.mounted ? ['code', 'files', 'unmount'] : ['mount']),
+    canFavorite: true,
     canPin: true,
     canPersist: true,
     needsCompleteConfig: false,
@@ -73,7 +77,8 @@ export const KIND_TABLE = Object.freeze({
   }),
   [KIND.SMB_SERVER]: kindEntry({
     actions: () => ['password'],
-    canPin: false,
+    canFavorite: false,
+    canPin: true,
     canPersist: false,
     needsCompleteConfig: false,
     icon: 'smb',
@@ -83,10 +88,10 @@ export const KIND_TABLE = Object.freeze({
   })
 });
 
-// Ordner `path` eines SSH-Hosts: eigener Teilmount, abgedeckt (Ganz-Host oder Teilmount eines Vorfahren), Anker, Favorit.
-// »/« hat den Zustand des ganzen Hosts; nur sein Stern ist der Ordner-Favorit (Ruling 19).
+// Ordner `path` eines SSH-Hosts: eigener Teilmount, abgedeckt (Ganz-Host oder Teilmount eines Vorfahren), Anker, Stern, Pin.
+// »/« hat den Zustand des ganzen Hosts, ist aber selbst weder Favorit noch gepinnt (der Host trägt den Pin).
 function folderState(host, path) {
-  if (path === '/') return { ...ownState(host), favorite: isFavoritePath(host, path) };
+  if (path === '/') return { ...ownState(host), favorite: false, pinned: false };
   const mounts = host.mounts ?? [];
   const own = mounts.find((m) => m.path === path);
   return {
@@ -94,6 +99,7 @@ function folderState(host, path) {
     covered: Boolean(host.mounted) || mounts.some((m) => path.startsWith(`${m.path}/`)),
     persistent: (host.persistentPaths ?? []).includes(path),
     favorite: isFavoritePath(host, path),
+    pinned: (host.pinnedPaths ?? []).includes(path),
     mountLocation: own?.mountpoint
   };
 }
@@ -105,7 +111,8 @@ function ownState(host) {
     mounted,
     covered: mounted,
     persistent: Boolean(host.persistent),
-    favorite: Boolean(host.pinned),
+    favorite: Boolean(host.favorite),
+    pinned: Boolean(host.pinned),
     mountLocation: mounted ? (host.linkPath ?? host.mountpoint) : undefined
   };
 }
@@ -140,7 +147,9 @@ export function mountTarget(host, path) {
     server: entry.server?.(host) ?? aliasKey(host.alias),
     parent: entry.parent?.(host, folderPath),
     subPath: entry.subPath?.(host, folderPath),
-    canPin: entry.canPin,
+    // »/« meint den ganzen Host: Stern und Pin trägt dort der Host-Eintrag, nicht der Ordner.
+    canFavorite: entry.canFavorite && folderPath !== '/',
+    canPin: entry.canPin && folderPath !== '/',
     canPersist: entry.canPersist,
     needsCompleteConfig: entry.needsCompleteConfig
   };

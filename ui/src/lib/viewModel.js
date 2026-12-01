@@ -1,6 +1,6 @@
 // Reine Ansichtslogik ohne Svelte und Runes (lädt auch unter node --test).
 
-import { KIND, aliasKey, endpointLabel, isFavoritePath, kindOf, mountTarget, targetLabel } from './mountTarget.js';
+import { KIND, SMB_SERVER_PREFIX, aliasKey, endpointLabel, isFavoritePath, kindOf, mountTarget, smbServerAlias, targetLabel } from './mountTarget.js';
 
 export { aliasKey, endpointLabel, isFavoritePath };
 
@@ -58,11 +58,17 @@ function actionMenuItems(keys, run) {
   return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
 }
 
-// Stern eines Ziels als [Aktion, Optionen]: ein Ordner (Baum, Ordner-Favorit, Teilmount in »Eingehängt«)
-// schaltet seinen Ordner-Favoriten, ein Eintrag heftet sich an (`pin`); ohne Stern null.
-export function favoriteAction(target) {
-  if (target.kind === KIND.SSH_FOLDER) return ['favorite', { favorite: !target.favorite }];
-  return target.canPin ? ['pin', { pinned: !target.favorite }] : null;
+// Stufen eines Favoriten: 0 keiner, 1 gepinnt (zugleich Favorit), 2 Favorit ohne Pin.
+// Stern eines Ziels als [Aktion, Optionen]: schaltet zwischen Stufe 0 und 2; ohne Stern null.
+export function starAction(target) {
+  return target.canFavorite ? ['favorite', { level: target.favorite ? 0 : 2 }] : null;
+}
+
+// Pin eines Ziels als [Aktion, Optionen]: Stufe 1; wieder lösen bringt einen Favoriten auf 2, sonst auf 0.
+export function pinAction(target) {
+  if (!target.canPin) return null;
+  if (!target.pinned) return ['favorite', { level: 1 }];
+  return ['favorite', { level: target.favorite ? 2 : 0 }];
 }
 
 // Anker eines Ziels als [Aktion, Optionen]; ohne Anker null.
@@ -77,15 +83,21 @@ export function configLocked(target, disabled) {
   return Boolean(disabled) && target.needsCompleteConfig === true;
 }
 
-// Kontextmenü eines Ziels: seine Aktionen, der Stern und der Anker, danach `extra` (z. B. »Aus Verlauf
+// Kontextmenü eines Ziels: seine Aktionen, Stern, Pin und Anker, danach `extra` (z. B. »Aus Verlauf
 // entfernen«). `run(key, opts?)` führt die Aktion für das Ziel aus; `disabled` wie bei configLocked.
 export function targetMenuItems(target, run, { extra = [], disabled = false } = {}) {
   const lock = configLocked(target, disabled) ? { disabled: true } : {};
-  const fav = favoriteAction(target);
-  const star = fav && {
+  const starCall = starAction(target);
+  const star = starCall && {
     label: target.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen',
     ...lock,
-    onSelect: () => run(...fav)
+    onSelect: () => run(...starCall)
+  };
+  const pinCall = pinAction(target);
+  const pin = pinCall && {
+    label: target.pinned ? 'Nicht mehr pinnen' : 'Pinnen',
+    ...lock,
+    onSelect: () => run(...pinCall)
   };
   const persist = persistAction(target);
   const anchor = persist && {
@@ -93,7 +105,7 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
     ...lock,
     onSelect: () => run(...persist)
   };
-  return [...actionMenuItems(target.actions, run), star, anchor, ...extra].filter(Boolean);
+  return [...actionMenuItems(target.actions, run), star, pin, anchor, ...extra].filter(Boolean);
 }
 
 function mountedHosts(groups) {
@@ -243,8 +255,8 @@ export function smbShareHost(server, name, share) {
     mounted: Boolean(data?.mounted),
     mountpoint: data?.mountpoint,
     linkPath: data?.linkPath,
-    favorites: [],
-    pinned: (server.favorites ?? []).some((f) => f.toLowerCase() === key),
+    favorite: (server.favorites ?? []).some((f) => f.toLowerCase() === key),
+    pinned: (server.pinnedShares ?? []).some((f) => f.toLowerCase() === key),
     persistent: (server.persistentShares ?? []).some((f) => f.toLowerCase() === key)
   };
 }
@@ -372,41 +384,57 @@ export function selectionMark(target, selection) {
 // --- Favoriten, Verlauf und Filter ---
 
 export function entryAlias(entry) {
-  return entry.kind === 'smb' ? smbAlias(entry.host, entry.share) : entry.alias;
+  if (entry.kind !== 'smb') return entry.alias;
+  return entry.share === undefined ? smbServerAlias(entry.host) : smbAlias(entry.host, entry.share);
+}
+
+// Schlüssel eines Favoriten-Eintrags, gleich wie `entryKey` im Server (server/state.js).
+export function entryKey(entry) {
+  if (entry.kind === 'smb') {
+    const host = `smb:${entry.host.toLowerCase()}`;
+    return entry.share === undefined ? host : `${host}/${entry.share.toLowerCase()}`;
+  }
+  const host = `ssh:${entry.alias.toLowerCase()}`;
+  return entry.path === undefined ? host : `${host}:${entry.path}`;
 }
 
 // Eintrag zu einem Alias; `path` (nur SSH) macht daraus den Eintrag eines Ordners.
 export function entryFromAlias(alias, path) {
   const smb = parseSmbAlias(alias);
   if (smb) return { kind: 'smb', host: smb.host, share: smb.share };
+  if (alias.startsWith(SMB_SERVER_PREFIX)) return { kind: 'smb', host: alias.slice(SMB_SERVER_PREFIX.length) };
   return path ? { kind: 'ssh', alias, path } : { kind: 'ssh', alias };
 }
 
-// Ergänzt je SMB-Server `favorites` aus den angehefteten SMB-Einträgen (in Reihenfolge von `pinned`)
-// und `persistentShares` aus den dauerhaft einzuhängenden SMB-Einträgen.
-export function withPinnedShares(smbServers, pinned, persistent = []) {
+// Ergänzt je SMB-Server `favorites` (Freigaben ab Stufe 1, alphabetisch), `pinnedShares` (Stufe 1) und
+// `persistentShares` (dauerhaft einzuhängende SMB-Einträge).
+export function withFavorites(smbServers, favorites, persistent = []) {
+  const byName = (a, b) => a.localeCompare(b, 'de');
   const sharesOf = (entries, server) =>
     (entries ?? [])
-      .filter((e) => e.kind === 'smb' && e.host.toLowerCase() === server.host.toLowerCase())
+      .filter((e) => e.kind === 'smb' && e.share !== undefined && e.host.toLowerCase() === server.host.toLowerCase())
       .map((e) => e.share);
   return smbServers.map((server) => ({
     ...server,
-    favorites: sharesOf(pinned, server),
+    favorites: sharesOf(favorites, server).sort(byName),
+    pinnedShares: sharesOf((favorites ?? []).filter((e) => e.level === 1), server).sort(byName),
     persistentShares: sharesOf(persistent, server)
   }));
 }
 
-// Einträge zu Hosts auflösen; Unbekanntes und SMB-Server-Zeilen fallen weg.
+// Einträge zu Zeilen { entry, host, path? } auflösen: SSH-Hosts (mit Ordner `path`), SMB-Freigaben und
+// SMB-Server (Host-Eintrag »smb:<host>«). Unbekanntes fällt weg.
 export function resolveEntries(entries, groups, smbServers) {
   const result = [];
   for (const entry of entries ?? []) {
-    if (entry.kind === 'smb') {
+    if (entry.kind === 'smb' && entry.share !== undefined) {
       const server = findSmbData(smbServers, entry.host);
-      if (server) result.push({ entry, host: smbShareHost(server, entry.share) });
-    } else {
-      const host = findHostInGroups(groups, entry.alias);
-      if (host && kindOf(host) !== KIND.SMB_SERVER) result.push({ entry, host });
+      if (server) result.push({ entry, host: smbShareHost(server, entry.share), path: undefined });
+      continue;
     }
+    const host = findHostInGroups(groups, entry.kind === 'smb' ? smbServerAlias(entry.host) : entry.alias);
+    const expected = entry.kind === 'smb' ? KIND.SMB_SERVER : KIND.SSH;
+    if (host && kindOf(host) === expected) result.push({ entry, host, path: entry.path });
   }
   return result;
 }
@@ -434,19 +462,19 @@ export function filterGroups(groups, query, smbServers) {
 
 export const PINNED_ZONE = 'pinned';
 
-export function pinnedItems(rows) {
-  return rows.map(({ entry, host }) => ({ id: 'p:' + aliasKey(entryAlias(entry)), entry, host }));
+export function favoriteItems(rows) {
+  return rows.map(({ entry, host, path }) => ({ id: 'p:' + entryKey(entry), entry, host, path }));
 }
 
 // Sichtbare Einträge nehmen ihre Positionen in `all` in neuer Reihenfolge ein, ausgeblendete behalten ihre.
-export function reorderPinned(all, visibleOrdered) {
-  const visible = new Set(visibleOrdered.map((e) => aliasKey(entryAlias(e))));
+export function reorderFavorites(all, visibleOrdered) {
+  const visible = new Set(visibleOrdered.map(entryKey));
   const queue = [...visibleOrdered];
-  return all.map((e) => (visible.has(aliasKey(entryAlias(e))) ? queue.shift() : e));
+  return all.map((e) => (visible.has(entryKey(e)) ? queue.shift() : e));
 }
 
 export const TABS = [
-  { id: 'pinned', label: '★ Favoriten' },
+  { id: 'pinned', label: 'Pinned', icon: 'pin' },
   { id: 'recent', label: '⟲ Zuletzt' },
   { id: 'all', label: 'Alle' }
 ];

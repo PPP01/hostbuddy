@@ -99,7 +99,8 @@ describe('Zustand, Ort und Fähigkeiten', () => {
     mounted: false,
     mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
     persistentPaths: ['/opt/fhem'],
-    favorites: ['/opt/fhem', '/'],
+    favorites: ['/opt/fhem', '/srv'],
+    pinnedPaths: ['/opt/fhem'],
     pinned: true,
     persistent: false
   };
@@ -131,7 +132,7 @@ describe('Zustand, Ort und Fähigkeiten', () => {
     const sub = mountTarget(fhem, '/opt/fhem/conf');
     assert.deepEqual([sub.mounted, sub.covered, sub.persistent, sub.favorite], [false, true, false, false]);
     const host = mountTarget(fhem);
-    assert.deepEqual([host.mounted, host.covered, host.persistent, host.favorite], [false, false, false, true]);
+    assert.deepEqual([host.mounted, host.covered, host.persistent, host.favorite], [false, false, false, false]);
     const share = mountTarget(smbShareHost(nasData, 'Filme'));
     assert.deepEqual([share.mounted, share.covered, share.persistent, share.favorite], [true, true, true, true]);
     const server = mountTarget(nasServer);
@@ -149,12 +150,24 @@ describe('Zustand, Ort und Fähigkeiten', () => {
     assert.equal(mountTarget(nasServer).mountLocation, undefined);
   });
 
-  it('icon, canPin und canPersist je Art', () => {
-    const caps = (t) => [t.kind, t.icon, t.canPin, t.canPersist];
-    assert.deepEqual(caps(mountTarget(fhem)), ['ssh', null, true, true]);
-    assert.deepEqual(caps(mountTarget(fhem, '/opt/fhem')), ['ssh-folder', null, false, true]);
-    assert.deepEqual(caps(mountTarget(smbShareHost(nasData, 'Filme'))), ['smb', 'smb', true, true]);
-    assert.deepEqual(caps(mountTarget(nasServer)), ['smb-server', 'smb', false, false]);
+  it('icon, canFavorite, canPin und canPersist je Art', () => {
+    const caps = (t) => [t.kind, t.icon, t.canFavorite, t.canPin, t.canPersist];
+    assert.deepEqual(caps(mountTarget(fhem)), ['ssh', null, false, true, true]);
+    assert.deepEqual(caps(mountTarget(fhem, '/opt/fhem')), ['ssh-folder', null, true, true, true]);
+    assert.deepEqual(caps(mountTarget(smbShareHost(nasData, 'Filme'))), ['smb', 'smb', true, true, true]);
+    assert.deepEqual(caps(mountTarget(nasServer)), ['smb-server', 'smb', false, true, false]);
+  });
+
+  it('favorite, pinned, canFavorite, canPin je Art', () => {
+    const host = { alias: 'fhem', pinned: true, favorites: ['/a', '/b'], pinnedPaths: ['/a'], mounts: [] };
+    const pick = (t) => [t.favorite, t.pinned, t.canFavorite, t.canPin];
+    assert.deepEqual(pick(mountTarget(host)), [false, true, false, true]);
+    assert.deepEqual(pick(mountTarget(host, '/a')), [true, true, true, true]);
+    assert.deepEqual(pick(mountTarget(host, '/b')), [true, false, true, true]);
+    assert.deepEqual(pick(mountTarget(host, '/')), [false, false, false, false]);
+    const nas = { host: 'nas', shares: [], favorites: ['Filme'], pinnedShares: [] };
+    assert.deepEqual(pick(mountTarget(smbShareHost(nas, 'Filme'))), [true, false, true, true]);
+    assert.deepEqual(pick(mountTarget({ kind: 'smb-server', alias: 'smb:nas', host: 'nas', pinned: true })), [false, true, false, true]);
   });
 
   it('needsCompleteConfig: Stern und Anker von SSH-Zielen brauchen die vollständige SSH-Konfiguration', () => {
@@ -174,21 +187,23 @@ describe('Zustand, Ort und Fähigkeiten', () => {
     assert.equal(t.mounted, true);
     assert.equal(t.persistent, true);
     assert.equal(t.favorite, true);
+    assert.equal(t.pinned, true);
     assert.equal(t.mountLocation, '/m/fhem.opt-fhem');
     assert.deepEqual(t.actions, mountTarget(fhem, '/opt/fhem').actions);
   });
 });
 
 describe('»/« ist ein Ordner mit dem Zustand des ganzen Hosts (Ruling 19, Review-Focus 3)', () => {
-  it('mountTarget(h, "/"): Ordner-Ziel, Zustand und Ort vom Host, Stern aus favorites', () => {
+  it('mountTarget(h, "/"): Ordner-Ziel, Zustand und Ort vom Host, weder Stern noch Pin', () => {
     const host = {
       kind: 'ssh',
       alias: 'fhem',
       mounted: true,
       mountpoint: '/m/fhem',
       persistent: true,
-      pinned: false,
-      favorites: ['/'],
+      pinned: true,
+      favorites: [],
+      pinnedPaths: [],
       mounts: [{ path: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem' }],
       persistentPaths: ['/opt/fhem']
     };
@@ -197,10 +212,10 @@ describe('»/« ist ein Ordner mit dem Zustand des ganzen Hosts (Ruling 19, Revi
     assert.equal(root.path, '/');
     assert.equal(root.key, 'fhem:/');
     assert.equal(root.alias, 'fhem');
-    assert.deepEqual([root.mounted, root.covered, root.persistent, root.favorite], [true, true, true, true]);
+    assert.deepEqual([root.mounted, root.covered, root.persistent, root.favorite, root.pinned], [true, true, true, false, false]);
     assert.equal(root.mountLocation, '/m/fhem');
     assert.deepEqual(root.actions, ['code', 'files', 'remote', 'terminal', 'unmount']);
-    assert.deepEqual([root.canPin, root.canPersist], [false, true]);
+    assert.deepEqual([root.canFavorite, root.canPin, root.canPersist], [false, false, true]);
     const idle = mountTarget({ alias: 'fhem', mounted: false, favorites: [] }, '/');
     assert.deepEqual([idle.mounted, idle.covered, idle.persistent, idle.favorite], [false, false, false, false]);
     assert.equal(idle.mountLocation, undefined);
