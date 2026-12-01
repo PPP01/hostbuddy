@@ -4,6 +4,7 @@ import path from 'node:path';
 import { CONTROL_CHARS_RE, parseFolderPath } from './paths.js';
 import { makeCodedError } from './errors.js';
 import { isValidHost, isValidCredField, isValidShare } from './smb.js';
+import { entryLabel, expandTarget } from './targets.js';
 
 export const SMB_DEFAULT_GROUP = 'Samba';
 
@@ -128,6 +129,64 @@ export function normalizeFavorites(raw) {
 }
 
 /** Normalisiert eine Liste von Einträgen (dauerhaft, Verlauf-Basis): Ungültiges und Doppelte (erster gewinnt) fallen weg, die Reihenfolge bleibt. */
+// Für Vergleiche ohne echtes Home: beide Seiten mit demselben Platzhalter auflösen.
+const PLACEHOLDER_HOME = '/~';
+const sameTarget = (a, b) => expandTarget(a, PLACEHOLDER_HOME) === expandTarget(b, PLACEHOLDER_HOME);
+
+/**
+ * Normalisiert die eigenen Mount-Ziele (#9): Eintrag wie `normalizeEntry` plus `target` (gespeicherte Form, muss sich
+ * auflösen lassen) und `shared: true` nur bei SSH. Doppelte nach entryKey fallen weg, der erste bleibt. Ob ein Ziel
+ * im Home liegt, prüft erst die Route (die Normalisierung kennt das Home nicht).
+ */
+export function normalizeTargets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const entry = normalizeEntry(item);
+    if (!entry || seen.has(entryKey(entry))) continue;
+    if (expandTarget(item.target, PLACEHOLDER_HOME) === null) continue;
+    seen.add(entryKey(entry));
+    out.push({ ...entry, target: item.target, ...(entry.kind === 'ssh' && item.shared === true ? { shared: true } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Setzt (`stored` als bereits geprüfte, gespeicherte Form) oder entfernt (`null`) das eigene Ziel eines Eintrags.
+ * Ein Ziel, das ein anderer Eintrag schon hat, ergibt CONFLICT; der Haken `shared` ist nur bei SSH erlaubt.
+ */
+export function setTarget(state, entry, stored, { shared = false } = {}) {
+  if (shared && entry.kind !== 'ssh') {
+    throw makeCodedError('INVALID', 'Freigabe für andere gibt es nur bei SSH.');
+  }
+  const key = entryKey(entry);
+  const rest = normalizeTargets(state.targets).filter((t) => entryKey(t) !== key);
+  if (stored === null) return { ...state, ...carry(state), targets: rest };
+  const other = rest.find((t) => sameTarget(t.target, stored));
+  if (other) {
+    throw makeCodedError('CONFLICT', `Ziel ist schon vergeben an ${entryLabel(other)}.`);
+  }
+  return { ...state, ...carry(state), targets: [...rest, { ...entry, target: stored, ...(shared ? { shared: true } : {}) }] };
+}
+
+/** Eigenes Ziel eines Eintrags (Schreibweise des Alias egal) oder undefined. */
+export function findTarget(state, entry) {
+  const normalized = normalizeEntry(entry);
+  if (!normalized) return undefined;
+  const key = entryKey(normalized);
+  const found = normalizeTargets(state.targets).find((t) => entryKey(t) === key);
+  return found ? { target: found.target, shared: found.shared === true } : undefined;
+}
+
+/** Eigenes Ziel als absoluter Pfad für das Einhängen (`{ path, shared }`) oder undefined. */
+export function resolveMountTarget(state, entry, home) {
+  const found = findTarget(state, entry);
+  if (!found) return undefined;
+  const abs = expandTarget(found.target, home);
+  return abs === null ? undefined : { path: abs, shared: found.shared };
+}
+
 export function normalizePinned(raw) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
@@ -222,6 +281,7 @@ export const STATE_FIELDS = {
   hostGroup: (raw) => (raw && typeof raw === 'object' ? { ...raw } : {}),
   favorites: normalizeFavorites,
   persistent: normalizePinned,
+  targets: normalizeTargets,
   recent: (raw, ctx) => normalizeRecent(raw, ctx.settings.recentLimit),
   settings: (_raw, ctx) => ctx.settings,
   collapsed: normalizeCollapsed,
@@ -260,7 +320,7 @@ export function emptyState() {
 }
 
 /** Die Eintragslisten des Zustands (Gleichheit nach entryKey). */
-const ENTRY_LISTS = ['favorites', 'persistent', 'recent'];
+const ENTRY_LISTS = ['favorites', 'persistent', 'recent', 'targets'];
 
 /** Behält in allen Eintragslisten nur Einträge, für die das Prädikat wahr ist; gibt einen neuen Zustand zurück. */
 function filterEntries(state, predicate) {

@@ -44,7 +44,11 @@ import {
   hasPasswordFlag,
   STATE_FIELDS,
   normalizeState,
-  emptyState
+  emptyState,
+  normalizeTargets,
+  setTarget,
+  findTarget,
+  resolveMountTarget
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -67,7 +71,7 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/hostdock/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
 
       const sample = {
         seeded: true,
@@ -75,6 +79,7 @@ describe('loadState & saveState', () => {
         hostGroup: { wrt: 'Home', docker1: 'Docker' },
         favorites: [{ kind: 'ssh', alias: 'docker1', path: '/docker-data', level: 2 }],
         persistent: [{ kind: 'ssh', alias: 'docker1' }],
+        targets: [{ kind: 'ssh', alias: 'docker1', path: '/docker-data', target: '~/projekte/d1', shared: true }],
         recent: [],
         settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', recentLimit: 10 },
         collapsed: ['Home'],
@@ -88,7 +93,7 @@ describe('loadState & saveState', () => {
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -1377,5 +1382,69 @@ describe('Schlüsselreihenfolge bleibt bei unverändertem Inhalt gleich', () => 
     for (const [name, state] of Object.entries(same)) {
       assert.equal(JSON.stringify(state), json, name);
     }
+  });
+});
+
+describe('targets (eigene Mount-Ziele)', () => {
+  const folder = { kind: 'ssh', alias: 'a', path: '/p' };
+  const host = { kind: 'ssh', alias: 'b' };
+  const share = { kind: 'smb', host: 'nas', share: 'F' };
+
+  it('startet leer und normalisiert beim Laden', () => {
+    assert.deepEqual(emptyState().targets, []);
+    const targets = normalizeState({
+      targets: [
+        { ...folder, target: '~/x' },
+        { ...folder, target: '~/y' },
+        { ...host, target: 'rel' },
+        { ...share, target: '~/f', shared: true },
+        { kind: 'ssh', alias: 'c', target: '~/c', shared: 'ja' }
+      ]
+    }).targets;
+    assert.deepEqual(targets, [
+      { ...folder, target: '~/x' },
+      { ...share, target: '~/f' },
+      { kind: 'ssh', alias: 'c', target: '~/c' }
+    ]);
+    assert.deepEqual(normalizeTargets('kein Array'), []);
+  });
+
+  it('setzt, ersetzt und entfernt ein Ziel', () => {
+    let s = setTarget(emptyState(), folder, '~/x');
+    assert.deepEqual(s.targets, [{ ...folder, target: '~/x' }]);
+    s = setTarget(s, folder, '~/y', { shared: true });
+    assert.deepEqual(s.targets, [{ ...folder, target: '~/y', shared: true }]);
+    s = setTarget(s, folder, '~/y', { shared: false });
+    assert.deepEqual(s.targets, [{ ...folder, target: '~/y' }]);
+    s = setTarget(s, folder, null);
+    assert.deepEqual(s.targets, []);
+  });
+
+  it('weist ein schon vergebenes Ziel ab und nennt den Eintrag', () => {
+    const s = setTarget(emptyState(), folder, '~/x');
+    assert.throws(() => setTarget(s, host, '~/x/'), { code: 'CONFLICT', message: 'Ziel ist schon vergeben an a: /p.' });
+    // Derselbe Eintrag darf sein Ziel erneut setzen.
+    assert.deepEqual(setTarget(s, folder, '~/x').targets, [{ ...folder, target: '~/x' }]);
+  });
+
+  it('erlaubt den Haken nur bei SSH', () => {
+    assert.throws(() => setTarget(emptyState(), share, '~/f', { shared: true }), { code: 'INVALID' });
+  });
+
+  it('findet und löst Ziele auf', () => {
+    const s = setTarget(emptyState(), folder, '~/x', { shared: true });
+    assert.deepEqual(findTarget(s, { kind: 'ssh', alias: 'A', path: '/p' }), { target: '~/x', shared: true });
+    assert.deepEqual(resolveMountTarget(s, folder, '/home/u'), { path: '/home/u/x', shared: true });
+    assert.equal(findTarget(s, host), undefined);
+    assert.equal(resolveMountTarget(s, host, '/home/u'), undefined);
+  });
+
+  it('räumt Ziele mit Host bzw. SMB-Server auf', () => {
+    let s = addSmbServer(emptyState(), { host: 'nas' });
+    s = setTarget(s, folder, '~/x');
+    s = setTarget(s, host, '~/b');
+    s = setTarget(s, share, '~/f');
+    assert.deepEqual(pruneState(s, ['b']).targets.map((t) => t.target), ['~/b', '~/f']);
+    assert.deepEqual(removeSmbServer(s, 'nas').targets.map((t) => t.target), ['~/x', '~/b']);
   });
 });
