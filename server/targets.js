@@ -28,13 +28,31 @@ const isInside = (child, parent) => child.startsWith(`${parent}/`);
  * Liefert den absoluten Pfad und die gespeicherte Form mit »~« oder eine Meldung.
  */
 export function validateTarget(raw, { home, base }) {
+  const checked = checkInHome(raw, home, {
+    self: 'Das Home-Verzeichnis selbst ist kein Ziel.',
+    outside: 'Das Ziel muss im Home-Verzeichnis liegen.'
+  });
+  if (!checked.ok) return checked;
+  const baseDir = path.posix.normalize(base);
+  if (checked.path === baseDir || isInside(checked.path, baseDir)) return { ok: false, message: 'Ziele unter ~/mnt sind nicht erlaubt.' };
+  return checked;
+}
+
+/** Prüft ein eingegebenes Basisverzeichnis (#8): im Home, nicht das Home selbst. Ergebnis wie validateTarget. */
+export function validateBase(raw, { home }) {
+  return checkInHome(raw, home, {
+    self: 'Das Home-Verzeichnis selbst ist kein Basisverzeichnis.',
+    outside: 'Das Basisverzeichnis muss im Home-Verzeichnis liegen.'
+  });
+}
+
+// Gemeinsame Prüfung »im Home, nicht das Home selbst« mit den Meldungen des Aufrufers.
+function checkInHome(raw, home, messages) {
   const abs = expandTarget(raw, home);
   if (abs === null) return { ok: false, message: 'Ungültiger Pfad.' };
   const homeDir = path.posix.normalize(home);
-  const baseDir = path.posix.normalize(base);
-  if (abs === homeDir) return { ok: false, message: 'Das Home-Verzeichnis selbst ist kein Ziel.' };
-  if (!isInside(abs, homeDir)) return { ok: false, message: 'Das Ziel muss im Home-Verzeichnis liegen.' };
-  if (abs === baseDir || isInside(abs, baseDir)) return { ok: false, message: 'Ziele unter ~/mnt sind nicht erlaubt.' };
+  if (abs === homeDir) return { ok: false, message: messages.self };
+  if (!isInside(abs, homeDir)) return { ok: false, message: messages.outside };
   return { ok: true, path: abs, stored: `~/${abs.slice(homeDir.length + 1)}` };
 }
 

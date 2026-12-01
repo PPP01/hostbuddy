@@ -49,7 +49,12 @@ import {
   setTarget,
   findTarget,
   resolveMountTarget,
-  smbLinkTargets
+  smbLinkTargets,
+  mountBasePath,
+  setMountBase,
+  setMountBaseMigration,
+  targetsView,
+  DEFAULT_MOUNT_BASE
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -1455,5 +1460,42 @@ describe('smbLinkTargets', () => {
     let s = setTarget(emptyState(), { kind: 'smb', host: 'NAS', share: 'Filme' }, '~/p/filme');
     s = setTarget(s, { kind: 'ssh', alias: 'a' }, '~/p/a');
     assert.deepEqual([...smbLinkTargets(s, '/home/u')], [['nas/filme', '/home/u/p/filme']]);
+  });
+});
+
+describe('Basisverzeichnis (#8)', () => {
+  it('normalisiert mountBase und mountBaseMigration; leer bzw. ungültig entfällt', () => {
+    assert.equal(DEFAULT_MOUNT_BASE, '~/mnt');
+    const empty = normalizeState({});
+    assert.equal('mountBase' in empty, false);
+    assert.equal('mountBaseMigration' in empty, false);
+    assert.equal(normalizeState({ mountBase: 'rel' }).mountBase, undefined);
+    assert.equal(normalizeState({ mountBase: '~/netz' }).mountBase, '~/netz');
+    assert.deepEqual(normalizeState({ mountBaseMigration: { from: ['~/mnt', '~/mnt', 'rel', 4] } }).mountBaseMigration, { from: ['~/mnt'] });
+    assert.equal('mountBaseMigration' in normalizeState({ mountBaseMigration: { from: [] } }), false);
+  });
+
+  it('mountBasePath fällt auf ~/mnt zurück', () => {
+    assert.equal(mountBasePath(emptyState(), '/home/u'), '/home/u/mnt');
+    assert.equal(mountBasePath(setMountBase(emptyState(), '~/netz'), '/home/u'), '/home/u/netz');
+    assert.equal(mountBasePath({ mountBase: '/etc/x' }, '/home/u'), '/home/u/mnt');
+  });
+
+  it('setMountBaseMigration setzt und entfernt den offenen Umzug', () => {
+    let s = setMountBaseMigration(emptyState(), ['~/mnt']);
+    assert.deepEqual(s.mountBaseMigration, { from: ['~/mnt'] });
+    s = setMountBaseMigration(s, []);
+    assert.equal('mountBaseMigration' in s, false);
+  });
+
+  it('ignoriert Ziele im Basisverzeichnis beim Verwenden, zeigt sie aber markiert an', () => {
+    let s = setTarget(emptyState(), { kind: 'ssh', alias: 'a', path: '/p' }, '~/netz/a');
+    s = setTarget(s, { kind: 'smb', host: 'nas', share: 'F' }, '~/netz/f');
+    s = setMountBase(s, '~/netz');
+    assert.equal(resolveMountTarget(s, { kind: 'ssh', alias: 'a', path: '/p' }, '/home/u'), undefined);
+    assert.equal(smbLinkTargets(s, '/home/u').size, 0);
+    assert.deepEqual(findTarget(s, { kind: 'ssh', alias: 'a', path: '/p' }), { target: '~/netz/a', shared: false });
+    assert.deepEqual(targetsView(s, '/home/u').map((t) => t.invalid), [true, true]);
+    assert.deepEqual(targetsView(setMountBase(s, '~/mnt'), '/home/u').map((t) => t.invalid), [undefined, undefined]);
   });
 });

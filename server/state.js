@@ -4,7 +4,7 @@ import path from 'node:path';
 import { CONTROL_CHARS_RE, parseFolderPath } from './paths.js';
 import { makeCodedError } from './errors.js';
 import { isValidHost, isValidCredField, isValidShare } from './smb.js';
-import { entryLabel, expandTarget } from './targets.js';
+import { entryLabel, expandTarget, validateTarget } from './targets.js';
 
 export const SMB_DEFAULT_GROUP = 'Samba';
 
@@ -182,16 +182,56 @@ export function findTarget(state, entry) {
 /** Eigenes Ziel als absoluter Pfad für das Einhängen (`{ path, shared }`) oder undefined. */
 export function resolveMountTarget(state, entry, home) {
   const found = findTarget(state, entry);
-  if (!found) return undefined;
-  const abs = expandTarget(found.target, home);
-  return abs === null ? undefined : { path: abs, shared: found.shared };
+  if (!found || !targetUsable(state, found.target, home)) return undefined;
+  return { path: expandTarget(found.target, home), shared: found.shared };
+}
+
+/** Standard-Basisverzeichnis (#8), gespeicherte Form. */
+export const DEFAULT_MOUNT_BASE = '~/mnt';
+
+/** Absoluter (lexikalischer) Pfad des Basisverzeichnisses; ungültig oder außerhalb des Home → <home>/mnt. */
+export function mountBasePath(state, home) {
+  const abs = expandTarget(state?.mountBase ?? DEFAULT_MOUNT_BASE, home);
+  const homeDir = path.posix.normalize(home);
+  return abs !== null && abs.startsWith(`${homeDir}/`) ? abs : path.posix.join(homeDir, 'mnt');
+}
+
+export function setMountBase(state, stored) {
+  return { ...state, ...carry(state), mountBase: stored };
+}
+
+/** Setzt die alten Basisverzeichnisse eines offenen Umzugs; eine leere Liste entfernt das Feld. */
+export function setMountBaseMigration(state, from) {
+  const { mountBaseMigration: _old, ...rest } = { ...state, ...carry(state) };
+  const list = normalizeMountBaseMigration({ from });
+  return list ? { ...rest, mountBaseMigration: list } : rest;
+}
+
+// Ein Ziel gilt beim Verwenden nur, wenn es (noch) im Home und nicht im Basisverzeichnis liegt (Review M-3 zu #9).
+function targetUsable(state, stored, home) {
+  return validateTarget(stored, { home, base: mountBasePath(state, home) }).ok;
+}
+
+/** Ziele für die Oberfläche: wie gespeichert, ungültige mit `invalid: true` (werden beim Verwenden ignoriert). */
+export function targetsView(state, home) {
+  return normalizeTargets(state.targets).map((t) => (targetUsable(state, t.target, home) ? t : { ...t, invalid: true }));
+}
+
+function normalizeMountBase(raw) {
+  return typeof raw === 'string' && expandTarget(raw, PLACEHOLDER_HOME) !== null ? raw : undefined;
+}
+
+function normalizeMountBaseMigration(raw) {
+  if (!isPlainObject(raw) || !Array.isArray(raw.from)) return undefined;
+  const from = [...new Set(raw.from.filter((f) => normalizeMountBase(f) !== undefined))];
+  return from.length > 0 ? { from } : undefined;
 }
 
 /** Eigene SMB-Ziele für createSmb (linkTargets): Map »host/share« (klein) → absoluter Linkpfad. */
 export function smbLinkTargets(state, home) {
   const out = new Map();
   for (const t of normalizeTargets(state.targets)) {
-    if (t.kind !== 'smb') continue;
+    if (t.kind !== 'smb' || !targetUsable(state, t.target, home)) continue;
     const abs = expandTarget(t.target, home);
     if (abs !== null) out.set(`${t.host.toLowerCase()}/${t.share.toLowerCase()}`, abs);
   }
@@ -293,6 +333,8 @@ export const STATE_FIELDS = {
   favorites: normalizeFavorites,
   persistent: normalizePinned,
   targets: normalizeTargets,
+  mountBase: normalizeMountBase,
+  mountBaseMigration: normalizeMountBaseMigration,
   recent: (raw, ctx) => normalizeRecent(raw, ctx.settings.recentLimit),
   settings: (_raw, ctx) => ctx.settings,
   collapsed: normalizeCollapsed,
@@ -311,7 +353,10 @@ function normalizeFields(raw, skip = []) {
   const ctx = { settings: normalizeSettings(src.settings) };
   const out = {};
   for (const [field, normalize] of Object.entries(STATE_FIELDS)) {
-    if (!skip.includes(field)) out[field] = normalize(src[field], ctx);
+    if (skip.includes(field)) continue;
+    // Optionale Felder (z. B. mountBase) entfallen, wenn sie nichts enthalten.
+    const value = normalize(src[field], ctx);
+    if (value !== undefined) out[field] = value;
   }
   return out;
 }

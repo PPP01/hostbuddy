@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandTarget, validateTarget, entryLabel } from '../server/targets.js';
+import { expandTarget, validateTarget, validateBase, entryLabel } from '../server/targets.js';
 
 const home = '/home/u';
 const base = '/home/u/mnt';
@@ -49,5 +49,15 @@ describe('entryLabel', () => {
     assert.equal(entryLabel({ kind: 'ssh', alias: 'a' }), 'a');
     assert.equal(entryLabel({ kind: 'ssh', alias: 'a', path: '/p' }), 'a: /p');
     assert.equal(entryLabel({ kind: 'smb', host: 'nas', share: 'Filme' }), 'nas: /Filme');
+  });
+});
+
+describe('validateBase', () => {
+  it('prüft das Basisverzeichnis wie ein Ziel, aber mit eigenen Meldungen und ohne ~/mnt-Sperre', () => {
+    assert.deepEqual(validateBase('~/netz', { home }), { ok: true, path: '/home/u/netz', stored: '~/netz' });
+    assert.equal(validateBase('~/mnt', { home }).ok, true);
+    assert.equal(validateBase('/etc/x', { home }).message, 'Das Basisverzeichnis muss im Home-Verzeichnis liegen.');
+    assert.equal(validateBase('~', { home }).message, 'Das Home-Verzeichnis selbst ist kein Basisverzeichnis.');
+    assert.equal(validateBase('rel', { home }).message, 'Ungültiger Pfad.');
   });
 });
