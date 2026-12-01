@@ -16,7 +16,9 @@ export function createBackends({
   env = process.env,
   uid = process.getuid(),
   run = defaultRun,
-  readProcMounts = procMountsReader(env) ?? readSystemProcMounts
+  readProcMounts = procMountsReader(env) ?? readSystemProcMounts,
+  // Eigene SMB-Ziele (#9): () => Map »host/share« (klein) → absoluter Linkpfad.
+  linkTargets
 }) {
   const mountsBase = path.join(home, 'mnt');
   const mounts = createMounts({ base: mountsBase, readProcMounts, run });
@@ -26,7 +28,8 @@ export function createBackends({
     readProcMounts,
     helper: env.SSM_CIFS_HELPER || DEFAULT_CIFS_HELPER,
     run,
-    probe: env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe
+    probe: env.SSM_SMB_PROBE === '0' ? async () => true : defaultProbe,
+    linkTargets
   });
   return { mounts, smb, mountsBase };
 }

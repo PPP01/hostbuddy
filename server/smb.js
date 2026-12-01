@@ -102,13 +102,17 @@ export function parseCifsMounts(text, mountRoot) {
  * Wirft nie. Gibt Map<host/share-Schlüssel, linkPath> zurück.
  * Optional ist ein injizierbares fs-Objekt für Tests möglich.
  */
-export function syncLinks(base, mountRoot, mounted, fsImpl = fs) {
+export function syncLinks(base, mountRoot, mounted, fsImpl = fs, customLinks = new Map()) {
   const ownPrefix = mountRoot.replace(/\/+$/, '') + '/';
   const result = new Map();
+
+  // Eigene Ziele (#9): Freigaben mit Eintrag in customLinks bekommen ihren Link dort, nicht unter base.
+  syncCustomLinks(ownPrefix, mounted, customLinks, fsImpl, result);
 
   // Erwartete Links: linkname → { key, mountpoint }
   const expected = new Map();
   for (const { host, share, mountpoint } of mounted) {
+    if (customLinks.has(entryKey(host, share))) continue;
     const name = `${host}-${share}`;
     if (Buffer.byteLength(name) > 255) continue;
     expected.set(name, { key: entryKey(host, share), mountpoint });
@@ -173,6 +177,57 @@ export function syncLinks(base, mountRoot, mounted, fsImpl = fs) {
   }
 
   return result;
+}
+
+/** Ist linkPath ein eigener Link (Ziel unter mountRoot)? Liefert sein Ziel oder null; wirft nie. */
+function ownLinkTarget(linkPath, ownPrefix, fsImpl) {
+  try {
+    if (!fsImpl.lstatSync(linkPath).isSymbolicLink()) return null;
+    const target = fsImpl.readlinkSync(linkPath);
+    return target.startsWith(ownPrefix) ? target : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Liegt an linkPath irgendetwas (auch ein toter Link)? Wirft nie. */
+function pathTaken(linkPath, fsImpl) {
+  try {
+    fsImpl.lstatSync(linkPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Links an eigenen Zielen: für eingehängte Freigaben anlegen (Elternordner bei Bedarf) bzw. ein eigenes falsches Ziel
+ * ersetzen; für nicht eingehängte einen eigenen Link entfernen. Ordner, Dateien und fremde Links bleiben unberührt.
+ * Trägt angelegte bzw. vorhandene Links in result ein. Wirft nie.
+ */
+function syncCustomLinks(ownPrefix, mounted, customLinks, fsImpl, result) {
+  const mountedByKey = new Map(mounted.map((m) => [entryKey(m.host, m.share), m.mountpoint]));
+  for (const [key, linkPath] of customLinks) {
+    const mountpoint = mountedByKey.get(key);
+    const current = ownLinkTarget(linkPath, ownPrefix, fsImpl);
+    try {
+      if (mountpoint === undefined) {
+        if (current !== null) fsImpl.unlinkSync(linkPath);
+        continue;
+      }
+      if (current === mountpoint) {
+        result.set(key, linkPath);
+        continue;
+      }
+      if (current !== null) fsImpl.unlinkSync(linkPath);
+      else if (pathTaken(linkPath, fsImpl)) continue; // Ordner, Datei oder fremder Link: nie anfassen
+      fsImpl.mkdirSync(path.dirname(linkPath), { recursive: true });
+      fsImpl.symlinkSync(mountpoint, linkPath);
+      result.set(key, linkPath);
+    } catch {
+      // Ein Link, der nicht angelegt werden kann, fehlt eben; »Dateien« nutzt dann den Mountpunkt.
+    }
+  }
 }
 
 /** Prüft user, domain und password; gibt einen Fehler oder null zurück. */
@@ -305,6 +360,8 @@ export function createSmb(deps = {}) {
   const readProcMounts = deps.readProcMounts;
   const probe = deps.probe ?? defaultProbe;
   const helperPath = deps.helper ?? DEFAULT_CIFS_HELPER;
+  // Eigene Ziele (#9): Map »host/share« (klein) → absoluter Linkpfad; ohne Angabe keine.
+  const linkTargets = deps.linkTargets ?? (() => new Map());
 
   const queue = createKeyedQueue();
   const shareCache = new Map();
@@ -312,7 +369,7 @@ export function createSmb(deps = {}) {
   function list() {
     const text = readProcMounts();
     const mounted = parseCifsMounts(text, mountRoot);
-    const links = syncLinks(base, mountRoot, mounted);
+    const links = syncLinks(base, mountRoot, mounted, fs, linkTargets());
     return mounted.map(({ host, share, mountpoint }) => {
       const linkPath = links.get(entryKey(host, share));
       return linkPath ? { host, share, mountpoint, linkPath } : { host, share, mountpoint };
@@ -341,6 +398,11 @@ export function createSmb(deps = {}) {
       before: async (mountpoint) => {
         const foreign = foreignMountAt(readProcMounts(), mountpoint, 'cifs');
         if (foreign) throw occupiedError(mountpoint, foreign);
+        // Eigenes Ziel: dort darf nur der eigene Link liegen, sonst wäre die Freigabe eingehängt, aber nirgends verlinkt.
+        const linkPath = linkTargets().get(entryKey(host, share));
+        if (linkPath && pathTaken(linkPath, fs) && ownLinkTarget(linkPath, `${mountRoot}/`, fs) === null) {
+          throw makeCodedError('MOUNT_FAILED', `Ziel ist belegt: ${linkPath}`);
+        }
         if (!(await probe(host))) throw unreachableError(host);
       },
       exec: () => runFn('sudo', ['-n', helperPath, 'mount', host, share], { input, timeoutMs: 25000, env: { LC_ALL: 'C' } }),

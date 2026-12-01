@@ -1073,3 +1073,132 @@ describe('buildSmbView hasPassword', () => {
     assert.equal(view2.servers[1].hasPassword, false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Eigene Ziele (#9): Link am Ziel statt unter base
+// ---------------------------------------------------------------------------
+
+describe('syncLinks mit eigenen Zielen', () => {
+  function tmp() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synclinks-target-'));
+    const base = path.join(root, 'mnt');
+    fs.mkdirSync(base);
+    return { root, base, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it('legt den Link am Ziel an (samt Eltern) und keinen unter base', () => {
+    const { root, base, cleanup } = tmp();
+    try {
+      const target = path.join(root, 'proj', 'sub', 'filme');
+      const links = syncLinks(base, '/r', [{ host: 'nas', share: 'Filme', mountpoint: '/r/nas/Filme' }], fs, new Map([['nas/filme', target]]));
+      assert.equal(fs.readlinkSync(target), '/r/nas/Filme');
+      assert.ok(!symlinkExists(path.join(base, 'nas-Filme')));
+      assert.equal(links.get('nas/filme'), target);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('entfernt den alten Link unter base, sobald ein eigenes Ziel gilt', () => {
+    const { root, base, cleanup } = tmp();
+    try {
+      fs.symlinkSync('/r/nas/Filme', path.join(base, 'nas-Filme'));
+      syncLinks(base, '/r', [{ host: 'nas', share: 'Filme', mountpoint: '/r/nas/Filme' }], fs, new Map([['nas/filme', path.join(root, 'f')]]));
+      assert.ok(!symlinkExists(path.join(base, 'nas-Filme')));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('räumt eigene Links am Ziel weg, wenn die Freigabe nicht mehr eingehängt ist; Fremdes bleibt', () => {
+    const { root, base, cleanup } = tmp();
+    try {
+      const own = path.join(root, 'own');
+      const foreignLink = path.join(root, 'foreign');
+      const dir = path.join(root, 'dir');
+      const file = path.join(root, 'file');
+      fs.symlinkSync('/r/nas/Filme', own);
+      fs.symlinkSync('/tmp', foreignLink);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(file, 'x');
+      const custom = new Map([['nas/filme', own], ['nas/a', foreignLink], ['nas/b', dir], ['nas/c', file]]);
+      syncLinks(base, '/r', [], fs, custom);
+      assert.ok(!symlinkExists(own), 'eigener Link muss weg sein');
+      assert.equal(fs.readlinkSync(foreignLink), '/tmp');
+      assert.ok(fs.statSync(dir).isDirectory());
+      assert.equal(fs.readFileSync(file, 'utf8'), 'x');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('legt keinen Link über einen Ordner am Ziel', () => {
+    const { root, base, cleanup } = tmp();
+    try {
+      const dir = path.join(root, 'dir');
+      fs.mkdirSync(dir);
+      const links = syncLinks(base, '/r', [{ host: 'nas', share: 'Filme', mountpoint: '/r/nas/Filme' }], fs, new Map([['nas/filme', dir]]));
+      assert.ok(fs.statSync(dir).isDirectory() && !fs.lstatSync(dir).isSymbolicLink());
+      assert.equal(links.has('nas/filme'), false);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('createSmb mit eigenen Zielen', () => {
+  function setupTargets(targets) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'smb-target-'));
+    const state = { calls: [], procText: '' };
+    const smb = createSmb({
+      base: path.join(root, 'mnt'),
+      mountRoot: MOUNT_ROOT,
+      readProcMounts: () => state.procText,
+      probe: async () => true,
+      helper: HELPER,
+      linkTargets: () => new Map(Object.entries(targets(root))),
+      run: async (cmd, args) => {
+        state.calls.push({ cmd, args });
+        state.procText = '//nas/Filme /r/nas/Filme cifs rw 0 0\n';
+        return { code: 0, stdout: '', stderr: '' };
+      }
+    });
+    return { root, smb, state, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it('list() liefert den Link am Ziel als linkPath', async () => {
+    const { root, smb, cleanup } = setupTargets((r) => ({ 'nas/filme': path.join(r, 'p', 'filme') }));
+    try {
+      const res = await smb.mount({ host: 'nas', share: 'Filme' });
+      assert.equal(res.linkPath, path.join(root, 'p', 'filme'));
+      assert.equal(fs.readlinkSync(path.join(root, 'p', 'filme')), '/r/nas/Filme');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('hängt nicht ein, wenn am Ziel schon etwas liegt (auch ein leerer Ordner)', async () => {
+    const { root, smb, state, cleanup } = setupTargets((r) => ({ 'nas/filme': path.join(r, 'belegt') }));
+    try {
+      fs.mkdirSync(path.join(root, 'belegt'));
+      await assert.rejects(smb.mount({ host: 'nas', share: 'Filme' }), {
+        code: 'MOUNT_FAILED',
+        message: `Ziel ist belegt: ${path.join(root, 'belegt')}`
+      });
+      assert.equal(state.calls.length, 0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('hängt ein, wenn am Ziel schon der eigene Link liegt', async () => {
+    const { root, smb, state, cleanup } = setupTargets((r) => ({ 'nas/filme': path.join(r, 'f') }));
+    try {
+      fs.symlinkSync('/r/nas/Filme', path.join(root, 'f'));
+      await smb.mount({ host: 'nas', share: 'Filme' });
+      assert.equal(state.calls.length, 1);
+    } finally {
+      cleanup();
+    }
+  });
+});

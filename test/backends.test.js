@@ -87,4 +87,17 @@ describe('createBackends', () => {
     assert.equal(entry.mountpoint, path.join(home, 'mnt', 'nas'));
     assert.deepEqual(calls, [['sshfs', 'nas:/', path.join(home, 'mnt', 'nas')]]);
   });
+  it('reicht eigene SMB-Ziele (linkTargets) an die SMB-Steuerung durch', () => {
+    fs.mkdirSync(path.join(home, 'mnt'), { recursive: true });
+    const target = path.join(home, 'projekte', 'daten');
+    const { smb } = createBackends({
+      home,
+      env: { SSM_CIFS_MOUNT_ROOT: '/x', SSM_SMB_PROBE: '0' },
+      uid: 1,
+      readProcMounts: () => '//srv/daten /x/srv/daten cifs rw 0 0',
+      linkTargets: () => new Map([['srv/daten', target]])
+    });
+    assert.equal(smb.list()[0].linkPath, target);
+    assert.equal(fs.readlinkSync(target), '/x/srv/daten');
+  });
 });
