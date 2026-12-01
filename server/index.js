@@ -18,6 +18,7 @@ import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { loadState, migrateStateFile, mountBasePath, saveState, smbLinkTargets } from './state.js';
 import { expandTarget } from './targets.js';
+import { procMountsReader, readSystemProcMounts } from './procmounts.js';
 import { createWorkspace } from './workspace.js';
 import { migrateLegacy } from './legacy.js';
 import { APP_ID, APP_NAME, cacheDir as appCacheDir, statePath as appStatePath } from './appId.js';
@@ -204,6 +205,7 @@ export async function main() {
       addHost: (input) => appendHost(sshConfigPath, input, { home }),
       home,
       mountRoot,
+      readProcMounts: procMountsReader(process.env) ?? readSystemProcMounts,
       stateStore: {
         load: () => loadState(statePath),
         save: (state) => saveState(statePath, state)

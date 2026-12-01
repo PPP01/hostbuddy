@@ -2799,3 +2799,95 @@ describe('Eigene Mount-Ziele (#9)', () => {
     }
   });
 });
+
+describe('Basisverzeichnis wechseln (#8)', () => {
+  async function setup(overrides = {}) {
+    const box = { proc: '' };
+    // opts ist das Objekt, das der Harness liest: Tests ändern darüber z. B. unmountError nachträglich.
+    const opts = {
+      initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [] },
+      ...overrides,
+      deps: { readProcMounts: () => box.proc, mountRoot: '/r', ...overrides.deps }
+    };
+    const h = makeHarness(opts);
+    const baseUrl = await h.start();
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body) =>
+      fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-SSM': '1' },
+        body: JSON.stringify(body)
+      });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    box.proc = `docker1:/ ${fs.realpathSync(h.home)}/mnt/docker1 fuse.sshfs rw 0 0\n`;
+    return { h, post, get, box, opts };
+  }
+
+  it('wechselt, zieht um und liefert das neue Verzeichnis in GET /api/hosts', async () => {
+    const { h, post, get } = await setup();
+    try {
+      const res = await post('/api/mount-base', { mountBase: '~/netz' });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.pending, false);
+      assert.deepEqual(body.results.map((r) => [r.key, r.status]), [['docker1', 'moved']]);
+      assert.deepEqual(h.mountCalls, [{ unmount: 'docker1', opts: { path: undefined } }, 'docker1']);
+      assert.equal(h.getState().mountBase, '~/netz');
+      assert.equal('mountBaseMigration' in h.getState(), false);
+      assert.ok(fs.statSync(path.join(h.home, 'netz')).isDirectory());
+      const hosts = await (await get('/api/hosts')).json();
+      assert.equal(hosts.mountBase, '~/netz');
+      assert.equal(hosts.mountBaseMigration, null);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Review Focus 1: belegt → offener Umzug, Erneut versuchen räumt ihn ab', async () => {
+    const { h, post, get, opts } = await setup({ unmountError: Object.assign(new Error('belegt'), { code: 'BUSY' }) });
+    try {
+      let body = await (await post('/api/mount-base', { mountBase: '~/netz' })).json();
+      assert.equal(body.pending, true);
+      assert.deepEqual(body.results.map((r) => r.status), ['busy']);
+      assert.equal(h.getState().mountBase, '~/netz');
+      assert.deepEqual(h.getState().mountBaseMigration, { from: ['~/mnt'] });
+      assert.deepEqual((await (await get('/api/hosts')).json()).mountBaseMigration, { from: ['~/mnt'] });
+
+      opts.unmountError = undefined;
+      body = await (await post('/api/mount-base/retry', {})).json();
+      assert.equal(body.pending, false);
+      assert.deepEqual(body.results.map((r) => r.status), ['moved']);
+      assert.equal('mountBaseMigration' in h.getState(), false);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('lehnt ungültige Verzeichnisse mit 400 ab und ändert nichts; gleicher Pfad ist kein Umzug', async () => {
+    const { h, post } = await setup();
+    try {
+      let res = await post('/api/mount-base', { mountBase: '/etc' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error, 'Das Basisverzeichnis muss im Home-Verzeichnis liegen.');
+      res = await post('/api/mount-base', { mountBase: 42 });
+      assert.equal(res.status, 400);
+      assert.equal(h.getState().mountBase, undefined);
+      res = await post('/api/mount-base', { mountBase: '~/mnt' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, results: [], pending: false });
+      assert.deepEqual(h.mountCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('antwortet bei unvollständiger SSH-Konfiguration mit 409', async () => {
+    const { h, post } = await setup({ hostsResult: { hosts: [], groupHints: {}, complete: false } });
+    try {
+      assert.equal((await post('/api/mount-base', { mountBase: '~/netz' })).status, 409);
+      assert.equal((await post('/api/mount-base/retry', {})).status, 409);
+    } finally {
+      await h.stop();
+    }
+  });
+});

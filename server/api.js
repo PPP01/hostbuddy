@@ -3,7 +3,8 @@ import path from 'node:path';
 import { findCoveringMount, resolveOpenPath } from './mounts.js';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { MODES as OPEN_MODES } from './workspace.js';
-import { ALIAS_RE, validateNewHost } from './sshconfig.js';
+import { ALIAS_RE, findHost, validateNewHost } from './sshconfig.js';
+import { checkMountBase, migrateFrom } from './mountBase.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
 import {
@@ -37,9 +38,14 @@ import {
   normalizePinned,
   setTarget,
   resolveMountTarget,
-  mountBasePath
+  mountBasePath,
+  setMountBase,
+  setMountBaseMigration,
+  smbLinkTargets,
+  targetsView,
+  DEFAULT_MOUNT_BASE
 } from './state.js';
-import { validateTarget } from './targets.js';
+import { expandTarget, validateBase, validateTarget } from './targets.js';
 import { buildTrayMenu } from './trayMenu.js';
 import { buildSmbView, buildSmbHosts, findShare, isValidPassword, isValidCredField } from './smb.js';
 
@@ -172,7 +178,9 @@ export function createApp(deps) {
     // Für eigene Mount-Ziele (#9) und das Basisverzeichnis (#8): Home zum Auflösen von »~«; mountRoot (CIFS-Baum)
     // für den Umzug der SMB-Links.
     home,
-    mountRoot
+    mountRoot,
+    // /proc/mounts lesen (#8: Prüfen und Umziehen des Basisverzeichnisses).
+    readProcMounts = () => ''
   } = deps;
   // Die Adapter in kinds.js erwarten die Backends als ein Objekt.
   const backends = { mounts, smb };
@@ -212,6 +220,38 @@ export function createApp(deps) {
     } catch (err) {
       sendStateError(res, err);
     }
+  }
+
+  // Echter Pfad eines gespeicherten bzw. absoluten Verzeichnisses; ohne auflösbaren Pfad der Pfad selbst.
+  const realOr = (p) => fs.promises.realpath(p).catch(() => p);
+
+  // Zieht die Mounts aus den gespeicherten alten Verzeichnissen `from` um. Im offenen Umzug bleibt ein Verzeichnis,
+  // solange dort etwas belegt ist oder sich nicht aushängen ließ; andere offene Verzeichnisse bleiben unberührt (#8).
+  async function migrateAll(from, hosts) {
+    const results = [];
+    const stillPending = [];
+    for (const stored of from) {
+      const abs = expandTarget(stored, home);
+      if (!abs) continue;
+      const state = stateStore.load();
+      const run = await migrateFrom(await realOr(abs), {
+        readProcMounts,
+        mounts,
+        smb,
+        mountRoot,
+        findHost: (alias) => findHost(hosts, alias) ?? null,
+        resolveCreds: (host) => MOUNT_KINDS[KIND.SSH].resolveCreds(host, {}, stateStore.load(), secrets),
+        rmdir: (p) => fs.promises.rmdir(p),
+        linkTargets: smbLinkTargets(state, home)
+      });
+      results.push(...run.results);
+      if (run.pending) stillPending.push(stored);
+    }
+    const latest = stateStore.load();
+    const others = (latest.mountBaseMigration?.from ?? []).filter((f) => !from.includes(f));
+    const next = [...others, ...stillPending];
+    stateStore.save(setMountBaseMigration(latest, next));
+    return { results, pending: next.length > 0 };
   }
 
   // Verlauf nach erfolgreichem Einhängen; ein Speicherfehler darf das Einhängen nicht scheitern lassen.
@@ -482,7 +522,7 @@ export function createApp(deps) {
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
       const { state, complete, view } = loadView();
-      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets: state.targets ?? [], complete, codeOpened: workspace.hasOpened() });
+      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets: targetsView(state, home), mountBase: state.mountBase ?? DEFAULT_MOUNT_BASE, mountBaseMigration: state.mountBaseMigration ?? null, complete, codeOpened: workspace.hasOpened() });
     }],
 
     ['GET /api/tray', async (_req, res) => {
@@ -726,6 +766,55 @@ export function createApp(deps) {
         stored = checked.stored;
       }
       await mutateStateLocal(res, (s) => setTarget(s, resolved, stored, { shared: body.shared }));
+    }],
+
+    ['POST /api/mount-base', async (_req, res, body) => {
+      // Basisverzeichnis wechseln (#8): prüfen und speichern, dann aus dem alten Verzeichnis umziehen.
+      const data = requireComplete(res);
+      if (!data) return;
+      if (typeof body.mountBase !== 'string') {
+        sendJson(res, 400, { error: 'Ungültiger Pfad.', code: 'INVALID' });
+        return;
+      }
+      try {
+        const state = stateStore.load();
+        const oldStored = state.mountBase ?? DEFAULT_MOUNT_BASE;
+        const wanted = validateBase(body.mountBase, { home });
+        if (wanted.ok && (await realOr(wanted.path)) === (await realOr(mountBasePath(state, home)))) {
+          stateStore.save(setMountBase(state, wanted.stored));
+          sendJson(res, 200, { ok: true, results: [], pending: false });
+          return;
+        }
+        const checked = await checkMountBase(body.mountBase, {
+          home,
+          state,
+          readProcMounts,
+          realpath: (p) => fs.promises.realpath(p),
+          readdir: (p) => fs.promises.readdir(p),
+          mkdir: (p) => fs.promises.mkdir(p, { recursive: true })
+        });
+        if (!checked.ok) {
+          sendJson(res, 400, { error: checked.message, code: 'INVALID' });
+          return;
+        }
+        // Erst speichern (neue Mounts landen sofort im neuen Verzeichnis), das alte vorläufig als offen merken.
+        const from = [...(state.mountBaseMigration?.from ?? []).filter((f) => f !== oldStored), oldStored];
+        stateStore.save(setMountBaseMigration(setMountBase(state, checked.stored), from));
+        sendJson(res, 200, { ok: true, ...(await migrateAll([oldStored], data.hosts)) });
+      } catch (err) {
+        sendStateError(res, err);
+      }
+    }],
+
+    ['POST /api/mount-base/retry', async (_req, res) => {
+      const data = requireComplete(res);
+      if (!data) return;
+      try {
+        const from = stateStore.load().mountBaseMigration?.from ?? [];
+        sendJson(res, 200, { ok: true, ...(await migrateAll(from, data.hosts)) });
+      } catch (err) {
+        sendStateError(res, err);
+      }
     }],
 
     ['POST /api/favorites/order', async (_req, res, body) => {
