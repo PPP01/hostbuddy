@@ -1,5 +1,5 @@
 <script>
-  import { configLocked, favoriteAction, persistAction } from './viewModel.js';
+  import { configLocked, starAction, pinAction, persistAction } from './viewModel.js';
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
@@ -7,6 +7,7 @@
   import FolderBrowser from './FolderBrowser.svelte';
   import SmbServerPanel from './SmbServerPanel.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import PinToggle from './parts/PinToggle.svelte';
   import PersistToggle from './parts/PersistToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
   import MountLocation from './parts/MountLocation.svelte';
@@ -66,7 +67,12 @@
       {:else}
         {target.label}
       {/if}
-      <FavoriteToggle on={target.favorite} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...favoriteAction(target))} />
+      {#if target.canFavorite}
+        <FavoriteToggle on={target.favorite} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...starAction(target))} />
+      {/if}
+      {#if target.canPin}
+        <PinToggle on={target.pinned} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...pinAction(target))} />
+      {/if}
       <PersistToggle on={target.persistent} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...persistAction(target))} />
     </h2>
     <p class="endpoint">{target.endpoint}</p>

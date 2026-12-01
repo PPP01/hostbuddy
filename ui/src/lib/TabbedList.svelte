@@ -6,16 +6,17 @@
     resolveEntries,
     filterGroups,
     matchesQuery,
-    pinnedItems,
-    reorderPinned,
+    favoriteItems,
+    reorderFavorites,
     mountedItems,
     rowTarget
   } from './viewModel.js';
   import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
+  import PinIcon from './parts/PinIcon.svelte';
   import EntryList from './EntryList.svelte';
 
-  // row(host, handle, menuExtra) zeichnet eine Zeile im Reiterinhalt, mountedRow(host, target) eine im Bereich
+  // row(host, handle, menuExtra, path) zeichnet eine Zeile im Reiterinhalt, mountedRow(host, target) eine im Bereich
   // »Eingehängt« (host: der echte Eintrag, target: sein Ziel, bei Teilmounts der Ordner).
   let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, row, mountedRow } = $props();
 
@@ -40,8 +41,8 @@
     }
   }
 
-  // Startreiter einmalig beim Einblenden; spätere Änderungen an `pinned` wechseln den Reiter nicht.
-  let tab = $state(initialTab(loadTab(), untrack(() => view.pinned.length)));
+  // Startreiter einmalig beim Einblenden; spätere Änderungen an den gepinnten Einträgen wechseln den Reiter nicht.
+  let tab = $state(initialTab(loadTab(), untrack(() => view.favorites.filter((e) => e.level === 1).length)));
   // Suchbegriff: bleibt beim Reiterwechsel stehen, wird nicht gespeichert.
   let query = $state('');
   let tabEls = $state([]);
@@ -59,13 +60,15 @@
   const filtering = $derived(query.trim() !== '');
   const mounted = $derived(mountedItems(view.groups, smb));
 
-  const pinnedRows = $derived(resolveEntries(view.pinned, view.groups, smb));
-  const pinnedVisible = $derived(pinnedItems(pinnedRows.filter((r) => matchesQuery(r.host, query))));
+  // Links stehen nur gepinnte Einträge (Stufe 1); Stufe 2 (nur Stern) erscheint im rechten Panel.
+  const pinnedEntries = $derived(view.favorites.filter((e) => e.level === 1));
+  const pinnedRows = $derived(resolveEntries(pinnedEntries, view.groups, smb));
+  const pinnedVisible = $derived(favoriteItems(pinnedRows.filter((r) => matchesQuery(r.host, query))));
 
   const recentRows = $derived(resolveEntries(view.recent, view.groups, smb));
   // Gleiches ID-Schema wie bei den Favoriten; der Zeitpunkt steht als Tooltip am Eintrag.
   const recentVisible = $derived(
-    pinnedItems(recentRows.filter((r) => matchesQuery(r.host, query))).map((item) => ({
+    favoriteItems(recentRows.filter((r) => matchesQuery(r.host, query))).map((item) => ({
       ...item,
       title: `Eingehängt am ${new Date(item.entry.at).toLocaleString('de-DE')}`
     }))
@@ -112,10 +115,10 @@
     await refreshQuietly();
   }
 
-  // Gesendet wird die rohe Liste: ausgeblendete Einträge behalten ihre Position (gleiche Menge für den Server).
+  // Gesendet wird die Liste der gepinnten Einträge: ausgeblendete Einträge behalten ihre Position (gleiche Menge für den Server).
   function reorder(visibleEntries) {
     return mutate(
-      () => api.setPinnedOrder(reorderPinned(view.pinned, visibleEntries)),
+      () => api.setFavoritesOrder(reorderFavorites(pinnedEntries, visibleEntries)),
       'Die Reihenfolge der Favoriten konnte nicht gespeichert werden.'
     );
   }
@@ -133,7 +136,7 @@
 </script>
 
 {#snippet pinnedRow(item, handle)}
-  {@render row(item.host, handle)}
+  {@render row(item.host, handle, undefined, item.path)}
 {/snippet}
 
 {#snippet recentRow(item)}
@@ -177,6 +180,7 @@
         onclick={() => select(t.id)}
         onkeydown={(e) => onTabKeydown(e, i)}
       >
+        {#if t.icon === 'pin'}<PinIcon />{/if}
         {t.label}
       </button>
     {/each}
@@ -188,7 +192,7 @@
         items={pinnedVisible}
         sortable={!filtering}
         emptyText={pinnedRows.length === 0
-          ? 'Noch keine Favoriten – im rechten Panel mit ☆ oder per Rechtsklick setzen.'
+          ? 'Noch nichts gepinnt – im rechten Panel oder per Rechtsklick pinnen.'
           : 'Keine Treffer.'}
         onReorder={reorder}
         row={pinnedRow}
@@ -246,6 +250,9 @@
   }
 
   .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
     padding: 0.35rem 0.7rem;
     border: 1px solid transparent;
     border-bottom: 0;

@@ -28,8 +28,8 @@
     {#snippet mountedRow(host, target)}
       {@render line(host, target)}
     {/snippet}
-    {#snippet row(host, handle, menuExtra)}
-      {@render line(host, mountTarget(host), handle, menuExtra)}
+    {#snippet row(host, handle, menuExtra, path)}
+      {@render line(host, mountTarget(host, path), handle, menuExtra)}
     {/snippet}
   </TabbedList>
 </div>

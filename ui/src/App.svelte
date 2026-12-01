@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, resolveSelection, smbEntries, withPinnedShares, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, resolveSelection, smbEntries, withFavorites, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -15,7 +15,7 @@
 
   const api = createApi();
 
-  let view = $state({ groups: [], pinned: [], persistent: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], favorites: [], persistent: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -76,7 +76,7 @@
     }
   });
 
-  const smbServers = $derived(withPinnedShares(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.pinned, view.persistent));
+  const smbServers = $derived(withFavorites(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.favorites, view.persistent));
   const smbHostEntries = $derived(smbEntries(smbServers));
 
   const namedGroups = $derived(
@@ -94,7 +94,7 @@
       serverCodeOpened = serverCodeOpened || Boolean(hostsData.codeOpened);
       view = {
         ...hostsData,
-        pinned: hostsData.pinned ?? [],
+        favorites: hostsData.favorites ?? [],
         persistent: hostsData.persistent ?? [],
         recent: hostsData.recent ?? [],
         codeOpened: view.codeOpened || serverCodeOpened,

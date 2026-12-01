@@ -5,14 +5,14 @@
   import { PINNED_ZONE } from './viewModel.js';
   import { targetLabel } from './mountTarget.js';
 
-  // items: [{ id, entry, host, title? }]; row(item, handle) zeichnet eine Zeile.
+  // items: [{ id, entry, host, path?, title? }]; row(item, handle) zeichnet eine Zeile.
   // Mit `sortable` eine Zone mit Ziehgriffen (deutsche Bedienhilfe-Texte setzt SortableLayout global).
   let { items, sortable = false, emptyText = '', onReorder, row } = $props();
 
   const FLIP_MS = 150;
 
   // Beschriftung für Bedienhilfen: Freigaben als »host / freigabe«, SSH-Server mit Alias.
-  const itemLabel = (item) => targetLabel(item.host);
+  const itemLabel = (item) => targetLabel(item.host, item.path);
 
   // Lokale Kopie; die Bibliothek verlangt, dass die Zone ihre Items aus consider/finalize übernimmt.
   let local = $state.raw([]);

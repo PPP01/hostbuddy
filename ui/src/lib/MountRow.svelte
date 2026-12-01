@@ -1,14 +1,15 @@
 <script>
-  import { configLocked, persistAction } from './viewModel.js';
+  import { configLocked, persistAction, starAction, pinAction } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import PinToggle from './parts/PinToggle.svelte';
   import PersistToggle from './parts/PersistToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
   import MountLocation from './parts/MountLocation.svelte';
 
   // Eine Zeile für Favoriten-Ordner (auch »/«) und SMB-Freigaben; Aktionen laufen am target.
-  // favorite: { on, removeOnly, onToggle }. disabled (SSH-Konfiguration unvollständig) sperrt nur Stern und Anker
+  // removeOnly: der Stern kann nur entfernen (Favoritenliste). disabled (SSH-Konfiguration unvollständig) sperrt nur Stern und Anker
   // eines SSH-Ziels (configLocked); die Knöpfe bleiben bedienbar.
   let {
     target,
@@ -16,7 +17,7 @@
     label = target.label,
     buttonStyle = 'both',
     disabled = false,
-    favorite,
+    removeOnly = false,
     mono = false
   } = $props();
 
@@ -26,7 +27,18 @@
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <li class="row" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-  <FavoriteToggle on={favorite.on} {label} disabled={locked} removeOnly={favorite.removeOnly} onToggle={favorite.onToggle} />
+  {#if target.canFavorite}
+    <FavoriteToggle
+      on={target.favorite}
+      {label}
+      disabled={locked}
+      {removeOnly}
+      onToggle={() => actions.runAt(target, ...starAction(target))}
+    />
+  {/if}
+  {#if target.canPin}
+    <PinToggle on={target.pinned} {label} disabled={locked} onToggle={() => actions.runAt(target, ...pinAction(target))} />
+  {/if}
   <PersistToggle
     on={target.persistent}
     {label}

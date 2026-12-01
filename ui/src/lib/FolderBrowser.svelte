@@ -1,10 +1,11 @@
 <script>
   import { onMount } from 'svelte';
-  import { configLocked, favoriteAction } from './viewModel.js';
+  import { configLocked, starAction, pinAction } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionBar from './parts/ActionBar.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
+  import PinToggle from './parts/PinToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
 
   let { host, api, actions, buttonStyle = 'both', disabled = false, startOpen = false } = $props();
@@ -104,7 +105,12 @@
                 {buttonStyle}
                 onRun={(key) => actions.runAt(folder, key)}
               />
-              <FavoriteToggle on={folder.favorite} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...favoriteAction(folder))} />
+              {#if folder.canFavorite}
+                <FavoriteToggle on={folder.favorite} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...starAction(folder))} />
+              {/if}
+              {#if folder.canPin}
+                <PinToggle on={folder.pinned} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...pinAction(folder))} />
+              {/if}
               <button
                 type="button"
                 class="more"

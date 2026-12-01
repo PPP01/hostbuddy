@@ -1,5 +1,4 @@
 <script>
-  import { favoriteAction } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import MountRow from './MountRow.svelte';
 
@@ -15,15 +14,7 @@
     {#each favorites as path (path)}
       {@const folder = mountTarget(host, path)}
       <!-- Jeder Pfad steht in favorites: der Stern entfernt den Favoriten. -->
-      <MountRow
-        target={folder}
-        {actions}
-        label={path}
-        mono
-        {buttonStyle}
-        {disabled}
-        favorite={{ on: true, removeOnly: true, onToggle: () => actions.runAt(folder, ...favoriteAction(folder)) }}
-      />
+      <MountRow target={folder} {actions} label={path} mono {buttonStyle} {disabled} removeOnly />
     {/each}
   </ul>
 {/if}

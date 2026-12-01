@@ -1,11 +1,12 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { favoriteAction, findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { pinAction, findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import MountRow from './MountRow.svelte';
   import SmbIcon from './SmbIcon.svelte';
+  import PinToggle from './parts/PinToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
 
   // target: Ziel des Servers; seine Beschriftung steht im Kopf.
@@ -79,14 +80,7 @@
 
 {#snippet shareRow(row)}
   {@const share = mountTarget(row.host)}
-  <MountRow
-    target={share}
-    {actions}
-    label={row.name}
-    {buttonStyle}
-    {disabled}
-    favorite={{ on: row.favorite, onToggle: () => actions.runAt(share, ...favoriteAction(share)) }}
-  />
+  <MountRow target={share} {actions} label={row.name} {buttonStyle} {disabled} />
 {/snippet}
 
 {#snippet shareList(list)}
@@ -103,6 +97,9 @@
     <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
     <SmbIcon decorative />
     {target.label}
+    {#if target.canPin}
+      <PinToggle on={target.pinned} label={target.label} onToggle={() => actions.runAt(target, ...pinAction(target))} />
+    {/if}
     <span class="server-actions"><HostActions {target} {actions} {buttonStyle} /></span>
   </h2>
   <p class="endpoint">{target.endpoint}</p>

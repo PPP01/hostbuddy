@@ -113,8 +113,8 @@
       {#snippet mountedRow(_host, target)}
         {@render item(target)}
       {/snippet}
-      {#snippet row(host, handle, menuExtra)}
-        {@render item(mountTarget(host), handle, menuExtra)}
+      {#snippet row(host, handle, menuExtra, path)}
+        {@render item(mountTarget(host, path), handle, menuExtra)}
       {/snippet}
     </TabbedList>
   </div>
