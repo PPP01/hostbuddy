@@ -1,0 +1,7 @@
+{
+  "uuid": "shell-test-helper@local",
+  "name": "ssh-mounter Prüfhilfe",
+  "description": "Nur für scripts/shell-test.sh: schaltet in der headless Prüf-Shell den unsicheren Modus ein (Eval, Screenshot).",
+  "shell-version": ["46"],
+  "version": 1
+}

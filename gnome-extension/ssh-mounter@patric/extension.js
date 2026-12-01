@@ -234,7 +234,9 @@ export default class SshMounterExtension extends Extension {
             return this._ensuring;
         this._ensuring = (async () => {
             try {
-                const argv = GLib.find_program_in_path('systemd-run')
+                // SSM_NO_SYSTEMD_RUN=1: ohne eigenen Scope starten (Prüfskript in headless Shell).
+                const useScope = GLib.getenv('SSM_NO_SYSTEMD_RUN') !== '1' && GLib.find_program_in_path('systemd-run');
+                const argv = useScope
                     ? ['systemd-run', '--user', '--scope', '--quiet', '--collect', this._script, '--background']
                     : [this._script, '--background'];
                 const proc = Gio.Subprocess.new(argv,
