@@ -1,10 +1,11 @@
 <script>
-  import { configLocked, starAction, pinAction, persistAction } from './viewModel.js';
+  import { configLocked, starAction, pinAction, persistAction, hostPanelSections } from './viewModel.js';
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
+  import MountRow from './MountRow.svelte';
   import SmbServerPanel from './SmbServerPanel.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
   import PinToggle from './parts/PinToggle.svelte';
@@ -30,6 +31,8 @@
 
   const target = $derived(mountTarget(host, path));
   const locked = $derived(configLocked(target, disabled));
+  // Eingehängte Ordner ohne Stern (#3): bleiben sichtbar und lassen sich hier wieder favorisieren.
+  const mountedPaths = $derived(hostPanelSections(host).mounted);
 </script>
 
 {#if target.kind === KIND.SMB_SERVER}
@@ -81,13 +84,23 @@
       <HostActions {target} {actions} {buttonStyle} panelHead />
     </div>
     {#if target.kind === KIND.SSH}
-      <section class="favorites">
+      <section class="part">
         <h3>Favoriten</h3>
         <FavoriteList {host} {actions} {buttonStyle} {disabled} />
-        {#key host.alias}
-          <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
-        {/key}
       </section>
+      {#if mountedPaths.length > 0}
+        <section class="part">
+          <h3>Eingehängt</h3>
+          <ul class="rows">
+            {#each mountedPaths as mountedPath (mountedPath)}
+              <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {buttonStyle} {disabled} />
+            {/each}
+          </ul>
+        </section>
+      {/if}
+      {#key host.alias}
+        <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
+      {/key}
     {/if}
   </div>
 {/if}
@@ -133,10 +146,19 @@
     font-size: 1rem;
   }
 
-  .favorites {
+  .part {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+  }
+
+  .rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
   }
 
   p {

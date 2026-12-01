@@ -316,6 +316,14 @@ export function smbPanelSections(rows) {
   };
 }
 
+// SSH-Host-Panel wie smbPanelSections: Favoriten-Pfade und eingehängte Ordner ohne Stern – jeder Pfad steht
+// in genau einer Liste, ein entfavorisierter, aber eingehängter Ordner bleibt so erreichbar.
+export function hostPanelSections(host) {
+  const favorites = host.favorites ?? [];
+  const mounted = (host.mounts ?? []).map((m) => m.path).filter((p) => !favorites.includes(p));
+  return { favorites, mounted };
+}
+
 export function smbBrowserOpenByDefault(serverHost, smbData) {
   const favorites = findSmbData(smbData, serverHost.host)?.favorites?.length ?? 0;
   return favorites === 0 && (serverHost.mountedCount ?? 0) === 0;

@@ -35,6 +35,7 @@ import {
   smbServerRows,
   smbBrowserOpenByDefault,
   smbPanelSections,
+  hostPanelSections,
   mountedItems,
   RECENT_LIMITS,
   entryAlias,
@@ -470,6 +471,19 @@ describe('SMB-Server als Einträge', () => {
     assert.ok(items.every((r) => !('label' in r)), 'keine Sammelzeile mit eigener Beschriftung');
     const two = [{ host: 'nas1', shares: [{ name: 'Filme', mounted: true }] }, { host: 'nas2', shares: [{ name: 'Filme', mounted: true }] }];
     assert.deepEqual(mountedItems([], two).map((r) => r.host.alias), ['nas1/Filme', 'nas2/Filme']);
+  });
+
+  it('hostPanelSections: eingehängte Ordner ohne Stern stehen unter »Eingehängt«, jeder Ordner genau einmal (#3)', () => {
+    const host = {
+      alias: 'fhem',
+      favorites: ['/opt/fhem', '/var/log'],
+      mounts: [{ path: '/etc', mountpoint: '/m/1' }, { path: '/opt/fhem', mountpoint: '/m/2' }]
+    };
+    assert.deepEqual(hostPanelSections(host), { favorites: ['/opt/fhem', '/var/log'], mounted: ['/etc'] });
+  });
+
+  it('hostPanelSections: ohne Favoriten und Mounts leer', () => {
+    assert.deepEqual(hostPanelSections({ alias: 'x' }), { favorites: [], mounted: [] });
   });
 
   it('smbPanelSections: jede Freigabe genau in Favoriten, Eingehängt oder Freigaben', () => {
