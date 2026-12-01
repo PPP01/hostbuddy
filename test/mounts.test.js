@@ -138,14 +138,24 @@ describe('Teilmounts: mount und unmount', () => {
     const info = await mounts.mount('fhem', { path: '/opt/fhem' });
     assert.deepEqual(dirs, ['/m/fhem.opt-fhem']);
     assert.equal(calls[0].cmd, 'sshfs');
-    assert.deepEqual(calls[0].args.slice(0, 2), ['fhem:/opt/fhem', '/m/fhem.opt-fhem']);
+    // Quelle mit »/«, damit sshfs Symlinks folgt (#7); erkannt wird der Ordner weiter ohne »/«.
+    assert.deepEqual(calls[0].args.slice(0, 2), ['fhem:/opt/fhem/', '/m/fhem.opt-fhem']);
     assert.deepEqual(info, { alias: 'fhem', remotePath: '/opt/fhem', mountpoint: '/m/fhem.opt-fhem', partial: true });
+  });
+
+  it('hängt einen Ordner mit neuer Quelle wieder aus', async () => {
+    const { mounts, calls } = setup();
+    await mounts.mount('fhem', { path: '/opt/fhem' });
+    await mounts.unmount('fhem', { path: '/opt/fhem' });
+    const um = calls.find((c) => c.cmd === 'fusermount3');
+    assert.ok(um, 'fusermount3 wurde aufgerufen');
+    assert.equal(um.args[1], '/m/fhem.opt-fhem');
   });
 
   it('normalisiert abschließenden Schrägstrich; path / ist der Ganz-Host-Mount', async () => {
     const a = setup();
     await a.mounts.mount('fhem', { path: '/opt/fhem/' });
-    assert.equal(a.calls[0].args[0], 'fhem:/opt/fhem');
+    assert.equal(a.calls[0].args[0], 'fhem:/opt/fhem/');
     const b = setup();
     const info = await b.mounts.mount('fhem', { path: '/' });
     assert.equal(b.calls[0].args[0], 'fhem:/');
@@ -262,9 +272,17 @@ describe('Teilmounts: mount und unmount', () => {
 });
 
 describe('sshfsArgs mit Pfad', () => {
-  it('nimmt den Pfad als Quelle, Standard ist /', () => {
-    assert.equal(sshfsArgs('fhem', '/m/x', { path: '/opt/fhem' })[0], 'fhem:/opt/fhem');
+  it('hängt bei einem Ordner einen Schrägstrich an, damit sshfs Symlinks folgt', () => {
+    assert.equal(sshfsArgs('fhem', '/m/x', { path: '/opt/fhem' })[0], 'fhem:/opt/fhem/');
+    assert.equal(sshfsArgs('fhem', '/m/x', { path: '/' })[0], 'fhem:/');
     assert.equal(sshfsArgs('fhem', '/m/x')[0], 'fhem:/');
+  });
+
+  it('erkennt Quellen mit und ohne abschließenden Schrägstrich gleich', () => {
+    const text = 'fhem:/opt/fhem/ /m/fhem.opt-fhem fuse.sshfs rw 0 0\nfhem:/srv /m/fhem.srv fuse.sshfs rw 0 0\n';
+    const mounts = toSshfsMounts(parseProcMounts(text, '/m'));
+    assert.deepEqual(mounts.map((m) => m.remotePath), ['/opt/fhem', '/srv']);
+    assert.ok(mounts.every((m) => m.partial));
   });
 });
 

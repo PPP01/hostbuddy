@@ -80,11 +80,15 @@ export function findCoveringMount(list, alias, remotePath) {
 
 const COMMON_SSHFS_OPTIONS = 'reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=8';
 
+// Ein Ordner bekommt in der Quelle einen abschließenden »/«: sshfs prüft den Startpfad per lstat, und das
+// folgt einem Symlink (z. B. /share/media → VOLUME1_DATA/media/ auf einem NAS) nur mit »/« (#7). Die
+// Erkennung in toSshfsMounts entfernt den »/« wieder, gespeichert und angezeigt wird weiter der Link-Pfad.
 export function sshfsArgs(alias, mountpoint, { password = false, path = '/' } = {}) {
   const opts = password
     ? `${COMMON_SSHFS_OPTIONS},password_stdin,NumberOfPasswordPrompts=1,PubkeyAuthentication=no,PreferredAuthentications=password,StrictHostKeyChecking=yes`
     : `${COMMON_SSHFS_OPTIONS},BatchMode=yes,StrictHostKeyChecking=accept-new`;
-  return [`${alias}:${path}`, mountpoint, '-o', opts];
+  const source = path.endsWith('/') ? path : `${path}/`;
+  return [`${alias}:${source}`, mountpoint, '-o', opts];
 }
 
 /**
