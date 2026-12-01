@@ -7,6 +7,7 @@ import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
 import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
+import { tildePath } from './targets.js';
 
 /**
  * Liefert alle Mounts aus /proc/mounts, deren Mountpunkt ein direktes Kind von base ist.
@@ -224,7 +225,7 @@ export function createMounts(deps) {
       throw makeCodedError('MOUNT_FAILED', `Ziel führt über einen symbolischen Link aus dem Home-Verzeichnis heraus: ${target} → ${real}`);
     }
     if (real === realBase || real.startsWith(`${realBase}/`)) {
-      throw makeCodedError('MOUNT_FAILED', `Ziel führt über einen symbolischen Link nach ~/mnt: ${target} → ${real}`);
+      throw makeCodedError('MOUNT_FAILED', `Ziel führt über einen symbolischen Link ins Basisverzeichnis (${tildePath(base(), home)}): ${target} → ${real}`);
     }
     return real;
   }

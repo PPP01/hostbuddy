@@ -118,4 +118,21 @@ describe('createBackends', () => {
     const entry = await mounts.mount('nas');
     assert.equal(entry.mountpoint, path.join(fs.realpathSync(home), 'platte', 'netz', 'nas'));
   });
+  it('Review M-1: räumt Ordner in einem verlinkten alten Verzeichnis (ownBases) über den echten Pfad weg', async () => {
+    const realOld = path.join(fs.realpathSync(home), 'platte', 'alt');
+    fs.mkdirSync(path.join(realOld, 'web'), { recursive: true });
+    fs.symlinkSync(realOld, path.join(home, 'alt'));
+    let proc = `web:/ ${realOld}/web fuse.sshfs rw 0 0`;
+    const { mounts } = createBackends({
+      home,
+      env: { SSM_SMB_PROBE: '0' },
+      uid: 1,
+      mountBase: () => path.join(home, 'neu'),
+      ownBases: () => [path.join(home, 'alt')],
+      run: async (cmd) => { if (cmd === 'fusermount3') proc = ''; return { code: 0, stdout: '', stderr: '' }; },
+      readProcMounts: () => proc
+    });
+    await mounts.unmount('web');
+    assert.equal(fs.existsSync(path.join(realOld, 'web')), false);
+  });
 });

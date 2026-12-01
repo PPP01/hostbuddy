@@ -34,7 +34,9 @@ export function validateTarget(raw, { home, base }) {
   });
   if (!checked.ok) return checked;
   const baseDir = path.posix.normalize(base);
-  if (checked.path === baseDir || isInside(checked.path, baseDir)) return { ok: false, message: 'Ziele unter ~/mnt sind nicht erlaubt.' };
+  if (checked.path === baseDir || isInside(checked.path, baseDir)) {
+    return { ok: false, message: `Ziele im Basisverzeichnis (${tildePath(baseDir, home)}) sind nicht erlaubt.` };
+  }
   return checked;
 }
 
@@ -54,6 +56,13 @@ function checkInHome(raw, home, messages) {
   if (abs === homeDir) return { ok: false, message: messages.self };
   if (!isInside(abs, homeDir)) return { ok: false, message: messages.outside };
   return { ok: true, path: abs, stored: `~/${abs.slice(homeDir.length + 1)}` };
+}
+
+/** Pfad im Home in der Form »~/…« (für Meldungen); andere Pfade unverändert. */
+export function tildePath(abs, home) {
+  const homeDir = path.posix.normalize(home);
+  if (abs === homeDir) return '~';
+  return isInside(abs, homeDir) ? `~/${abs.slice(homeDir.length + 1)}` : abs;
 }
 
 /** Beschriftung eines Eintrags: SSH »alias« bzw. »alias: /pfad«, SMB »host: /freigabe«. */

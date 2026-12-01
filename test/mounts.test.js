@@ -947,6 +947,14 @@ describe('Eigene Ziele (#9): Symlinks im Zielpfad (Review I-1)', () => {
     assert.equal(info.mountpoint, '/data/home/u/p/ha');
   });
 
+  it('Review I-2: ein Symlink ins Basisverzeichnis nennt das tatsächliche Basisverzeichnis', async () => {
+    const { mounts } = setup({ '/home/u': '/home/u', '/home/u/projekte': '/home/u/mnt/projekte' });
+    await assert.rejects(mounts.mount('ha', { path: '/config', target: { path: '/home/u/projekte/ha', shared: false } }), {
+      code: 'MOUNT_FAILED',
+      message: 'Ziel führt über einen symbolischen Link ins Basisverzeichnis (~/mnt): /home/u/projekte/ha → /home/u/mnt/projekte/ha'
+    });
+  });
+
   it('meldet einen Pfad, der sich nicht auflösen lässt, verständlich', async () => {
     const { mounts } = setup({});
     const m = createMounts({

@@ -37,7 +37,9 @@ export function createBackends({
   // Echter Pfad: der Kernel trägt Mountpunkte mit aufgelösten Symlinks in /proc/mounts ein.
   const mountsBase = () => realpathSyncOr(mountBase());
   const mountRoot = env.SSM_CIFS_MOUNT_ROOT || `/run/ssm-cifs/mnt/${uid}`;
-  const mounts = createMounts({ base: mountsBase, ownBases, home, uid, readProcMounts, run });
+  // Auch alte Verzeichnisse als echter Pfad, sonst erkennt isOwnFolder bei verlinktem Home deren Ordner nicht.
+  const realOwnBases = ownBases && (() => ownBases().map(realpathSyncOr));
+  const mounts = createMounts({ base: mountsBase, ownBases: realOwnBases, home, uid, readProcMounts, run });
   const smb = createSmb({
     base: mountsBase,
     mountRoot,

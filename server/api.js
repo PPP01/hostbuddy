@@ -230,9 +230,11 @@ export function createApp(deps) {
   async function migrateAll(from, hosts) {
     const results = [];
     const stillPending = [];
+    // Das aktuelle Basisverzeichnis ist nie ein »altes«: so ein Eintrag fällt ohne Umzug weg (Review I-1).
+    const current = await realOr(mountBasePath(stateStore.load(), home));
     for (const stored of from) {
       const abs = expandTarget(stored, home);
-      if (!abs) continue;
+      if (!abs || (await realOr(abs)) === current) continue;
       const state = stateStore.load();
       const run = await migrateFrom(await realOr(abs), {
         readProcMounts,
@@ -798,7 +800,13 @@ export function createApp(deps) {
           return;
         }
         // Erst speichern (neue Mounts landen sofort im neuen Verzeichnis), das alte vorläufig als offen merken.
-        const from = [...(state.mountBaseMigration?.from ?? []).filter((f) => f !== oldStored), oldStored];
+        // Offene alte Verzeichnisse, die auf das neue zeigen, entfallen (Review I-1).
+        const others = [];
+        for (const f of state.mountBaseMigration?.from ?? []) {
+          const abs = expandTarget(f, home);
+          if (f !== oldStored && abs && (await realOr(abs)) !== checked.path) others.push(f);
+        }
+        const from = [...others, oldStored];
         stateStore.save(setMountBaseMigration(setMountBase(state, checked.stored), from));
         sendJson(res, 200, { ok: true, ...(await migrateAll([oldStored], data.hosts)) });
       } catch (err) {

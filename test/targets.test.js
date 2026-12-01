@@ -37,8 +37,10 @@ describe('validateTarget', () => {
     assert.equal(msg('/home/user2/x'), 'Das Ziel muss im Home-Verzeichnis liegen.');
     assert.equal(msg('~'), 'Das Home-Verzeichnis selbst ist kein Ziel.');
     assert.equal(msg('/home/u'), 'Das Home-Verzeichnis selbst ist kein Ziel.');
-    assert.equal(msg('~/mnt'), 'Ziele unter ~/mnt sind nicht erlaubt.');
-    assert.equal(msg('~/mnt/x'), 'Ziele unter ~/mnt sind nicht erlaubt.');
+    assert.equal(msg('~/mnt'), 'Ziele im Basisverzeichnis (~/mnt) sind nicht erlaubt.');
+    assert.equal(msg('~/mnt/x'), 'Ziele im Basisverzeichnis (~/mnt) sind nicht erlaubt.');
+    // Review I-2: die Meldung nennt das tatsächliche Basisverzeichnis.
+    assert.equal(validateTarget('~/netz/x', { home, base: '/home/u/netz' }).message, 'Ziele im Basisverzeichnis (~/netz) sind nicht erlaubt.');
     assert.equal(msg('relativ'), 'Ungültiger Pfad.');
     assert.equal(validateTarget('/etc/x', { home, base }).ok, false);
   });

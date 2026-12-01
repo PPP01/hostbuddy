@@ -2863,6 +2863,30 @@ describe('Basisverzeichnis wechseln (#8)', () => {
     }
   });
 
+  it('Review I-1: Rückwechsel in ein leeres altes Verzeichnis hinterlässt keinen falschen offenen Umzug', async () => {
+    const { h, post, box, opts } = await setup({ unmountError: Object.assign(new Error('belegt'), { code: 'BUSY' }) });
+    try {
+      let body = await (await post('/api/mount-base', { mountBase: '~/netz' })).json();
+      assert.equal(body.pending, true);
+      // Der Nutzer gibt frei und hängt normal aus; danach hängt docker1 im neuen Verzeichnis.
+      opts.unmountError = undefined;
+      box.proc = `docker1:/ ${fs.realpathSync(h.home)}/netz/docker1 fuse.sshfs rw 0 0\n`;
+      body = await (await post('/api/mount-base', { mountBase: '~/mnt' })).json();
+      assert.equal(body.pending, false);
+      assert.equal(h.getState().mountBase, '~/mnt');
+      assert.equal('mountBaseMigration' in h.getState(), false);
+      // Ein offener Eintrag für das aktuelle Verzeichnis wird beim erneuten Versuch verworfen, ohne umzuziehen.
+      h.getState().mountBaseMigration = { from: ['~/mnt'] };
+      const calls = h.mountCalls.length;
+      body = await (await post('/api/mount-base/retry', {})).json();
+      assert.deepEqual(body, { ok: true, results: [], pending: false });
+      assert.equal(h.mountCalls.length, calls);
+      assert.equal('mountBaseMigration' in h.getState(), false);
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('lehnt ungültige Verzeichnisse mit 400 ab und ändert nichts; gleicher Pfad ist kein Umzug', async () => {
     const { h, post } = await setup();
     try {
