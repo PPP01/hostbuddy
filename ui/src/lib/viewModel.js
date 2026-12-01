@@ -105,7 +105,31 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
     ...lock,
     onSelect: () => run(...persist)
   };
-  return [...actionMenuItems(target.actions, run), star, pin, anchor, ...extra].filter(Boolean);
+  const targetItem = canSetTarget(target) && { label: 'Ziel ändern…', ...lock, onSelect: () => run('target') };
+  return [...actionMenuItems(target.actions, run), star, pin, anchor, targetItem, ...extra].filter(Boolean);
+}
+
+// Eigenes Mount-Ziel (#9): für SSH-Hosts, SSH-Ordner (nicht »/«, das ist der Host) und SMB-Freigaben.
+export function canSetTarget(target) {
+  if (target.kind === KIND.SSH_FOLDER) return target.path !== '/';
+  return target.kind === KIND.SSH || target.kind === KIND.SMB_SHARE;
+}
+
+// Standard-Ort ohne eigenes Ziel, wie der Server ihn bildet (ohne -2-Zusätze bei belegten Namen).
+export function defaultMountPath(target) {
+  if (target.kind === KIND.SMB_SHARE) {
+    const { host, share } = entryFromAlias(target.alias);
+    return `~/mnt/${host}-${share}`;
+  }
+  if (target.kind === KIND.SSH_FOLDER) return `~/mnt/${target.alias}.${target.path.replace(/^\//, '').replaceAll('/', '-')}`;
+  return `~/mnt/${target.alias}`;
+}
+
+// Eigenes Ziel eines Eintrags aus der Liste `targets` von GET /api/hosts, sonst null.
+export function targetInfo(targets, entry) {
+  const key = entryKey(entry);
+  const found = (targets ?? []).find((t) => entryKey(t) === key);
+  return found ? { target: found.target, shared: found.shared === true } : null;
 }
 
 function mountedHosts(groups) {

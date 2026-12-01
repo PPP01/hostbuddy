@@ -124,6 +124,17 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[1].body), { entry: { kind: 'smb', host: 'nas', share: 'Filme' }, persistent: false });
   });
 
+  it('setTarget sendet POST /api/targets mit entry, target und shared', async () => {
+    const { calls, api } = recorder();
+    const entry = { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' };
+    await api.setTarget(entry, '~/p/fhem', true);
+    assert.equal(calls[0].url, '/api/targets');
+    assert.equal(calls[0].method, 'POST');
+    assert.deepEqual(JSON.parse(calls[0].body), { entry, target: '~/p/fhem', shared: true });
+    await api.setTarget(entry, null, false);
+    assert.deepEqual(JSON.parse(calls[1].body), { entry, target: null, shared: false });
+  });
+
   it('setFavoriteLevel, setFavoritesOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {
     const { calls, api } = recorder();
     const entry = { kind: 'smb', host: 'nas', share: 'Filme' };

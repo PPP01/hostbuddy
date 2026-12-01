@@ -1,5 +1,5 @@
 import { aliasKey, entryFromAlias, failureApplies, folderErrorApplies, needsLogin, loginErrorText, parseSmbAlias, targetMenuItems } from './viewModel.js';
-import { KIND, kindOf } from './mountTarget.js';
+import { KIND, kindOf, mountTarget } from './mountTarget.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
 
@@ -21,7 +21,7 @@ function withoutRootPath(action, opts) {
 export function createHostActions(
   api,
   onRefresh,
-  { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost, isConfigComplete } = {}
+  { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost, isConfigComplete, findMountTarget, onEditTarget } = {}
 ) {
   const states = $state({});
 
@@ -140,6 +140,15 @@ export function createHostActions(
       return;
     }
 
+    // Eigenes Mount-Ziel (#9): Dialog öffnen, kein API-Aufruf, kein busy-Zustand.
+    if (action === 'target') {
+      const h = findHost?.(alias) ?? { alias };
+      const t = mountTarget(h, opts.path);
+      const entry = entryFromAlias(alias, opts.path);
+      onEditTarget?.({ entry, label: t.label, current: findMountTarget?.(entry) ?? null, kind: t.kind, mounted: t.mounted });
+      return;
+    }
+
     // Dauerhaft-Schalter: erst die Markierung setzen, dann (nur beim Einschalten eines nicht
     // eingehängten Eintrags) normal einhängen. Ausschalten hängt nie aus, Einschalten nie neu ein.
     if (action === 'persist') {
@@ -212,5 +221,10 @@ export function createHostActions(
     return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled });
   }
 
-  return { stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor };
+  // Eigenes Mount-Ziel eines Ziels ({ target, shared }) oder null.
+  function mountTargetOf(target) {
+    return findMountTarget?.(entryFromAlias(target.alias, target.path)) ?? null;
+  }
+
+  return { stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor, mountTargetOf };
 }

@@ -12,6 +12,7 @@
   import PersistToggle from './parts/PersistToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
   import MountLocation from './parts/MountLocation.svelte';
+  import MountTargetLine from './parts/MountTargetLine.svelte';
 
   // path: Ordner eines SSH-Hosts (eigene Detailansicht); onSelect: Auswahl ändern (Server-Knopf).
   let {
@@ -80,6 +81,7 @@
     </h2>
     <p class="endpoint">{target.endpoint}</p>
     <MountLocation {target} />
+    <MountTargetLine {target} {actions} disabled={locked} />
     <div class="actions">
       <HostActions {target} {actions} {buttonStyle} panelHead />
     </div>
@@ -170,7 +172,8 @@
     font-family: monospace;
   }
 
-  .panel > :global(.mount-location) {
+  .panel > :global(.mount-location),
+  .panel > :global(.mount-target) {
     font-size: 0.9rem;
   }
 

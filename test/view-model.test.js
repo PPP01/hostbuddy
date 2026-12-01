@@ -58,7 +58,10 @@ import {
   configLocked,
   persistAction,
   rowTarget,
-  portFromInput
+  portFromInput,
+  defaultMountPath,
+  canSetTarget,
+  targetInfo
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -128,7 +131,7 @@ describe('viewModel', () => {
     const calls = [];
     const target = { kind: 'ssh', actions: ['code', 'terminal'], canPin: false, canPersist: false };
     const items = targetMenuItems(target, (k) => calls.push(k));
-    assert.deepEqual(items.map((i) => i.label), ['Code', 'Terminal']);
+    assert.deepEqual(items.map((i) => i.label), ['Code', 'Terminal', 'Ziel ändern…']);
     items[1].onSelect();
     assert.deepEqual(calls, ['terminal']);
   });
@@ -716,18 +719,19 @@ describe('targetMenuItems', () => {
     const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => calls.push(['extra']) }];
     const items = targetMenuItems(mountTarget({ alias: 'web1', mounted: false, pinned: false, persistent: false }), run, { extra });
     assert.deepEqual(labels(items), [
-      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
+      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…', 'Aus Verlauf entfernen'
     ]);
     items.forEach((i) => i.onSelect());
     assert.deepEqual(calls, [
       ['remote'], ['terminal'], ['mount'], ['password'],
       ['favorite', { level: 1 }],
       ['persist', { persistent: true, mounted: false }],
+      ['target'],
       ['extra']
     ]);
     const on = targetMenuItems(mountTarget({ alias: 'web1', mounted: true, pinned: true, persistent: true }), () => {});
     assert.deepEqual(labels(on), [
-      'Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', 'Passwort…', 'Nicht mehr pinnen', '⚓ Nicht mehr dauerhaft'
+      'Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', 'Passwort…', 'Nicht mehr pinnen', '⚓ Nicht mehr dauerhaft', 'Ziel ändern…'
     ]);
   });
 
@@ -736,7 +740,7 @@ describe('targetMenuItems', () => {
     const { calls, run } = recorder();
     const items = targetMenuItems(mountTarget(host, '/srv'), run);
     assert.deepEqual(labels(items), [
-      'Code', 'Dateien', 'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen'
+      'Code', 'Dateien', 'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…'
     ]);
     items[0].onSelect();
     items[5].onSelect();
@@ -746,7 +750,7 @@ describe('targetMenuItems', () => {
       ['code'], ['favorite', { level: 0 }], ['favorite', { level: 1 }], ['persist', { persistent: true, mounted: false }]
     ]);
     const plain = targetMenuItems(mountTarget({ alias: 'fhem', mounted: false }, '/srv'), () => {});
-    assert.deepEqual(labels(plain), ['Remote', 'Terminal', 'Einhängen', '★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(labels(plain), ['Remote', 'Terminal', 'Einhängen', '★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
   });
 
   it('Ordner »/«: Ordner-Aktionen des ganzen Hosts, weder Stern noch Pin (auch bei gepinntem Host)', () => {
@@ -768,14 +772,14 @@ describe('targetMenuItems', () => {
       };
       const row = mountedItems([{ name: '', hosts: [host] }], []).find((i) => i.key === 'fhem:/opt/fhem');
       const menu = (target) => labels(targetMenuItems(target, () => {}));
-      const expected = ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Nicht mehr dauerhaft'];
+      const expected = ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Nicht mehr dauerhaft', 'Ziel ändern…'];
       assert.deepEqual(menu(rowTarget(row)), expected, 'Eingehängt');
       assert.deepEqual(menu(mountTarget(host, '/opt/fhem')), expected, 'Baum und Favoriten');
     }
     const { calls, run } = recorder();
     const host = { alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }], persistentPaths: [], favorites: [] };
     const items = targetMenuItems(mountTarget(host, '/opt/fhem'), run);
-    items.at(-1).onSelect();
+    items.find((i) => i.label.startsWith('⚓')).onSelect();
     assert.deepEqual(calls, [['persist', { persistent: true, mounted: true }]]);
   });
 
@@ -784,12 +788,12 @@ describe('targetMenuItems', () => {
     const share = smbShareHost(server, 'Filme', { name: 'Filme', mounted: true, mountpoint: '/m/nas' });
     const { calls, run } = recorder();
     const items = targetMenuItems(mountTarget(share), run);
-    assert.deepEqual(labels(items), ['Code', 'Dateien', 'Aushängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(labels(items), ['Code', 'Dateien', 'Aushängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
     items[3].onSelect();
     items[4].onSelect();
     assert.deepEqual(calls, [['favorite', { level: 0 }], ['favorite', { level: 1 }]]);
     const notLoaded = smbShareHost({ host: 'nas' }, 'Musik');
-    assert.deepEqual(labels(targetMenuItems(mountTarget(notLoaded), () => {})), ['Einhängen', '★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(labels(targetMenuItems(mountTarget(notLoaded), () => {})), ['Einhängen', '★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
   });
 
   it('starAction und pinAction berechnen die Zielstufe', () => {
@@ -828,10 +832,10 @@ describe('targetMenuItems', () => {
     const fhem = { alias: 'fhem', mounted: true, favorites: ['/srv'], mounts: [], persistentPaths: [] };
     const share = smbShareHost({ host: 'nas', favorites: ['Filme'] }, 'Filme', { name: 'Filme', mounted: true });
     const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: true };
-    const locked = ['Pinnen', '⚓ Dauerhaft einhängen'];
+    const locked = ['Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…'];
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem), () => {}, { disabled: true })), locked);
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem, '/srv'), () => {}, { disabled: true })), [
-      '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen'
+      '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…'
     ]);
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem, '/'), () => {}, { disabled: true })), ['⚓ Dauerhaft einhängen']);
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(share), () => {}, { disabled: true })), []);
@@ -862,11 +866,11 @@ describe('targetMenuItems', () => {
     const { calls, run } = recorder();
     const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
     const folder = targetMenuItems(mountTarget(host, '/opt/a'), run);
-    assert.deepEqual(labels(folder), ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(labels(folder), ['Code', 'Dateien', 'Remote', 'Terminal', 'Aushängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
     folder[5].onSelect();
     assert.deepEqual(calls, [['favorite', { level: 0 }]]);
     assert.deepEqual(labels(targetMenuItems(mountTarget(host), run, { extra })), [
-      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
+      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…', 'Aus Verlauf entfernen'
     ]);
   });
 
@@ -936,5 +940,50 @@ describe('Auswahl und Markierung', () => {
     assert.equal(selectionMark(server, { alias: share.alias, server: share.server }), 'related');
     assert.equal(selectionMark(share, { alias: server.alias, server: server.server }), 'related');
     assert.equal(selectionMark(share, { alias: share.alias, server: share.server }), 'selected');
+  });
+});
+
+describe('Eigene Mount-Ziele (#9)', () => {
+  const host = { alias: 'fhem', mounted: false, mounts: [], favorites: ['/opt/fhem'] };
+  const share = { kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false };
+  const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', mountedCount: 0 };
+
+  it('defaultMountPath nennt den Standard-Ort unter ~/mnt', () => {
+    assert.equal(defaultMountPath(mountTarget(host)), '~/mnt/fhem');
+    assert.equal(defaultMountPath(mountTarget(host, '/opt/fhem')), '~/mnt/fhem.opt-fhem');
+    assert.equal(defaultMountPath(mountTarget(share)), '~/mnt/nas-Filme');
+  });
+
+  it('canSetTarget gilt für Host, Ordner und Freigabe, nicht für Server und »/«', () => {
+    assert.equal(canSetTarget(mountTarget(host)), true);
+    assert.equal(canSetTarget(mountTarget(host, '/opt/fhem')), true);
+    assert.equal(canSetTarget(mountTarget(share)), true);
+    assert.equal(canSetTarget(mountTarget(server)), false);
+    assert.equal(canSetTarget(mountTarget(host, '/')), false);
+  });
+
+  it('targetInfo findet das Ziel nach entryKey, sonst null', () => {
+    const targets = [
+      { kind: 'ssh', alias: 'FHEM', path: '/opt/fhem', target: '~/p/fhem', shared: true },
+      { kind: 'smb', host: 'nas', share: 'Filme', target: '~/p/filme' }
+    ];
+    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }), { target: '~/p/fhem', shared: true });
+    assert.deepEqual(targetInfo(targets, { kind: 'smb', host: 'NAS', share: 'filme' }), { target: '~/p/filme', shared: false });
+    assert.equal(targetInfo(targets, { kind: 'ssh', alias: 'fhem' }), null);
+    assert.equal(targetInfo(undefined, { kind: 'ssh', alias: 'fhem' }), null);
+  });
+
+  it('das Kontextmenü bietet »Ziel ändern…« genau bei canSetTarget', () => {
+    const calls = [];
+    const run = (key, opts) => calls.push([key, opts]);
+    const folderItems = targetMenuItems(mountTarget(host, '/opt/fhem'), run);
+    const item = folderItems.find((i) => i.label === 'Ziel ändern…');
+    assert.ok(item);
+    item.onSelect();
+    assert.deepEqual(calls, [['target', undefined]]);
+    assert.ok(!targetMenuItems(mountTarget(server), run).some((i) => i.label === 'Ziel ändern…'));
+    assert.ok(!targetMenuItems(mountTarget(host, '/'), run).some((i) => i.label === 'Ziel ändern…'));
+    // Bei unvollständiger SSH-Konfiguration gesperrt wie Stern, Pin und Anker.
+    assert.equal(targetMenuItems(mountTarget(host), run, { disabled: true }).find((i) => i.label === 'Ziel ändern…').disabled, true);
   });
 });

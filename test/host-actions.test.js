@@ -311,7 +311,7 @@ describe('createHostActions mit path (Teilmounts)', () => {
     const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
     const items = ha.menuFor(mountTarget(fhem, '/srv'), extra);
     assert.deepEqual(items.map((i) => i.label), [
-      'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Aus Verlauf entfernen'
+      'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…', 'Aus Verlauf entfernen'
     ]);
     await items[2].onSelect();
     await items[3].onSelect();
@@ -320,7 +320,7 @@ describe('createHostActions mit path (Teilmounts)', () => {
       { fn: 'setFavoriteLevel', entry: { kind: 'ssh', alias: 'fhem', path: '/srv' }, level: 0 }
     ]);
     assert.deepEqual(ha.menuFor(mountTarget(fhem)).map((i) => i.label), [
-      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen'
+      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…'
     ]);
   });
 
@@ -330,8 +330,8 @@ describe('createHostActions mit path (Teilmounts)', () => {
     const fhem = { alias: 'fhem', mounted: false, favorites: [], mounts: [], persistentPaths: [] };
     const share = { kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false };
     const lockedLabels = (items) => items.filter((i) => i.disabled).map((i) => i.label);
-    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['Pinnen', '⚓ Dauerhaft einhängen']);
-    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
     assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(share))), []);
     // Gelesen wird beim Öffnen des Menüs, nicht beim Anlegen der Aktionen.
     complete = true;
@@ -658,5 +658,37 @@ describe('dismiss', () => {
     // Ein unbekannter Server bekommt keinen eigenen Zustand.
     ha.dismiss('unbekannt');
     assert.equal(Object.isFrozen(ha.stateFor('unbekannt')), true);
+  });
+});
+
+describe('Eigenes Mount-Ziel (#9)', () => {
+  it('»target« öffnet den Dialog ohne API-Aufruf und ohne busy', async () => {
+    const api = makeApi();
+    const requests = [];
+    const fhem = { alias: 'fhem', mounted: false, mounts: [] };
+    const ha = createHostActions(api, () => Promise.resolve(), {
+      findHost: () => fhem,
+      findMountTarget: (entry) => (entry.path === '/opt/fhem' ? { target: '~/p/fhem', shared: true } : null),
+      onEditTarget: (req) => requests.push(req)
+    });
+    await ha.run('fhem', 'target', { path: '/opt/fhem' });
+    assert.equal(api.calls.length, 0);
+    assert.equal(ha.stateFor('fhem').busy, false);
+    assert.deepEqual(requests, [{
+      entry: { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' },
+      label: 'fhem: /opt/fhem',
+      current: { target: '~/p/fhem', shared: true },
+      kind: 'ssh-folder',
+      mounted: false
+    }]);
+  });
+
+  it('mountTargetOf liefert das Ziel eines Eintrags oder null', () => {
+    const ha = createHostActions(makeApi(), () => Promise.resolve(), {
+      findMountTarget: (entry) => (entry.kind === 'smb' ? { target: '~/f', shared: false } : null)
+    });
+    assert.deepEqual(ha.mountTargetOf({ alias: 'nas/Filme' }), { target: '~/f', shared: false });
+    assert.equal(ha.mountTargetOf({ alias: 'fhem', path: '/x' }), null);
+    assert.equal(createHostActions(makeApi(), () => Promise.resolve()).mountTargetOf({ alias: 'fhem' }), null);
   });
 });

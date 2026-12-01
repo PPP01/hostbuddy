@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, resolveSelection, smbEntries, withFavorites, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, resolveSelection, smbEntries, withFavorites, targetInfo, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
   import ListView from './lib/ListView.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -10,12 +10,13 @@
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
   import CodeOpenDialog from './lib/CodeOpenDialog.svelte';
+  import MountTargetDialog from './lib/MountTargetDialog.svelte';
   import ContextMenu from './lib/ContextMenu.svelte';
   import { closeContextMenu } from './lib/contextMenu.svelte.js';
 
   const api = createApi();
 
-  let view = $state({ groups: [], favorites: [], persistent: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], favorites: [], persistent: [], targets: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -38,6 +39,8 @@
   let codeStarts = 0;
   let codeFailures = 0;
   let codeRequest = $state(null);
+  // Eigenes Mount-Ziel (#9): offene Anfrage des Ziel-Dialogs oder null.
+  let targetRequest = $state(null);
   let resolveCodeRequest = null;
 
   function settleCodeRequest(mode) {
@@ -66,6 +69,8 @@
     onLogin: (req) => (login = buildLoginRequest(req)),
     findHost: (alias) => findEntry(view.groups, smbHostEntries, alias),
     isConfigComplete: () => view.complete,
+    findMountTarget: (entry) => targetInfo(view.targets, entry),
+    onEditTarget: (req) => (targetRequest = req),
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;
@@ -96,6 +101,7 @@
         ...hostsData,
         favorites: hostsData.favorites ?? [],
         persistent: hostsData.persistent ?? [],
+        targets: hostsData.targets ?? [],
         recent: hostsData.recent ?? [],
         codeOpened: view.codeOpened || serverCodeOpened,
         settings: { ...DEFAULT_SETTINGS, ...(hostsData.settings ?? {}) }
@@ -463,6 +469,15 @@
   <LoginDialog request={login} onSubmit={submitLogin} onRemove={removeLogin} onCancel={() => (login = null)} />
 
   <CodeOpenDialog request={codeRequest} defaultMode={view.settings.codeOpen} onChoose={settleCodeRequest} />
+
+  <MountTargetDialog
+    request={targetRequest}
+    {api}
+    onDone={(saved) => {
+      targetRequest = null;
+      if (saved) refresh();
+    }}
+  />
 
   <ContextMenu />
 </main>

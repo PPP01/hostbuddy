@@ -56,6 +56,8 @@ export function createApi(fetchImpl = fetch) {
     setFavoriteLevel: (entry, level) => request('/api/favorites', 'POST', { entry, level }),
     setFavoritesOrder: (entries) => request('/api/favorites/order', 'POST', { entries }),
     setPersistent: (entry, persistent) => request('/api/persistent', 'POST', { entry, persistent }),
+    // Eigenes Mount-Ziel (#9): target null entfernt es; shared = Haken »für andere freigeben« (nur SSH).
+    setTarget: (entry, target, shared) => request('/api/targets', 'POST', { entry, target, shared }),
     deleteRecent: (entry) => request('/api/recent/delete', 'POST', { entry }),
     clearRecent: () => request('/api/recent/delete', 'POST', { all: true }),
     browse: (alias, path) => request('/api/browse', 'POST', path === undefined ? { alias } : { alias, path }),
