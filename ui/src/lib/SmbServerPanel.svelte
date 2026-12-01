@@ -129,14 +129,12 @@
     <p class="note-err" role="alert">{loadError}</p>
   {/if}
 
-  <section class="part">
-    <h3>Favoriten</h3>
-    {#if favoriteRows.length === 0}
-      <p class="empty">Noch keine Favoriten – im Browser mit ☆ setzen.</p>
-    {:else}
+  {#if favoriteRows.length > 0}
+    <section class="part">
+      <h3>Favoriten</h3>
       {@render shareList(favoriteRows)}
-    {/if}
-  </section>
+    </section>
+  {/if}
 
   {#if mountedRows.length > 0}
     <section class="part">
