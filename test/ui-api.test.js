@@ -124,6 +124,16 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[1].body), { entry: { kind: 'smb', host: 'nas', share: 'Filme' }, persistent: false });
   });
 
+  it('setMountBase und retryMountBase senden an die Routen des Basisverzeichnisses', async () => {
+    const { calls, api } = recorder();
+    await api.setMountBase('~/netz');
+    assert.equal(calls[0].url, '/api/mount-base');
+    assert.deepEqual(JSON.parse(calls[0].body), { mountBase: '~/netz' });
+    await api.retryMountBase();
+    assert.equal(calls[1].url, '/api/mount-base/retry');
+    assert.equal(calls[1].method, 'POST');
+  });
+
   it('setTarget sendet POST /api/targets mit entry, target und shared', async () => {
     const { calls, api } = recorder();
     const entry = { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' };

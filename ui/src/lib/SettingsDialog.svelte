@@ -1,7 +1,46 @@
 <script>
-  import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS } from './viewModel.js';
+  import { untrack } from 'svelte';
+  import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS, mountResultText } from './viewModel.js';
 
-  let { open = false, settings, api, onClose, onChanged } = $props();
+  // mountBase: Basisverzeichnis (gespeicherte Form); migration: offener Umzug { from } oder null (#8).
+  let { open = false, settings, mountBase = '~/mnt', migration = null, api, onClose, onChanged } = $props();
+
+  let baseValue = $state('~/mnt');
+  let moving = $state(false);
+  let baseError = $state('');
+  let results = $state([]);
+
+  // Beim Öffnen das gespeicherte Basisverzeichnis vorbelegen und alte Ergebnisse vergessen. Nur `open` zählt: das
+  // Neuladen nach einem Umzug ändert mountBase und darf die gerade gezeigten Ergebnisse nicht wieder leeren.
+  $effect(() => {
+    if (!open) return;
+    untrack(() => {
+      baseValue = mountBase;
+      baseError = '';
+      results = [];
+    });
+  });
+
+  // Wechsel bzw. erneuter Versuch: Ergebnisse anzeigen, danach die Ansicht neu laden.
+  async function runMove(call) {
+    if (moving) return;
+    moving = true;
+    baseError = '';
+    try {
+      const res = await call();
+      results = res.results ?? [];
+      await onChanged();
+    } catch (err) {
+      baseError = err.message || 'Basisverzeichnis konnte nicht geändert werden.';
+    } finally {
+      moving = false;
+    }
+  }
+
+  function submitBase(e) {
+    e.preventDefault();
+    runMove(() => api.setMountBase(baseValue.trim()));
+  }
 
   const GROUPS = [
     {
@@ -119,6 +158,38 @@
         </fieldset>
       {/each}
 
+      <fieldset class="base" aria-busy={moving}>
+        <legend>Basisverzeichnis für Mounts</legend>
+        <form class="base-form" onsubmit={submitBase}>
+          <input
+            type="text"
+            bind:value={baseValue}
+            aria-label="Basisverzeichnis für Mounts"
+            spellcheck="false"
+            autocomplete="off"
+            disabled={moving}
+          />
+          <button type="submit" disabled={moving}>Übernehmen</button>
+        </form>
+        {#if moving}
+          <p class="status" role="status">Ziehe um …</p>
+        {/if}
+        {#if baseError}
+          <p class="error" role="alert">{baseError}</p>
+        {/if}
+        {#if results.length > 0}
+          <ul class="results">
+            {#each results as r (r.key + (r.from ?? ''))}
+              <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if migration?.from?.length}
+          <p class="pending">Noch nicht umgezogen: Mounts in {migration.from.join(', ')}</p>
+          <button type="button" disabled={moving} onclick={() => runMove(() => api.retryMountBase())}>Erneut versuchen</button>
+        {/if}
+      </fieldset>
+
       {#if error}
         <p class="error" role="alert">{error}</p>
       {/if}
@@ -145,6 +216,8 @@
   .dialog {
     width: 100%;
     max-width: 420px;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
     background: var(--card);
     color: var(--fg);
     border-radius: 8px;
@@ -184,6 +257,60 @@
   fieldset.busy .option {
     opacity: 0.6;
     cursor: progress;
+  }
+
+  fieldset.base {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+
+  .base-form {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .base-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: monospace;
+  }
+
+  .base button {
+    padding: 0.35rem 0.7rem;
+    border: 1px solid var(--btn-line);
+    border-radius: 4px;
+    background: var(--btn);
+    color: var(--fg);
+    cursor: pointer;
+    align-self: flex-start;
+  }
+
+  .base button:disabled {
+    cursor: progress;
+    opacity: 0.6;
+  }
+
+  .status,
+  .pending {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .results {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.85rem;
+  }
+
+  .results .problem {
+    color: var(--err-fg);
   }
 
   .error {

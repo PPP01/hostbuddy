@@ -13,9 +13,10 @@
     <!-- Ein Element für den Text, sonst trennt der Flex-Abstand Klammern und Pfad. -->
     <span>
       {#if info}
-        Ziel: <code>{info.target}</code>{#if info.shared} · für andere freigegeben{/if}
+        Ziel: <code>{info.target}</code>{#if info.shared} · für andere freigegeben{/if}{#if info.invalid}
+          <span class="invalid">(ungültig, wird ignoriert)</span>{/if}
       {:else}
-        Ziel: Standard (<code>{defaultMountPath(target)}</code>)
+        Ziel: Standard (<code>{defaultMountPath(target, actions.mountBase())}</code>)
       {/if}
     </span>
     <button
@@ -39,6 +40,10 @@
 
   code {
     color: var(--fg);
+  }
+
+  .invalid {
+    color: var(--err-fg);
   }
 
   .change {

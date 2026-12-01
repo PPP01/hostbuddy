@@ -21,7 +21,7 @@ function withoutRootPath(action, opts) {
 export function createHostActions(
   api,
   onRefresh,
-  { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost, isConfigComplete, findMountTarget, onEditTarget } = {}
+  { askCodeMode, onCodeOpenStarted, onCodeOpenFailed, onLogin, findHost, isConfigComplete, findMountTarget, onEditTarget, mountBase } = {}
 ) {
   const states = $state({});
 
@@ -226,5 +226,9 @@ export function createHostActions(
     return findMountTarget?.(entryFromAlias(target.alias, target.path)) ?? null;
   }
 
-  return { stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor, mountTargetOf };
+  return {
+    stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor, mountTargetOf,
+    // Basisverzeichnis in gespeicherter Form (#8), für die Anzeige des Standard-Orts.
+    mountBase: () => mountBase?.() ?? '~/mnt'
+  };
 }

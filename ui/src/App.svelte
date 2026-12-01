@@ -16,7 +16,7 @@
 
   const api = createApi();
 
-  let view = $state({ groups: [], favorites: [], persistent: [], targets: [], recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], favorites: [], persistent: [], targets: [], mountBase: '~/mnt', mountBaseMigration: null, recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -71,6 +71,7 @@
     isConfigComplete: () => view.complete,
     findMountTarget: (entry) => targetInfo(view.targets, entry),
     onEditTarget: (req) => (targetRequest = req),
+    mountBase: () => view.mountBase,
     onCodeOpenStarted: () => {
       codeStarts++;
       view.codeOpened = true;
@@ -445,6 +446,8 @@
   <SettingsDialog
     open={showSettings}
     settings={view.settings}
+    mountBase={view.mountBase}
+    migration={view.mountBaseMigration}
     {api}
     onClose={() => (showSettings = false)}
     onChanged={refresh}

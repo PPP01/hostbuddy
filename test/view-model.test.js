@@ -61,7 +61,8 @@ import {
   portFromInput,
   defaultMountPath,
   canSetTarget,
-  targetInfo
+  targetInfo,
+  mountResultText
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -985,5 +986,31 @@ describe('Eigene Mount-Ziele (#9)', () => {
     assert.ok(!targetMenuItems(mountTarget(host, '/'), run).some((i) => i.label === 'Ziel ändern…'));
     // Bei unvollständiger SSH-Konfiguration gesperrt wie Stern, Pin und Anker.
     assert.equal(targetMenuItems(mountTarget(host), run, { disabled: true }).find((i) => i.label === 'Ziel ändern…').disabled, true);
+  });
+});
+
+describe('Basisverzeichnis in der Oberfläche (#8)', () => {
+  const host = { alias: 'fhem', mounted: false, mounts: [], favorites: ['/opt/fhem'] };
+  const share = { kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false };
+
+  it('defaultMountPath nutzt das übergebene Basisverzeichnis', () => {
+    assert.equal(defaultMountPath(mountTarget(host), '~/netz'), '~/netz/fhem');
+    assert.equal(defaultMountPath(mountTarget(host, '/opt/fhem'), '~/netz'), '~/netz/fhem.opt-fhem');
+    assert.equal(defaultMountPath(mountTarget(share), '~/netz'), '~/netz/nas-Filme');
+    assert.equal(defaultMountPath(mountTarget(host)), '~/mnt/fhem');
+  });
+
+  it('targetInfo meldet ungültige Ziele', () => {
+    const targets = [{ kind: 'ssh', alias: 'fhem', target: '~/netz/x', invalid: true }];
+    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem' }), { target: '~/netz/x', shared: false, invalid: true });
+  });
+
+  it('mountResultText beschreibt jedes Ergebnis', () => {
+    assert.equal(mountResultText({ status: 'moved' }), 'umgezogen');
+    assert.equal(mountResultText({ status: 'busy', from: '~/mnt' }), 'belegt – bleibt vorerst in ~/mnt');
+    assert.equal(mountResultText({ status: 'failed', message: 'kaputt' }), 'Aushängen fehlgeschlagen: kaputt');
+    assert.equal(mountResultText({ status: 'remount_failed', message: 'weg' }), 'Wiedereinhängen fehlgeschlagen: weg');
+    assert.equal(mountResultText({ status: 'skipped', message: 'Host nicht in der SSH-Konfiguration' }), 'übersprungen: Host nicht in der SSH-Konfiguration');
+    assert.equal(mountResultText({ status: 'link_blocked' }), 'Link im neuen Verzeichnis belegt – Freigabe bleibt über /run/ssm-cifs erreichbar');
   });
 });

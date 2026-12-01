@@ -244,7 +244,7 @@ export function createApp(deps) {
         rmdir: (p) => fs.promises.rmdir(p),
         linkTargets: smbLinkTargets(state, home)
       });
-      results.push(...run.results);
+      results.push(...run.results.map((r) => ({ ...r, from: stored })));
       if (run.pending) stillPending.push(stored);
     }
     const latest = stateStore.load();

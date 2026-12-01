@@ -690,5 +690,8 @@ describe('Eigenes Mount-Ziel (#9)', () => {
     assert.deepEqual(ha.mountTargetOf({ alias: 'nas/Filme' }), { target: '~/f', shared: false });
     assert.equal(ha.mountTargetOf({ alias: 'fhem', path: '/x' }), null);
     assert.equal(createHostActions(makeApi(), () => Promise.resolve()).mountTargetOf({ alias: 'fhem' }), null);
+    // Basisverzeichnis (#8) für die Anzeige des Standard-Orts; ohne Angabe ~/mnt.
+    assert.equal(ha.mountBase(), '~/mnt');
+    assert.equal(createHostActions(makeApi(), () => Promise.resolve(), { mountBase: () => '~/netz' }).mountBase(), '~/netz');
   });
 });

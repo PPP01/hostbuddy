@@ -115,21 +115,43 @@ export function canSetTarget(target) {
   return target.kind === KIND.SSH || target.kind === KIND.SMB_SHARE;
 }
 
-// Standard-Ort ohne eigenes Ziel, wie der Server ihn bildet (ohne -2-Zusätze bei belegten Namen).
-export function defaultMountPath(target) {
+// Standard-Ort ohne eigenes Ziel, wie der Server ihn bildet (ohne -2-Zusätze bei belegten Namen); `base` ist das
+// Basisverzeichnis in gespeicherter Form (#8).
+export function defaultMountPath(target, base = '~/mnt') {
   if (target.kind === KIND.SMB_SHARE) {
     const { host, share } = entryFromAlias(target.alias);
-    return `~/mnt/${host}-${share}`;
+    return `${base}/${host}-${share}`;
   }
-  if (target.kind === KIND.SSH_FOLDER) return `~/mnt/${target.alias}.${target.path.replace(/^\//, '').replaceAll('/', '-')}`;
-  return `~/mnt/${target.alias}`;
+  if (target.kind === KIND.SSH_FOLDER) return `${base}/${target.alias}.${target.path.replace(/^\//, '').replaceAll('/', '-')}`;
+  return `${base}/${target.alias}`;
+}
+
+// Text eines Umzugsergebnisses beim Wechsel des Basisverzeichnisses (#8).
+export function mountResultText(result) {
+  switch (result.status) {
+    case 'moved':
+      return 'umgezogen';
+    case 'busy':
+      return `belegt – bleibt vorerst in ${result.from}`;
+    case 'failed':
+      return `Aushängen fehlgeschlagen: ${result.message}`;
+    case 'remount_failed':
+      return `Wiedereinhängen fehlgeschlagen: ${result.message}`;
+    case 'skipped':
+      return `übersprungen: ${result.message}`;
+    case 'link_blocked':
+      return 'Link im neuen Verzeichnis belegt – Freigabe bleibt über /run/ssm-cifs erreichbar';
+    default:
+      return result.message ?? result.status;
+  }
 }
 
 // Eigenes Ziel eines Eintrags aus der Liste `targets` von GET /api/hosts, sonst null.
 export function targetInfo(targets, entry) {
   const key = entryKey(entry);
   const found = (targets ?? []).find((t) => entryKey(t) === key);
-  return found ? { target: found.target, shared: found.shared === true } : null;
+  if (!found) return null;
+  return { target: found.target, shared: found.shared === true, ...(found.invalid ? { invalid: true } : {}) };
 }
 
 function mountedHosts(groups) {

@@ -2848,7 +2848,7 @@ describe('Basisverzeichnis wechseln (#8)', () => {
     try {
       let body = await (await post('/api/mount-base', { mountBase: '~/netz' })).json();
       assert.equal(body.pending, true);
-      assert.deepEqual(body.results.map((r) => r.status), ['busy']);
+      assert.deepEqual(body.results.map((r) => [r.status, r.from]), [['busy', '~/mnt']]);
       assert.equal(h.getState().mountBase, '~/netz');
       assert.deepEqual(h.getState().mountBaseMigration, { from: ['~/mnt'] });
       assert.deepEqual((await (await get('/api/hosts')).json()).mountBaseMigration, { from: ['~/mnt'] });
