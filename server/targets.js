@@ -1,0 +1,45 @@
+import path from 'node:path';
+import { CONTROL_CHARS_RE } from './paths.js';
+
+// Eigene Mount-Ziele (#9): ein Pfad im Home, an dem ein Eintrag statt unter ~/mnt eingehängt (SSH) bzw. verlinkt
+// (SMB) wird. Gespeichert wird die Form mit »~«, aufgelöst erst bei Verwendung.
+
+/**
+ * Löst ein gespeichertes oder eingegebenes Ziel zu einem absoluten, normalisierten Pfad auf.
+ * Erlaubt sind »/…«, »~« und »~/…«; null bei allem anderen, bei Steuerzeichen, Backslash und »..«-Segmenten.
+ */
+export function expandTarget(raw, home) {
+  if (typeof raw !== 'string' || raw === '') return null;
+  if (CONTROL_CHARS_RE.test(raw) || raw.includes('\\')) return null;
+  let abs;
+  if (raw === '~') abs = home;
+  else if (raw.startsWith('~/')) abs = `${home}/${raw.slice(2)}`;
+  else if (raw.startsWith('/')) abs = raw;
+  else return null;
+  if (abs.split('/').includes('..')) return null;
+  const normalized = path.posix.normalize(abs);
+  return normalized.length > 1 && normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+}
+
+const isInside = (child, parent) => child.startsWith(`${parent}/`);
+
+/**
+ * Prüft ein eingegebenes Ziel: im Home, nicht das Home selbst, nicht in oder unter `base` (~/mnt).
+ * Liefert den absoluten Pfad und die gespeicherte Form mit »~« oder eine Meldung.
+ */
+export function validateTarget(raw, { home, base }) {
+  const abs = expandTarget(raw, home);
+  if (abs === null) return { ok: false, message: 'Ungültiger Pfad.' };
+  const homeDir = path.posix.normalize(home);
+  const baseDir = path.posix.normalize(base);
+  if (abs === homeDir) return { ok: false, message: 'Das Home-Verzeichnis selbst ist kein Ziel.' };
+  if (!isInside(abs, homeDir)) return { ok: false, message: 'Das Ziel muss im Home-Verzeichnis liegen.' };
+  if (abs === baseDir || isInside(abs, baseDir)) return { ok: false, message: 'Ziele unter ~/mnt sind nicht erlaubt.' };
+  return { ok: true, path: abs, stored: `~/${abs.slice(homeDir.length + 1)}` };
+}
+
+/** Beschriftung eines Eintrags: SSH »alias« bzw. »alias: /pfad«, SMB »host: /freigabe«. */
+export function entryLabel(entry) {
+  if (entry.kind === 'smb') return `${entry.host}: /${entry.share}`;
+  return entry.path ? `${entry.alias}: ${entry.path}` : entry.alias;
+}
