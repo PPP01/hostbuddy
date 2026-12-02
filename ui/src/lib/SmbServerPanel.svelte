@@ -99,7 +99,7 @@
     {#if target.canPin}
       <PinToggle on={target.pinned} label={target.label} onToggle={() => actions.runAt(target, ...pinAction(target))} />
     {/if}
-    <span class="server-actions"><HostActions {target} {actions} /></span>
+    <span class="server-actions"><HostActions {target} {actions} size="md" /></span>
   </h2>
   <p class="endpoint">{target.endpoint}</p>
   {#if editMode}

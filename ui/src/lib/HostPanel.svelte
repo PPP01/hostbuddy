@@ -81,7 +81,7 @@
     <MountLocation {target} />
     <MountTargetLine {target} {actions} disabled={locked} />
     <div class="actions">
-      <HostActions {target} {actions} panelHead />
+      <HostActions {target} {actions} size="md" panelHead />
     </div>
     {#if target.kind === KIND.SSH}
       <section class="part">
