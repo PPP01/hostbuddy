@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS, mountResultText } from './viewModel.js';
 
   // mountBase: Basisverzeichnis (gespeicherte Form); migration: offener Umzug { from } oder null (#8).
@@ -39,9 +40,27 @@
     }
   }
 
+  // Wunsch-Verzeichnis, solange die Rückfrage offen ist (null = keine Rückfrage).
+  let pendingBase = $state(null);
+
+  // Leeres oder unverändertes Feld braucht keine Rückfrage; sonst erst bestätigen lassen.
   function submitBase(e) {
     e.preventDefault();
-    runMove(() => api.setMountBase(baseValue.trim()));
+    if (moving) return;
+    const wanted = baseValue.trim();
+    if (!wanted) {
+      baseError = 'Bitte ein Verzeichnis angeben.';
+      return;
+    }
+    baseError = '';
+    if (wanted === mountBase) return;
+    pendingBase = wanted;
+  }
+
+  function confirmMove() {
+    const wanted = pendingBase;
+    pendingBase = null;
+    runMove(() => api.setMountBase(wanted));
   }
 
   // Farbschema und Verlauf als Segment-Schalter, »In VS Code öffnen« als Auswahlliste.
@@ -104,7 +123,7 @@
     if (busy) return;
     const i = g.options.findIndex((o) => o.value === shown[g.key]);
     const next = g.options[(i + dir + g.options.length) % g.options.length];
-    const buttons = [...e.currentTarget.querySelectorAll('[role=radio]')];
+    const buttons = [...e.currentTarget.parentElement.querySelectorAll('[role=radio]')];
     change(g.key, next.value);
     buttons[g.options.indexOf(next)]?.focus();
   }
@@ -119,7 +138,7 @@
       </div>
       {#if g.kind === 'seg'}
         <div>
-          <div class="seg" class:busy role="radiogroup" aria-label={g.label} aria-busy={busy} tabindex="-1" onkeydown={(e) => onSegKey(e, g)}>
+          <div class="seg" class:busy role="radiogroup" aria-label={g.label} aria-busy={busy} >
             {#each g.options as o (o.value)}
               <button
                 type="button"
@@ -127,6 +146,7 @@
                 aria-checked={shown[g.key] === o.value}
                 tabindex={shown[g.key] === o.value ? 0 : -1}
                 class:on={shown[g.key] === o.value}
+                onkeydown={(e) => onSegKey(e, g)}
                 onclick={() => change(g.key, o.value)}>{o.label}</button
               >
             {/each}
@@ -204,6 +224,15 @@
     <Button variant="primary" label="Fertig" onclick={onClose} />
   {/snippet}
 </Dialog>
+
+<ConfirmDialog
+  open={pendingBase !== null}
+  title="Basisverzeichnis umziehen?"
+  text="Neues Basisverzeichnis: {pendingBase}. Eingehängtes wird aus dem alten Verzeichnis ausgehängt und am neuen Ort wieder eingehängt; was gerade belegt ist, bleibt vorerst dort und lässt sich später erneut versuchen."
+  confirmLabel="Umziehen"
+  onConfirm={confirmMove}
+  onCancel={() => (pendingBase = null)}
+/>
 
 <style>
   .sec {
