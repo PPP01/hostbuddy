@@ -1,5 +1,5 @@
 <script>
-  import { ACTIONS, overviewTiles } from './viewModel.js';
+  import { ACTIONS, overviewStatus, overviewTiles, pinnedNotMounted } from './viewModel.js';
   import { KIND, labelParts, mountTarget, openSlots } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionButton from './ActionButton.svelte';
@@ -8,11 +8,15 @@
   import StatusDot from './parts/StatusDot.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
-  // Startschirm ohne Auswahl: gepinnte Einträge als Kacheln, »Zuletzt« als Pillen. pinnedRows/recentRows sind
-  // Zeilen { entry, host, path } aus resolveEntries; smb (mit Freigabenliste) zählt die Freigaben der SMB-Server.
-  let { pinnedRows, recentRows, smb = [], actions, onSelect } = $props();
+  // Startschirm ohne Auswahl: Eingehängtes und gepinnte Einträge als Kacheln, »Zuletzt« als Pillen. mountedRows
+  // sind Zeilen { key, host, path } aus mountedItems (wie die Eingehängt-Leiste), pinnedRows/recentRows Zeilen
+  // { entry, host, path } aus resolveEntries; smb (mit Freigabenliste) zählt die Freigaben der SMB-Server.
+  let { mountedRows = [], pinnedRows, recentRows, smb = [], actions, onSelect } = $props();
 
-  const tiles = $derived(overviewTiles(pinnedRows, smb));
+  const mountedTiles = $derived(overviewTiles(mountedRows, smb));
+  // Gepinntes und Eingehängtes steht nur unter »Eingehängt«.
+  const pinnedTiles = $derived(overviewTiles(pinnedNotMounted(pinnedRows), smb));
+  const status = $derived(overviewStatus(mountedRows.length, pinnedRows.length));
   const pills = $derived(
     recentRows.map((row) => ({ entry: row.entry, target: mountTarget(row.host, row.path) }))
   );
@@ -73,24 +77,38 @@
 <div class="overview">
   <div>
     <h1>Überblick</h1>
-    <p class="lead">Was eingehängt ist, steht immer oben in der Leiste.</p>
+    <p class="lead">{status}</p>
   </div>
 
-  <section aria-labelledby="overview-pinned">
-    <h2 id="overview-pinned"><Icon name="pinned" size={16} filled />Pinned</h2>
-    {#if tiles.length > 0}
+  {#if mountedTiles.length > 0}
+    <section aria-labelledby="overview-mounted">
+      <h2 id="overview-mounted"><Icon name="mount" size={16} />Eingehängt</h2>
       <div class="tiles">
-        {#each tiles as t (t.key)}
+        {#each mountedTiles as t (t.key)}
           {@render tile(t)}
         {/each}
       </div>
-    {:else}
-      <p class="empty">
-        Noch nichts gepinnt. Gepinnte Server, Ordner und Freigaben stehen hier – pinnen lässt sich in der Detailansicht
-        über »Pinnen« bzw. »Merken« oder per Rechtsklick in der Liste.
-      </p>
-    {/if}
-  </section>
+    </section>
+  {/if}
+
+  <!-- Ohne Pins der Leerzustand; sind alle Pins eingehängt, entfällt der Abschnitt. -->
+  {#if pinnedRows.length === 0 || pinnedTiles.length > 0}
+    <section aria-labelledby="overview-pinned">
+      <h2 id="overview-pinned"><Icon name="pinned" size={16} filled />Pinned</h2>
+      {#if pinnedTiles.length > 0}
+        <div class="tiles">
+          {#each pinnedTiles as t (t.key)}
+            {@render tile(t)}
+          {/each}
+        </div>
+      {:else}
+        <p class="empty">
+          Noch nichts gepinnt. Gepinnte Server, Ordner und Freigaben stehen hier – pinnen lässt sich in der Detailansicht
+          über »Pinnen« bzw. »Merken« oder per Rechtsklick in der Liste.
+        </p>
+      {/if}
+    </section>
+  {/if}
 
   <section aria-labelledby="overview-recent">
     <h2 id="overview-recent"><Icon name="recent" size={16} />Zuletzt</h2>

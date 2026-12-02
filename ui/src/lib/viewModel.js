@@ -616,14 +616,30 @@ export const TABS = [
   { id: 'all', label: 'Alle' }
 ];
 
-// Kacheln des Überblicks aus den gepinnten Zeilen { entry, host, path } (Reihenfolge wie im Reiter »Pinned«).
+// Kacheln des Überblicks aus gepinnten Zeilen { entry, host, path } (Reihenfolge wie im Reiter »Pinned«) oder
+// aus Zeilen von mountedItems { key, host, path }, die ihren Schlüssel mitbringen.
 // `subtitle` ist die Unterzeile, `mono` ihr Endstück in Monospace (Ort oder Endpunkt), sonst ''.
 // SMB-Server zählen ihre Freigaben nur, wenn die Liste geladen ist (`smbServers` aus withFavorites).
 export function overviewTiles(rows, smbServers = []) {
-  return rows.map(({ entry, host, path }) => {
-    const target = mountTarget(host, path);
-    return { key: entryKey(entry), target, ...tileSubtitle(target, host, smbServers) };
+  return rows.map((row) => {
+    const target = mountTarget(row.host, row.path);
+    return { key: row.key ?? entryKey(row.entry), target, ...tileSubtitle(target, row.host, smbServers) };
   });
+}
+
+// Abschnitt »Pinned« des Überblicks: Eingehängtes steht schon unter »Eingehängt«. SMB-Server sind selbst kein
+// Mount und bleiben immer (auch teilweise eingehängt).
+export function pinnedNotMounted(rows) {
+  return rows.filter((row) => {
+    const target = mountTarget(row.host, row.path);
+    return target.kind === KIND.SMB_SERVER || !target.mounted;
+  });
+}
+
+// Zustandszeile des Überblicks; pinnedCount zählt alle Pins (Stufe 1), auch eingehängte.
+export function overviewStatus(mountedCount, pinnedCount) {
+  const mounted = mountedCount > 0 ? `${mountedCount} eingehängt` : 'Nichts eingehängt';
+  return pinnedCount > 0 ? `${mounted} · ${pinnedCount} gepinnt` : mounted;
 }
 
 function tileSubtitle(target, host, smbServers) {

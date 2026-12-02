@@ -54,6 +54,8 @@ import {
   TABS,
   initialTab,
   overviewTiles,
+  overviewStatus,
+  pinnedNotMounted,
   targetMenuItems,
   targetManageItems,
   recentMenuExtra,
@@ -756,6 +758,39 @@ describe('overviewTiles', () => {
     assert.equal(unloaded.subtitle, 'SMB-Server');
     const [unknown] = overviewTiles([row(entry, nasHost)], []);
     assert.equal(unknown.subtitle, 'SMB-Server');
+  });
+
+  it('Zeile ohne entry (aus mountedItems) bringt ihren key mit', () => {
+    const [tile] = overviewTiles([{ key: 'ha:/opt/fhem', host: ha, path: '/opt/fhem' }], []);
+    assert.equal(tile.key, 'ha:/opt/fhem');
+    assert.equal(tile.target.kind, KIND.SSH_FOLDER);
+    assert.equal(tile.subtitle, 'Eingehängt unter ~/mnt/ha.opt-fhem');
+  });
+});
+
+describe('Überblick: Zustandszeile und Pinned ohne Eingehängtes', () => {
+  it('overviewStatus: Anzahl eingehängt und gepinnt', () => {
+    assert.equal(overviewStatus(2, 3), '2 eingehängt · 3 gepinnt');
+    assert.equal(overviewStatus(0, 3), 'Nichts eingehängt · 3 gepinnt');
+    assert.equal(overviewStatus(2, 0), '2 eingehängt');
+    assert.equal(overviewStatus(0, 0), 'Nichts eingehängt');
+  });
+
+  it('pinnedNotMounted: Eingehängtes fällt weg, SMB-Server bleiben', () => {
+    const row = (host, path) => ({ entry: {}, host, path });
+    const mountedHost = row({ alias: 'docker1', mounted: true });
+    const freeFolder = row({ alias: 'ha', mounted: false, mounts: [] }, '/etc');
+    const server = row({ kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: true, mountedCount: 1 });
+    const idleServer = row({ kind: 'smb-server', alias: 'smb:gast', host: 'gast', mounted: false, mountedCount: 0 });
+    const nasData = { host: 'nas', shares: [{ name: 'Musik', mounted: true, mountpoint: '/m' }, { name: 'Filme', mounted: false }] };
+    const mountedShare = row(smbShareHost(nasData, 'Musik'));
+    const freeShare = row(smbShareHost(nasData, 'Filme'));
+    assert.deepEqual(pinnedNotMounted([mountedHost, freeFolder, server, idleServer, mountedShare, freeShare]), [
+      freeFolder,
+      server,
+      idleServer,
+      freeShare
+    ]);
   });
 });
 
