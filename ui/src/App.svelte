@@ -320,7 +320,7 @@
 <main>
   <header class="hdr">
     <div class="brand">
-      <span class="logo"><Icon name="host" size={16} /></span>HostDock
+      <span class="logo"><Icon name="logo" size={16} /></span>HostDock
     </div>
     <div class="hdr-actions">
       <PopupMenu
@@ -424,8 +424,8 @@
 <style>
   :global(body) {
     margin: 0;
-    background: var(--page-bg);
-    color: var(--fg);
+    background: var(--grund);
+    color: var(--text);
   }
 
   main {
@@ -434,8 +434,8 @@
     padding: 1rem;
     box-sizing: border-box;
     min-height: 100vh;
-    background: var(--bg);
-    border-inline: 1px solid var(--line);
+    background: var(--grund);
+    border-inline: 1px solid var(--linie);
     box-shadow: 0 0 40px -10px var(--shadow);
     display: flex;
     flex-direction: column;
@@ -490,6 +490,6 @@
   }
 
   .status {
-    color: var(--muted);
+    color: var(--gedaempft);
   }
 </style>

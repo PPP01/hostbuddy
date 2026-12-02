@@ -1,7 +1,6 @@
 <script>
   // Statuspunkt nach Spec: 8 px, Ring; eingehängt gefüllt, teilweise halb gefüllt, sonst leer.
   // partial (nicht selbst, aber etwas darunter eingehängt) hat Vorrang vor mounted.
-  // `size` bleibt für die bisherigen Aufrufer ohne Wirkung (die Spec kennt nur 8 px).
   let { mounted, partial = false } = $props();
 
   const text = $derived(partial ? 'Teilweise eingehängt' : mounted ? 'Eingehängt' : 'Nicht eingehängt');

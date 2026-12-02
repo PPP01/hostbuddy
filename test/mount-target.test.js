@@ -152,8 +152,8 @@ describe('Zustand, Ort und Fähigkeiten', () => {
 
   it('icon, canFavorite, canPin und canPersist je Art', () => {
     const caps = (t) => [t.kind, t.icon, t.canFavorite, t.canPin, t.canPersist];
-    assert.deepEqual(caps(mountTarget(fhem)), ['ssh', null, false, true, true]);
-    assert.deepEqual(caps(mountTarget(fhem, '/opt/fhem')), ['ssh-folder', null, true, true, true]);
+    assert.deepEqual(caps(mountTarget(fhem)), ['ssh', 'host', false, true, true]);
+    assert.deepEqual(caps(mountTarget(fhem, '/opt/fhem')), ['ssh-folder', 'folder', true, true, true]);
     assert.deepEqual(caps(mountTarget(smbShareHost(nasData, 'Filme'))), ['smb', 'smb', true, true, true]);
     assert.deepEqual(caps(mountTarget(nasServer)), ['smb-server', 'smb', false, true, false]);
   });

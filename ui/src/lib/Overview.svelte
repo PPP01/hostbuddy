@@ -17,8 +17,6 @@
     recentRows.map((row) => ({ entry: row.entry, target: mountTarget(row.host, row.path) }))
   );
 
-  const KIND_ICONS = { [KIND.SSH]: 'host', [KIND.SSH_FOLDER]: 'folder', [KIND.SMB_SHARE]: 'smb', [KIND.SMB_SERVER]: 'smb' };
-
   // Name wie in der Eingehängt-Leiste: Teile (Ordner, Freigabe) als »Server Pfad«, die Freigabe ohne »/«.
   function nameParts(target) {
     if (!target.parent) return { name: target.label, sub: '' };
@@ -35,7 +33,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="tile" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
     <button type="button" class="top" onclick={() => onSelect(target)}>
-      <span class="ico"><Icon name={KIND_ICONS[target.kind]} size={16} /></span>
+      <span class="ico"><Icon name={target.icon} size={16} /></span>
       <span class="text">
         <span class="name"
           >{parts.name}{#if parts.sub}{' '}<span class="sub" class:mono={target.kind === KIND.SSH_FOLDER}>{parts.sub}</span

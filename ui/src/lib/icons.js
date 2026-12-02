@@ -37,4 +37,6 @@ export const ICONS = {
   chevronRight: [p('M10 7l5 5-5 5')],
   error: [circle(12, 12, 9), p('M12 7v6M12 16.5v.01')],
   drag: [circle(9, 6, 1), circle(15, 6, 1), circle(9, 12, 1), circle(15, 12, 1), circle(9, 18, 1), circle(15, 18, 1)],
+  // Logo in der Kopfzeile (Kombi): zwei schmalere Einschübe als »host«.
+  logo: [rect(4, 5, 16, 6, 1.5), rect(4, 13, 16, 6, 1.5)],
 };

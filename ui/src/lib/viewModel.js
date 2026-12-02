@@ -43,12 +43,6 @@ export function folderErrorApplies(path, st) {
   return st.error !== '' && st.failedPath === path;
 }
 
-// Die Host-Zeile der Listenansicht zeigt keinen Ordnerfehler: der steht an der Teilmount-Zeile in »Eingehängt«.
-// Host-Fehler (ohne failedPath) bleiben. Die Spaltenansicht nutzt das nicht (Panelkopf ist dort der einzige Ort).
-export function hostLineHidesError(target, st) {
-  return target.path === undefined && Boolean(st.failedPath);
-}
-
 export function orderedCodeModes(defaultMode) {
   const first = CODE_MODES.find((m) => m.value === defaultMode);
   return first ? [first, ...CODE_MODES.filter((m) => m !== first)] : [...CODE_MODES];
@@ -372,8 +366,8 @@ export function findSmbData(smbData, host) {
   return (smbData ?? []).find((s) => s.host.toLowerCase() === String(host).toLowerCase());
 }
 
-// Zeilen eines SMB-Servers: Favoriten (in Reihenfolge von favorites) ∪ eingehängte Freigaben ∪ (Browser offen) alle geladenen.
-export function smbServerRows(serverHost, smbData, { browserOpen = false } = {}) {
+// Zeilen eines SMB-Servers: Favoriten (in Reihenfolge von favorites) ∪ alle geladenen Freigaben.
+export function smbServerRows(serverHost, smbData) {
   const data = findSmbData(smbData, serverHost.host);
   if (!data) return [];
   const shares = data.shares ?? [];
@@ -384,7 +378,7 @@ export function smbServerRows(serverHost, smbData, { browserOpen = false } = {})
     if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
   }
   for (const share of shares) {
-    if ((share.mounted || browserOpen) && !names.has(share.name.toLowerCase())) names.set(share.name.toLowerCase(), share.name);
+    if (!names.has(share.name.toLowerCase())) names.set(share.name.toLowerCase(), share.name);
   }
   const rows = [];
   for (const [key, name] of names) {

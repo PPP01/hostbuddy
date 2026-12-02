@@ -13,8 +13,6 @@
   // badge: Abzeichen neben dem Titel (»SMB«). extra: weitere Verwaltungseinträge im »⋯« (z. B. »Server entfernen …«).
   let { target, actions, disabled = false, back = '', onBack, subtitle, extra = [], badge = '' } = $props();
 
-  const KIND_ICONS = { [KIND.SSH]: 'host', [KIND.SSH_FOLDER]: 'folder', [KIND.SMB_SHARE]: 'smb', [KIND.SMB_SERVER]: 'smb' };
-
   const locked = $derived(configLocked(target, disabled));
   const mode = $derived(markState(target).mode);
   const mono = $derived(target.kind === KIND.SSH_FOLDER);
@@ -31,7 +29,7 @@
   <div class="row">
     <div class="titles">
       <div class="title-line">
-        <span class="kind"><Icon name={KIND_ICONS[target.kind]} size={16} /></span>
+        <span class="kind"><Icon name={target.icon} size={16} /></span>
         <h1 class:mono>{title}</h1>
         {#if badge}<span class="badge">{badge}</span>{/if}
       </div>

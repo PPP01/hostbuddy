@@ -34,7 +34,7 @@ const folderParent = (host) => ({ alias: host.alias, label: host.alias });
 const shareParent = (host) => ({ alias: smbServerAlias(host.host), label: host.host });
 const shareSubPath = (host) => `/${host.share}`;
 
-// Je Art: Aktionen zum Zustand, Stern (canFavorite), Pin (canPin) und Anker erlaubt, Icon, Anzeigename ohne Umgebung.
+// Je Art: Aktionen zum Zustand, Stern (canFavorite), Pin (canPin) und Anker erlaubt, Symbol (icons.js), Anzeigename ohne Umgebung.
 // needsCompleteConfig: Stern, Pin und Anker ändern den Zustand über Routen, die bei unvollständig gelesener
 // SSH-Konfiguration ablehnen (/api/favorites, /api/persistent für SSH).
 // Optional, nur wo eine Art abweicht (Standard in mountTarget): server – Schlüssel der Server-Familie für die
@@ -48,7 +48,7 @@ export const KIND_TABLE = Object.freeze({
     canPin: true,
     canPersist: true,
     needsCompleteConfig: true,
-    icon: null,
+    icon: 'host',
     label: (host) => host.alias,
     partial: (host) => !host.mounted && (host.mounts ?? []).length > 0
   }),
@@ -58,7 +58,7 @@ export const KIND_TABLE = Object.freeze({
     canPin: true,
     canPersist: true,
     needsCompleteConfig: true,
-    icon: null,
+    icon: 'folder',
     label: (host, path) => mountLabel(folderParent(host), path),
     parent: folderParent,
     subPath: (host, path) => path

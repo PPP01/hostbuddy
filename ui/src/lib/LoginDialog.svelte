@@ -165,12 +165,12 @@
 <style>
   .hint {
     margin: 0;
-    color: var(--muted);
+    color: var(--gedaempft);
     font-size: 0.9rem;
   }
 
   .hint.saved {
-    color: var(--ok);
+    color: var(--status-ok);
   }
 
   .spacer {
@@ -181,7 +181,7 @@
     flex-direction: row;
     align-items: center;
     gap: 0.5rem;
-    color: var(--fg);
+    color: var(--text);
   }
 
   label.checkbox input {
@@ -193,22 +193,22 @@
     flex-direction: column;
     gap: 0.25rem;
     font-size: 0.85rem;
-    color: var(--muted);
+    color: var(--gedaempft);
   }
 
   input {
     padding: 0.4rem 0.5rem;
-    border: 1px solid var(--btn-line);
+    border: 1px solid var(--linie);
     border-radius: 4px;
     font-size: 0.9rem;
-    background: var(--card);
-    color: var(--fg);
+    background: var(--flaeche);
+    color: var(--text);
   }
 
   .error {
     margin: 0;
-    color: var(--err-fg);
-    background: var(--err-bg);
+    color: var(--fehler);
+    background: var(--fehlerflaeche);
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
     font-size: 0.85rem;

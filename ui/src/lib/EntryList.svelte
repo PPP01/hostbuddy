@@ -208,13 +208,13 @@
 
   .zone:focus-visible,
   .item:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 2px;
     border-radius: 6px;
   }
 
   .zone:global(.drop-target) {
-    outline: 2px dashed var(--accent);
+    outline: 2px dashed var(--akzent);
     outline-offset: 2px;
   }
 
@@ -222,7 +222,7 @@
   .empty {
     margin: 0;
     padding: 0.5rem 0.4rem;
-    color: var(--muted);
+    color: var(--gedaempft);
     font-size: inherit;
   }
 
@@ -239,7 +239,7 @@
   }
 
   .grip:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 1px;
   }
 </style>

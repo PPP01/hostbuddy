@@ -196,7 +196,7 @@
 
   <div class="sec">
     <div class="lbl">Tray-Menü</div>
-    <div class="tray" class:busy aria-busy={busy}>
+    <div class="tray" class:busy role="group" aria-label="Tray-Menü" aria-busy={busy}>
       {#each TRAY_SWITCHES as t (t.id)}
         <Switch checked={trayVisible(t.id)} label={t.label} disabled={busy} onToggle={() => toggleTray(t.id)} />
       {/each}
@@ -381,7 +381,7 @@
     padding: 0 10px;
     border: 1px solid var(--linie);
     border-radius: 8px;
-    background: var(--bg);
+    background: var(--grund);
     color: var(--text);
     font-family: var(--font-mono);
     font-size: 13px;
@@ -412,15 +412,15 @@
   }
 
   .results .problem {
-    color: var(--err-fg);
+    color: var(--fehler);
   }
 
   .error {
     margin: 0;
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
-    background: var(--err-bg);
-    color: var(--err-fg);
+    background: var(--fehlerflaeche);
+    color: var(--fehler);
     font-size: 0.85rem;
   }
 </style>

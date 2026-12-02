@@ -104,7 +104,7 @@
                 aria-label={`${dir.name} ${open ? 'einklappen' : 'aufklappen'}`}
                 onclick={() => toggleNode(dir.path)}
               >
-                <span class="arrow" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
                 <Icon name="folder" size={16} />
                 <span class="label">{dir.name}</span>
               </button>
@@ -152,7 +152,7 @@
 <div class="browser">
   {#if !startOpen}
     <button type="button" class="btn-sm toggle" aria-expanded={expanded} onclick={toggleBrowser}>
-      {expanded ? '▾' : '▸'} Ordner durchsuchen
+      <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={14} />Ordner durchsuchen
     </button>
   {/if}
   {#if expanded}
@@ -176,6 +176,9 @@
   }
 
   .toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     align-self: flex-start;
   }
 
@@ -249,14 +252,8 @@
     border-radius: 4px;
   }
 
-  .name :global(.icon),
-  .arrow {
+  .name :global(.icon) {
     color: var(--gedaempft);
-  }
-
-  .arrow {
-    width: 10px;
-    font-size: 11px;
   }
 
   .label {
@@ -272,9 +269,10 @@
     opacity: 0;
   }
 
+  /* Bei offenem Menü bleibt die Leiste sichtbar. Der Auslöser liegt in PopupMenu (Kindkomponente), daher :global. */
   .row:hover .hov,
   .row:focus-within .hov,
-  .row:has([aria-haspopup='menu'][aria-expanded='true']) .hov {
+  .row:has(:global([aria-haspopup='menu'][aria-expanded='true'])) .hov {
     opacity: 1;
   }
 

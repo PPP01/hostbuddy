@@ -124,7 +124,7 @@ for _ in $(seq 1 20); do
   grep -q -- "--app=file://" "$T/browser.log" 2>/dev/null && break
   sleep 0.25
 done
-grep -q -- "--app=file://.*start-" "$T/browser.log" || fail "Fenster öffnen startete keinen Browser"
+grep -qE -- "--app=file://.*/start(-[0-9a-f]+)?\.html" "$T/browser.log" || fail "Fenster öffnen startete keinen Browser"
 echo "Fenster: $(grep -- '--app=' "$T/browser.log" | tail -1)"
 
 # Doppelklick im Anwendungsmenü: zwei gleichzeitige ShowWindow-Aufrufe per D-Bus öffnen genau ein Fenster.

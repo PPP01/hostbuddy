@@ -29,7 +29,7 @@
 
   const data = $derived(findSmbData(smb, host.host));
   const sharesKnown = $derived(data?.loaded === true);
-  const rows = $derived(smbServerRows(host, smb, { browserOpen: true }));
+  const rows = $derived(smbServerRows(host, smb));
   const sections = $derived(smbPanelSections(rows));
   const favoriteRows = $derived(sections.favorites);
   const mountedRows = $derived(sections.mounted);
@@ -100,7 +100,7 @@
   {#if loading}
     <p class="note-warn" role="status">Lade Freigaben…</p>
   {:else if loginHint}
-    <p class="note-warn" role="status">Anmeldung nötig – mit ↻ laden.</p>
+    <p class="note-warn" role="status">Anmeldung nötig – zum Anmelden die Freigaben neu laden.</p>
   {/if}
   {#if loadError}
     <p class="note-err" role="alert">{loadError}</p>
@@ -138,7 +138,7 @@
     {:else if sharesKnown}
       <p class="empty">Keine weiteren Freigaben.</p>
     {:else if !loading && !loginHint}
-      <p class="empty">Noch nicht geladen – mit ↻ laden.</p>
+      <p class="empty">Noch nicht geladen – die Freigaben neu laden.</p>
     {/if}
   </section>
 </div>

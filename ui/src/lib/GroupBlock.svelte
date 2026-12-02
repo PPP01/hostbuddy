@@ -196,18 +196,18 @@
 
   .rename input {
     padding: 0.25rem 0.45rem;
-    border: 1px solid var(--btn-line);
+    border: 1px solid var(--linie);
     border-radius: 4px;
-    background: var(--card);
-    color: var(--fg);
+    background: var(--flaeche);
+    color: var(--text);
   }
 
   .rename button {
     padding: 0.25rem 0.55rem;
-    border: 1px solid var(--btn-line);
+    border: 1px solid var(--linie);
     border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
+    background: var(--flaeche-2);
+    color: var(--text);
     cursor: pointer;
     font-size: 0.8rem;
   }
@@ -226,6 +226,6 @@
   .empty {
     margin: 0 0 0 0.4rem;
     font-size: 0.85rem;
-    color: var(--muted);
+    color: var(--gedaempft);
   }
 </style>

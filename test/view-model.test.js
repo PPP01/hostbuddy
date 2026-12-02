@@ -22,7 +22,6 @@ import {
   orderedCodeModes,
   failureApplies,
   folderErrorApplies,
-  hostLineHidesError,
   resolveTheme,
   sameAlias,
   smbAlias,
@@ -193,12 +192,6 @@ describe('viewModel', () => {
     assert.equal(folderErrorApplies('/opt/fhem', { error: 'busy', failedPath: '/opt/anders' }), false);
     assert.equal(folderErrorApplies('/opt/fhem', { error: 'Host-Fehler', failedPath: '' }), false);
     assert.equal(folderErrorApplies('/opt/fhem', { error: '', failedPath: '/opt/fhem' }), false);
-  });
-
-  it('hostLineHidesError: die Host-Zeile der Liste blendet nur Ordnerfehler aus', () => {
-    assert.equal(hostLineHidesError({ path: undefined }, { error: 'busy', failedPath: '/opt' }), true);
-    assert.equal(hostLineHidesError({ path: undefined }, { error: 'Host-Fehler', failedPath: '' }), false);
-    assert.equal(hostLineHidesError({ path: '/opt' }, { error: 'busy', failedPath: '/opt' }), false);
   });
 
   it('Ordner-Aktionen: Einhängen/Aushängen und Dateien/Code nach Abdeckung', () => {
@@ -426,8 +419,8 @@ describe('SMB-Server als Einträge', () => {
     assert.equal(parseSmbAlias('smb:nas'), null);
   });
 
-  it('smbServerRows ohne Browser: Favoriten und Eingehängte', () => {
-    const rows = smbServerRows(server, data, { browserOpen: false });
+  it('smbServerRows: Favoriten und Eingehängte', () => {
+    const rows = smbServerRows(server, data);
     assert.deepEqual(rows.map((r) => [r.name, r.mounted, r.favorite]), [['Musik', false, true], ['Filme', true, false]]);
     assert.equal(rows[1].host.alias, 'nas/Filme');
     assert.equal(rows[1].host.kind, 'smb');
@@ -435,25 +428,24 @@ describe('SMB-Server als Einträge', () => {
     assert.equal(rows[1].host.mountpoint, '/m/Filme');
   });
 
-  it('smbServerRows mit Browser, Waisen-Favorit und Schreibweise', () => {
+  it('smbServerRows mit allen geladenen Freigaben, Waisen-Favorit und Schreibweise', () => {
     const more = [{ host: 'nas', favorites: ['Musik'], shares: [{ name: 'Filme', mounted: true }, { name: 'Musik', mounted: false }, { name: 'Zeug', mounted: false }] }];
-    assert.deepEqual(smbServerRows(server, more, { browserOpen: true }).map((r) => r.name), ['Musik', 'Filme', 'Zeug']);
-    assert.equal(smbServerRows(server, more, { browserOpen: false }).some((r) => r.name === 'Zeug'), false);
-        const rows = smbServerRows(server, [{ host: 'nas', favorites: ['Weg'], shares: [] }], { browserOpen: false });
+    assert.deepEqual(smbServerRows(server, more).map((r) => r.name), ['Musik', 'Filme', 'Zeug']);
+    const rows = smbServerRows(server, [{ host: 'nas', favorites: ['Weg'], shares: [] }]);
     assert.deepEqual(rows.map((r) => [r.name, r.mounted, r.favorite]), [['Weg', false, true]]);
-    const dup = smbServerRows(server, [{ ...data[0], favorites: ['filme'] }], { browserOpen: true });
+    const dup = smbServerRows(server, [{ ...data[0], favorites: ['filme'] }]);
     assert.equal(dup.filter((r) => r.name.toLowerCase() === 'filme').length, 1);
     assert.equal(dup.find((r) => r.name.toLowerCase() === 'filme').name, 'filme');
     assert.equal(dup.find((r) => r.name.toLowerCase() === 'filme').favorite, true);
   });
 
   it('smbServerRows ohne Serverdaten liefert keine Zeilen', () => {
-    assert.deepEqual(smbServerRows(server, [], { browserOpen: true }), []);
+    assert.deepEqual(smbServerRows(server, []), []);
   });
 
   it('smbServerRows ordnet Favoriten in der Reihenfolge von favorites (alphabetisch aus withFavorites)', () => {
     const d = [{ host: 'nas', favorites: ['alpha', 'Zeta'], shares: [{ name: 'Alpha', mounted: false }, { name: 'Zeta', mounted: true }, { name: 'Mid', mounted: true }] }];
-    const rows = smbServerRows(server, d, { browserOpen: true });
+    const rows = smbServerRows(server, d);
     assert.deepEqual(rows.map((r) => r.name), ['alpha', 'Zeta', 'Mid']);
     assert.deepEqual(rows.map((r) => r.favorite), [true, true, false]);
   });

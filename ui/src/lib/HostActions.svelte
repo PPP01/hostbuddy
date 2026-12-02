@@ -2,17 +2,15 @@
   import ActionBar from './parts/ActionBar.svelte';
   import Button from './parts/Button.svelte';
   import ErrorCard from './parts/ErrorCard.svelte';
-  import { hostLineHidesError } from './viewModel.js';
 
   // Knöpfe, Hinweis und Fehler eines Ziels (Eintrag oder Ordner, auch »/«).
-  // hostLine: Host-Zeile der Listenansicht – ohne Ordnerfehler (der steht an der Teilmount-Zeile).
   // panelHead: Kopf der rechten Ansicht – zeigt wie der Host-Kopf Hinweis und Fehler, auch für einen Ordner.
   // children: eigene Bedienelemente statt der Knopfleiste (Aktionsreihe, Favoritenzeile); Hinweis und Fehler
   // stehen darunter in voller Breite.
-  let { target, actions, detail = '', size = 'sm', hostLine = false, panelHead = false, children } = $props();
+  let { target, actions, detail = '', size = 'sm', panelHead = false, children } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
-  const error = $derived(hostLine && hostLineHidesError(target, st) ? null : actions.visibleError(target, { panelHead }));
+  const error = $derived(actions.visibleError(target, { panelHead }));
   const note = $derived(actions.visibleNote(target, { panelHead }));
   // »Erneut versuchen« und »Trotzdem lösen« treffen den Ordner, dessen Aushängen fehlschlug, sonst den Host.
   const retryOpts = $derived(st.failedPath ? { path: st.failedPath } : {});
@@ -77,7 +75,7 @@
   }
 
   .host-actions:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 2px;
     border-radius: 4px;
   }
@@ -92,6 +90,6 @@
 
   .hint {
     font-size: 0.8rem;
-    color: var(--muted);
+    color: var(--gedaempft);
   }
 </style>

@@ -400,22 +400,22 @@
   .zone:empty {
     align-items: center;
     justify-content: center;
-    border: 1px dashed var(--btn-line);
+    border: 1px dashed var(--linie);
   }
 
   .zone:empty::before {
     content: 'Hierher ziehen';
-    color: var(--muted);
+    color: var(--gedaempft);
     font-size: 0.85rem;
   }
 
   .zone:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 2px;
   }
 
   .zone:global(.drop-target) {
-    outline: 2px dashed var(--accent);
+    outline: 2px dashed var(--akzent);
     outline-offset: 2px;
   }
 
@@ -427,12 +427,12 @@
   }
 
   .group-zone:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 2px;
   }
 
   .group-zone:global(.drop-target) {
-    outline: 2px dashed var(--accent);
+    outline: 2px dashed var(--akzent);
     outline-offset: 4px;
   }
 
@@ -442,7 +442,7 @@
 
   .sortable-group:focus-visible,
   .sortable-item:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 2px;
     border-radius: 6px;
   }
@@ -460,7 +460,7 @@
   }
 
   .grip:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--akzent);
     outline-offset: 1px;
   }
 </style>

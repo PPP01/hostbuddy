@@ -1,7 +1,6 @@
 /*
  * Tokens der Oberfläche (Spec »Bausteine«). Hell unter :root, dunkel unter
- * :root[data-theme='dark']. Die alten Namen weiter unten bleiben als Aliase
- * auf die neuen Tokens erhalten, bis die Komponenten umgestellt sind.
+ * :root[data-theme='dark'].
  */
 :root {
   color-scheme: light;
@@ -52,24 +51,6 @@
   --warn-line: #7a5a1c;
 }
 
-/* Aliase der bisherigen Variablennamen (Aufgabe 18 räumt sie auf). */
-:root {
-  --page-bg: var(--grund);
-  --bg: var(--grund);
-  --card: var(--flaeche);
-  --line: var(--linie);
-  --soft: var(--flaeche-2);
-  --fg: var(--text);
-  --muted: var(--gedaempft);
-  --btn: var(--flaeche-2);
-  --btn-line: var(--linie);
-  --accent: var(--akzent);
-  --accent-fg: #ffffff;
-  --ok: var(--status-ok);
-  --err-bg: var(--fehlerflaeche);
-  --err-fg: var(--fehler);
-}
-
 body {
   font-family: var(--font-ui);
   font-size: 14px;
@@ -79,10 +60,10 @@ body {
 /* Gemeinsame Stile ohne eigene Logik: Knöpfe, Hinweiskästen, Leertexte. */
 .btn,
 .btn-sm {
-  border: 1px solid var(--btn-line);
+  border: 1px solid var(--linie);
   border-radius: 7px;
-  background: var(--btn);
-  color: var(--fg);
+  background: var(--flaeche-2);
+  color: var(--text);
   cursor: pointer;
   font-size: 0.85rem;
 }
@@ -116,12 +97,12 @@ body {
 }
 
 .note-err {
-  background: var(--err-bg);
-  color: var(--err-fg);
+  background: var(--fehlerflaeche);
+  color: var(--fehler);
 }
 
 .empty {
   margin: 0;
-  color: var(--muted);
+  color: var(--gedaempft);
   font-size: 0.9rem;
 }

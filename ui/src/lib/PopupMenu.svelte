@@ -3,14 +3,15 @@
   import MenuList from './MenuList.svelte';
   import Icon from './parts/Icon.svelte';
 
-  // icon/on: Auslöser im Stil des Merken-Knopfes (Symbol, Akzentfläche bei `on`); `named`: der sichtbare Text ist
-  // der Name (kein aria-label), `title` bleibt als Tooltip. `disabled` setzt aria-disabled, der Fokus bleibt.
+  // icon/on: Auslöser im Stil des Merken-Knopfes (Symbol, Standard »more«, Akzentfläche bei `on`); `named`: der
+  // sichtbare Text ist der Name (kein aria-label), `title` bleibt als Tooltip. `disabled` setzt aria-disabled,
+  // der Fokus bleibt.
   // Nur mit `icon`: size 'sm' (28 px), `ghost` (ohne Rahmen, gedämpft), `iconOnly` (quadratisch, Name aus `title`).
   let {
     items = [],
-    label = '⋯',
+    label = '',
     title = 'Menü',
-    icon = '',
+    icon = 'more',
     on = false,
     filled = false,
     named = false,
@@ -113,10 +114,10 @@
 
   .trigger {
     padding: 0.4rem 0.75rem;
-    border: 1px solid var(--btn-line);
+    border: 1px solid var(--linie);
     border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
+    background: var(--flaeche-2);
+    color: var(--text);
     cursor: pointer;
   }
 

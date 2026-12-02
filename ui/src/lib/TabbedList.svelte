@@ -370,17 +370,17 @@
   .empty {
     margin: 0;
     padding: 0.5rem 0.4rem;
-    color: var(--muted);
+    color: var(--gedaempft);
     font-size: inherit;
   }
 
   .clear {
     align-self: flex-start;
     padding: 0.25rem 0.6rem;
-    border: 1px solid var(--btn-line);
+    border: 1px solid var(--linie);
     border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
+    background: var(--flaeche-2);
+    color: var(--text);
     cursor: pointer;
     font-size: 0.85rem;
   }

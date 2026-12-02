@@ -274,7 +274,7 @@
   .resizer:hover::after,
   .resizer:focus-visible::after,
   .dragging .resizer::after {
-    background: var(--btn-line);
+    background: var(--linie);
   }
 
   .resizer:focus-visible {

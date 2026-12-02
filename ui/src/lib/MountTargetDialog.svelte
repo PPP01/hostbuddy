@@ -85,10 +85,10 @@
 
   input[type='text'] {
     padding: 0.45rem 0.6rem;
-    border: 1px solid var(--btn-line);
+    border: 1px solid var(--linie);
     border-radius: 4px;
-    background: var(--bg);
-    color: var(--fg);
+    background: var(--grund);
+    color: var(--text);
     font-family: monospace;
   }
 
@@ -101,14 +101,14 @@
   .hint {
     margin: 0;
     font-size: 0.8rem;
-    color: var(--muted);
+    color: var(--gedaempft);
   }
 
   .error {
     margin: 0;
     font-size: 0.85rem;
-    color: var(--err-fg);
-    background: var(--err-bg);
+    color: var(--fehler);
+    background: var(--fehlerflaeche);
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
   }
