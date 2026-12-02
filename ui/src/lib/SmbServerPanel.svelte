@@ -21,15 +21,15 @@
     onSelect
   } = $props();
 
-  // Anfangszustand nach den Favoriten; danach nur noch per Knopf.
-  let browserOpen = $state(untrack(() => smbBrowserOpenByDefault(host, smb)));
+  // Stilles Nachladen beim Öffnen nur ohne Favoriten und ohne Eingehängtes; die Anzeige hängt nicht davon ab.
+  const autoLoad = untrack(() => smbBrowserOpenByDefault(host, smb));
   let loading = $state(false);
   let loginHint = $state(false);
   let loadError = $state('');
 
   const data = $derived(findSmbData(smb, host.host));
   const sharesKnown = $derived(data?.loaded === true);
-  const rows = $derived(smbServerRows(host, smb, { browserOpen }));
+  const rows = $derived(smbServerRows(host, smb, { browserOpen: true }));
   const sections = $derived(smbPanelSections(rows));
   const favoriteRows = $derived(sections.favorites);
   const mountedRows = $derived(sections.mounted);
@@ -38,7 +38,7 @@
 
   // Beim Auswählen nie ein Anmeldedialog: ein stilles Laden, bei fehlender Anmeldung nur ein Hinweis.
   onMount(() => {
-    if (!browserOpen || sharesKnown || !onAutoLoad) return;
+    if (!autoLoad || sharesKnown || !onAutoLoad) return;
     let alive = true;
     loading = true;
     (async () => {
@@ -68,12 +68,6 @@
     } finally {
       loading = false;
     }
-  }
-
-  // »Neu laden« zeigt auch die weiteren Freigaben, falls der Browser noch zu war.
-  function reloadShares() {
-    browserOpen = true;
-    return reload();
   }
 
   // Entfernen nur nach Rückfrage; der Server braucht keinen Sperrzustand, `disabled` sperrt wie bisher.
@@ -136,13 +130,15 @@
         label={`Freigaben von ${host.host} neu laden`}
         title="Freigaben neu laden"
         disabled={loading}
-        onclick={reloadShares}
+        onclick={reload}
       />
     </h2>
     {#if shareRows.length > 0}
       {@render shareList(shareRows)}
-    {:else if browserOpen && !loading && !loginHint}
-      <p class="empty">{sharesKnown ? 'Keine weiteren Freigaben.' : 'Noch keine Freigaben geladen – mit ↻ laden.'}</p>
+    {:else if sharesKnown}
+      <p class="empty">Keine weiteren Freigaben.</p>
+    {:else if !loading && !loginHint}
+      <p class="empty">Noch nicht geladen – mit ↻ laden.</p>
     {/if}
   </section>
 </div>
