@@ -175,7 +175,6 @@
         {actions}
         {api}
         {smb}
-        {editMode}
         {onSmbLoad}
         {onSmbRemove}
         {onSmbAutoLoad}

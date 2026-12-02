@@ -75,10 +75,6 @@ export function markAction(target, level) {
   return ['favorite', { level }];
 }
 
-// Zielstufe des alten Pin-Knopfs (entfällt mit der neuen Merken-Auswahl, noch genutzt vom SMB-Server-Panel):
-// Pin setzt 1, Lösen bringt einen Favoriten auf 2, sonst auf 0.
-export const pinLevel = (target) => (target.pinned ? (target.favorite ? 2 : 0) : 1);
-
 // Anker eines Ziels als [Aktion, Optionen]; ohne Anker null.
 export function persistAction(target) {
   return target.canPersist ? ['persist', { persistent: !target.persistent, mounted: target.mounted }] : null;

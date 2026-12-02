@@ -10,8 +10,8 @@
   // (Pinnen-Schalter bei Hosts und Servern, sonst die Stufen-Auswahl) und »⋯« mit den Verwaltungseinträgen.
   // disabled: SSH-Konfiguration unvollständig – sperrt Merken eines SSH-Ziels (configLocked); das Menü sperrt selbst.
   // back/onBack: Rücksprung-Link über dem Titel (»‹ ha«). subtitle: eigene Unterzeile (Snippet), sonst `user@host`.
-  // extra: weitere Verwaltungseinträge im »⋯« (z. B. »Server entfernen …«).
-  let { target, actions, disabled = false, back = '', onBack, subtitle, extra = [] } = $props();
+  // badge: Abzeichen neben dem Titel (»SMB«). extra: weitere Verwaltungseinträge im »⋯« (z. B. »Server entfernen …«).
+  let { target, actions, disabled = false, back = '', onBack, subtitle, extra = [], badge = '' } = $props();
 
   const KIND_ICONS = { [KIND.SSH]: 'host', [KIND.SSH_FOLDER]: 'folder', [KIND.SMB_SHARE]: 'smb', [KIND.SMB_SERVER]: 'smb' };
 
@@ -33,6 +33,7 @@
       <div class="title-line">
         <span class="kind"><Icon name={KIND_ICONS[target.kind]} size={16} /></span>
         <h1 class:mono>{title}</h1>
+        {#if badge}<span class="badge">{badge}</span>{/if}
       </div>
       <div class="subtitle">
         {#if subtitle}{@render subtitle()}{:else}<span class="mono">{target.endpoint}</span>{/if}
@@ -109,6 +110,18 @@
   h1.mono {
     font-family: var(--font-mono);
     font-size: 22px;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--gedaempft);
+    font-size: 11.5px;
+    font-weight: 600;
   }
 
   .subtitle {

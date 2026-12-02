@@ -1,25 +1,24 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { markAction, pinLevel, findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
-  import HostActions from './HostActions.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import MountRow from './MountRow.svelte';
-  import SmbIcon from './SmbIcon.svelte';
-  import PinToggle from './parts/PinToggle.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
+  import Button from './parts/Button.svelte';
+  import DetailHead from './parts/DetailHead.svelte';
 
-  // target: Ziel des Servers; seine Beschriftung steht im Kopf.
+  // target: Ziel des Servers; seine Beschriftung steht im Kopf. onSelect: Name einer Freigabe öffnet ihre Ansicht.
   let {
     host,
     target,
     smb = [],
     disabled = false,
-    editMode = false,
     actions,
     onLoad,
     onRemove,
-    onAutoLoad
+    onAutoLoad,
+    onSelect
   } = $props();
 
   // Anfangszustand nach den Favoriten; danach nur noch per Knopf.
@@ -71,50 +70,38 @@
     }
   }
 
-  function toggleBrowser() {
-    browserOpen = !browserOpen;
-    if (browserOpen && !sharesKnown) reload();
+  // »Neu laden« zeigt auch die weiteren Freigaben, falls der Browser noch zu war.
+  function reloadShares() {
+    browserOpen = true;
+    return reload();
+  }
+
+  // Entfernen nur nach Rückfrage; der Server braucht keinen Sperrzustand, `disabled` sperrt wie bisher.
+  let confirmRemove = $state(false);
+  const headExtra = $derived([
+    { label: 'Server entfernen …', disabled, onSelect: () => (confirmRemove = true) }
+  ]);
+
+  function remove() {
+    confirmRemove = false;
+    onRemove?.(server);
   }
 </script>
-
-{#snippet shareRow(row)}
-  {@const share = mountTarget(row.host)}
-  <MountRow target={share} {actions} label={row.name} {disabled} />
-{/snippet}
 
 {#snippet shareList(list)}
   <ul class="rows">
     {#each list as row (row.host.alias.toLowerCase())}
-      {@render shareRow(row)}
+      <MountRow target={mountTarget(row.host)} {actions} label={row.name} {disabled} {onSelect} />
     {/each}
   </ul>
 {/snippet}
 
 <div class="panel">
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-    <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
-    <SmbIcon decorative />
-    {target.label}
-    {#if target.canPin}
-      <PinToggle on={target.pinned} label={target.label} onToggle={() => actions.runAt(target, ...markAction(target, pinLevel(target)))} />
-    {/if}
-    <span class="server-actions"><HostActions {target} {actions} size="md" /></span>
-  </h2>
-  <p class="endpoint">{target.endpoint}</p>
-  {#if editMode}
-    <div class="tools">
-      <button
-        type="button"
-        class="small danger"
-        aria-label={`Server ${host.host} entfernen`}
-        aria-disabled={disabled ? 'true' : undefined}
-        onclick={() => !disabled && onRemove?.(server)}
-      >
-        Server entfernen
-      </button>
-    </div>
-  {/if}
+  <!-- Tastatur-Alternative: die Knöpfe und das »⋯« des Kopfs; das Kontextmenü ist eine Mausabkürzung -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
+    <DetailHead {target} {actions} {disabled} badge="SMB" extra={headExtra} />
+  </div>
 
   {#if loading}
     <p class="note-warn" role="status">Lade Freigaben…</p>
@@ -126,37 +113,32 @@
   {/if}
 
   {#if favoriteRows.length > 0}
-    <section class="part">
-      <h3>Favoriten</h3>
+    <section aria-labelledby="smb-favorites">
+      <h2 id="smb-favorites">Favoriten<span class="badge">{favoriteRows.length}</span></h2>
       {@render shareList(favoriteRows)}
     </section>
   {/if}
 
   {#if mountedRows.length > 0}
-    <section class="part">
-      <h3>Eingehängt</h3>
+    <section aria-labelledby="smb-mounted">
+      <h2 id="smb-mounted">Eingehängt</h2>
       {@render shareList(mountedRows)}
     </section>
   {/if}
 
-  <section class="part">
-    <div class="head">
-      <h3>
-        <button type="button" class="toggle" aria-expanded={browserOpen} onclick={toggleBrowser}>
-          <span aria-hidden="true">{browserOpen ? '▾' : '▸'}</span> Freigaben
-        </button>
-      </h3>
-      <button
-        type="button"
-        class="small"
-        title="Freigaben laden"
-        aria-label={`Freigaben von ${host.host} laden`}
-        aria-disabled={loading ? 'true' : undefined}
-        onclick={() => !loading && reload()}
-      >
-        <span aria-hidden="true">↻</span>
-      </button>
-    </div>
+  <section aria-labelledby="smb-shares">
+    <h2 id="smb-shares">
+      Weitere Freigaben
+      <Button
+        size="sm"
+        iconOnly
+        icon="reload"
+        label={`Freigaben von ${host.host} neu laden`}
+        title="Freigaben neu laden"
+        disabled={loading}
+        onclick={reloadShares}
+      />
+    </h2>
     {#if shareRows.length > 0}
       {@render shareList(shareRows)}
     {:else if browserOpen && !loading && !loginHint}
@@ -165,91 +147,69 @@
   </section>
 </div>
 
+<ConfirmDialog
+  open={confirmRemove}
+  title={`${host.host} entfernen?`}
+  text="Der Server verschwindet aus HostDock – samt gemerkten Freigaben und gespeichertem Passwort. Eingehängte Freigaben werden dabei nicht ausgehängt und bleiben bis zum Aushängen im Dateisystem eingehängt."
+  confirmLabel="Entfernen"
+  danger
+  onConfirm={remove}
+  onCancel={() => (confirmRemove = false)}
+/>
+
 <style>
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
-    padding: 1rem;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--card);
+    gap: 20px;
+    padding: 8px 12px;
+  }
+
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
   h2 {
+    margin: 0;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    margin: 0;
-    font-size: 1.2rem;
-    overflow-wrap: anywhere;
-  }
-
-  .server-actions {
-    margin-left: auto;
-  }
-
-  h3 {
-    margin: 0;
-    font-size: 1rem;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gedaempft);
   }
 
   p {
     margin: 0;
   }
 
-  .endpoint {
-    color: var(--muted);
-    font-family: monospace;
+  .empty {
+    color: var(--gedaempft);
   }
 
-  .tools {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-
-  .part {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .head {
-    display: flex;
+  .badge {
+    display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--gedaempft);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0;
   }
 
   .rows {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-
-  .small,
-  .toggle {
-    padding: 0.25rem 0.55rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-    font-size: 0.85rem;
-  }
-
-  .toggle {
-    font-size: 1rem;
-    font-weight: 600;
-    border-color: transparent;
-    background: transparent;
-    padding-left: 0;
-  }
-
-  .small.danger {
-    color: var(--err-fg);
+    background: var(--flaeche);
+    border: 1px solid var(--linie);
+    border-radius: 12px;
   }
 </style>

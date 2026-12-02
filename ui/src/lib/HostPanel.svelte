@@ -21,7 +21,6 @@
     actions,
     api,
     smb = [],
-    editMode = false,
     onSmbLoad,
     onSmbRemove,
     onSmbAutoLoad
@@ -47,11 +46,11 @@
       {target}
       {smb}
       {disabled}
-      {editMode}
       {actions}
       onLoad={onSmbLoad}
       onRemove={onSmbRemove}
       onAutoLoad={onSmbAutoLoad}
+      {onSelect}
     />
   {/key}
 {:else}
