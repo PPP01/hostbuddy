@@ -23,6 +23,8 @@
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
+  // Hinweis des Servers nach einer Anmeldung (z. B. Ordner nicht gefunden) – kein Fehler, bleibt bis »Schließen«.
+  let globalNote = $state('');
   let showNewServer = $state(false);
   let showSettings = $state(false);
   let showSmbServer = $state(false);
@@ -216,6 +218,7 @@
     const req = login;
     if (!req) return;
     let note = '';
+    globalNote = '';
     try {
       if (req.mode === 'store') {
         // Passwort im Schlüsselbund ablegen
@@ -243,8 +246,7 @@
     }
     login = null;
     await refresh();
-    // Nach dem Neuladen setzen: refresh() leert globalError.
-    if (note) globalError = note;
+    globalNote = note;
   }
 
   async function removeLogin() {
@@ -345,7 +347,15 @@
   {/if}
 
   {#if globalError}
-    <ErrorCard error={{ text: globalError, code: '' }} onDismiss={() => (globalError = '')} />
+    <!-- Ohne erfundenen Titel: die Meldung selbst ist der Text, nur bekannte Muster werden übersetzt. -->
+    <ErrorCard error={{ text: globalError, code: '' }} fallbackTitle="" onDismiss={() => (globalError = '')} />
+  {/if}
+
+  {#if globalNote}
+    <div class="notice note" role="status">
+      <span>{globalNote}</span>
+      <Button variant="ghost" size="sm" label="Schließen" onclick={() => (globalNote = '')} />
+    </div>
   {/if}
 
   {#if !loading}
@@ -487,6 +497,11 @@
 
   .notice > :global(.icon) {
     margin-top: 2px;
+  }
+
+  .notice.note {
+    align-items: center;
+    justify-content: space-between;
   }
 
   .status {

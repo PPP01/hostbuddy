@@ -1104,24 +1104,76 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
 });
 
 describe('friendlyError', () => {
-  const cases = [
+  // Übersetzte Meldungen: eigener Titel und Hinweis, der Rohtext bleibt als »Technische Meldung« (raw).
+  const translated = [
     ['ssh: connect to host x port 22: Connection refused', undefined, 'Server lehnt die Verbindung ab', 'Läuft der SSH-Dienst?'],
     ['ssh: connect to host x port 22: Connection timed out', undefined, 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
     ['ssh: connect to host x port 22: No route to host', undefined, 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
     ['mount error(113): could not connect to 10.0.0.1', undefined, 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
+    ['Server nas.test ist nicht erreichbar.', 'UNREACHABLE', 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
     ['WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', undefined, 'Host-Schlüssel hat sich geändert', 'Eintrag in ~/.ssh/known_hosts prüfen.'],
     ['Host key verification failed.', undefined, 'Host-Schlüssel hat sich geändert', 'Eintrag in ~/.ssh/known_hosts prüfen.'],
     ['x@y: Permission denied (publickey).', undefined, 'Anmeldung fehlgeschlagen', 'Benutzer und Passwort prüfen.'],
     ['authentication failure', undefined, 'Anmeldung fehlgeschlagen', 'Benutzer und Passwort prüfen.'],
-    ['umount: target is busy', 'BUSY', 'Ordner ist noch belegt', 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).'],
-    ['irgendetwas Unbekanntes', undefined, 'Aktion fehlgeschlagen', ''],
-    [undefined, undefined, 'Aktion fehlgeschlagen', '']
+    ['umount: /home/u/mnt/ha: target is busy.', 'BUSY', 'Ordner ist noch belegt', 'Eine Datei darin ist noch geöffnet, z. B. in VS Code oder einem Terminal.'],
+    ['Zeitüberschreitung beim Aushängen.', 'TIMEOUT', 'Zeitüberschreitung', 'Der Server antwortet nicht rechtzeitig.']
   ];
-  for (const [text, code, title, hint] of cases) {
-    it(`${code ?? text}`, () => assert.deepEqual(friendlyError({ text, code }), { title, hint }));
+  for (const [text, code, title, hint] of translated) {
+    it(`übersetzt ${code ?? text}`, () => assert.deepEqual(friendlyError({ text, code }), { title, hint, raw: text }));
   }
+
   it('BUSY hat Vorrang vor dem Rohtext', () => {
     assert.equal(friendlyError({ text: 'Connection refused', code: 'BUSY' }).title, 'Ordner ist noch belegt');
+  });
+
+  it('BUSY wiederholt den Titel nicht als Hinweis', () => {
+    const { title, hint } = friendlyError({ text: 'umount: target is busy', code: 'BUSY' });
+    assert.ok(!hint.toLowerCase().includes(title.toLowerCase()), hint);
+  });
+
+  it('TIMEOUT wird über den Code erkannt, auch ohne englisches Muster', () => {
+    assert.equal(friendlyError({ text: 'Zeitüberschreitung.', code: 'TIMEOUT' }).title, 'Zeitüberschreitung');
+  });
+
+  // Host-Schlüssel: Der Servertext nennt die Handlung (»per `ssh alias` verbinden«) und ist selbst der Hinweis.
+  for (const [code, text] of [
+    ['HOSTKEY_UNKNOWN', 'Host-Schlüssel unbekannt – einmal im Terminal per `ssh ha` verbinden und bestätigen.'],
+    ['HOSTKEY', 'Der Hostschlüssel des Servers hat sich geändert oder ist nicht bestätigt. Verbindung abgelehnt.']
+  ]) {
+    it(`${code}: Host-Schlüssel-Titel, Servertext als Hinweis`, () => {
+      assert.deepEqual(friendlyError({ text, code }), { title: 'Host-Schlüssel nicht bestätigt', hint: text, raw: '' });
+    });
+  }
+
+  // Rückfall: »Aktion fehlgeschlagen« plus Rohtext sichtbar, keine zugeklappte Technische Meldung.
+  const fallback = [
+    ['Freigabe für andere Benutzer nicht erlaubt: In /etc/fuse.conf fehlt »user_allow_other«.', 'MOUNT_FAILED'],
+    ['Freigabe Filme auf nas.test: vermutlich spricht der Server nur SMB1.', 'MOUNT_FAILED'],
+    ['sshfs nicht gefunden – Paket sshfs installieren.', 'NOT_INSTALLED'],
+    ['Ziel ist schon vergeben an ha.', 'CONFLICT'],
+    ['irgendetwas Unbekanntes', undefined],
+    // Lokales »Permission denied« (Mountpunkt, FUSE) ist keine fehlgeschlagene Anmeldung.
+    ['fuse: failed to open mountpoint for reading: Permission denied', 'MOUNT_FAILED'],
+    ['mount: /home/u/mnt/ha: Permission denied.', 'MOUNT_FAILED']
+  ];
+  for (const [text, code] of fallback) {
+    it(`Rückfall zeigt den Rohtext: ${text}`, () => {
+      assert.deepEqual(friendlyError({ text, code }), { title: 'Aktion fehlgeschlagen', hint: text, raw: '' });
+    });
+  }
+
+  it('ohne Text nur der Titel', () => {
+    assert.deepEqual(friendlyError({}), { title: 'Aktion fehlgeschlagen', hint: '', raw: '' });
+    assert.deepEqual(friendlyError(), { title: 'Aktion fehlgeschlagen', hint: '', raw: '' });
+  });
+
+  it('ohne Rückfall-Titel ist die Meldung selbst der Text (globale Fehler)', () => {
+    const text = 'Gruppe "Büro" existiert bereits.';
+    assert.deepEqual(friendlyError({ text }, { fallbackTitle: '' }), { title: '', hint: text, raw: '' });
+  });
+
+  it('ohne Rückfall-Titel bleiben erkannte Muster übersetzt', () => {
+    assert.equal(friendlyError({ text: 'Connection refused' }, { fallbackTitle: '' }).title, 'Server lehnt die Verbindung ab');
   });
 });
 

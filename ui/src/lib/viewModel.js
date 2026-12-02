@@ -299,21 +299,30 @@ export function loginErrorText(err) {
 }
 
 /**
- * Verständliche Fehlerzeile für die Fehlerkarte: Titel und Hinweis aus dem Rohtext (Muster) bzw. dem Code.
- * Der Rohtext selbst bleibt in der »Technischen Meldung« sichtbar.
+ * Verständliche Fehlerzeile für die Fehlerkarte: { title, hint, raw }. Erst der Code des Servers, dann Muster im
+ * Rohtext; `raw` ist die einklappbare »Technische Meldung« und nur bei übersetzten Meldungen gesetzt.
+ * Unbekanntes zeigt `fallbackTitle` mit dem Rohtext als sichtbarem Text – die Servermeldungen sind meist schon
+ * deutsch und nennen die Abhilfe. Ohne `fallbackTitle` (globale Fehler) ist die Meldung selbst der Text.
  */
-export function friendlyError({ text, code } = {}) {
+export function friendlyError({ text, code } = {}, { fallbackTitle = 'Aktion fehlgeschlagen' } = {}) {
   const raw = String(text ?? '');
-  if (code === 'BUSY') return { title: 'Ordner ist noch belegt', hint: 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' };
-  if (/Connection refused/i.test(raw)) return { title: 'Server lehnt die Verbindung ab', hint: 'Läuft der SSH-Dienst?' };
+  const known = (title, hint) => ({ title, hint, raw });
+  if (code === 'BUSY') return known('Ordner ist noch belegt', 'Eine Datei darin ist noch geöffnet, z. B. in VS Code oder einem Terminal.');
+  if (code === 'TIMEOUT') return known('Zeitüberschreitung', 'Der Server antwortet nicht rechtzeitig.');
+  // Der Servertext nennt hier die Handlung (z. B. »per `ssh alias` verbinden«) und ist selbst der Hinweis.
+  if (code === 'HOSTKEY_UNKNOWN' || code === 'HOSTKEY') return { title: 'Host-Schlüssel nicht bestätigt', hint: raw, raw: '' };
+  if (code === 'UNREACHABLE') return known('Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?');
+  if (/Connection refused/i.test(raw)) return known('Server lehnt die Verbindung ab', 'Läuft der SSH-Dienst?');
   if (/timed out|No route to host|mount error\(113\)/i.test(raw)) {
-    return { title: 'Server nicht erreichbar', hint: 'Ist er eingeschaltet und im Netz?' };
+    return known('Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?');
   }
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i.test(raw)) {
-    return { title: 'Host-Schlüssel hat sich geändert', hint: 'Eintrag in ~/.ssh/known_hosts prüfen.' };
+    return known('Host-Schlüssel hat sich geändert', 'Eintrag in ~/.ssh/known_hosts prüfen.');
   }
-  if (/Permission denied|authentication/i.test(raw)) return { title: 'Anmeldung fehlgeschlagen', hint: 'Benutzer und Passwort prüfen.' };
-  return { title: 'Aktion fehlgeschlagen', hint: '' };
+  // Nur die SSH-Anmeldung (»Permission denied (publickey,password)«) – ein lokales »Permission denied« am
+  // Mountpunkt oder bei FUSE ist keine fehlgeschlagene Anmeldung.
+  if (/Permission denied \(|authentication fail/i.test(raw)) return known('Anmeldung fehlgeschlagen', 'Benutzer und Passwort prüfen.');
+  return { title: fallbackTitle, hint: raw, raw: '' };
 }
 
 // SMB-Freigaben als Pseudo-Hosts: Alias »host/share« (SSH-Aliase enthalten nie einen Schrägstrich).

@@ -3,10 +3,18 @@
   import { openContextMenu } from './contextMenu.svelte.js';
   import Button from './parts/Button.svelte';
   import StatusDot from './parts/StatusDot.svelte';
+  import ErrorMark from './parts/ErrorMark.svelte';
 
   // Leiste »Eingehängt« über den Spalten: ein Chip je Eintrag aus mountedItems (Zeilen { key, host, path }).
   // Klick wählt aus, der Knopf hängt aus, Rechtsklick öffnet das Menü des Ziels.
   let { items, actions, selection = null, onSelect } = $props();
+
+  // Wie die Schnellaktion der Seitenleiste: erst auswählen, damit ein Fehler samt »Erneut versuchen« und
+  // »Trotzdem lösen« gleich in der Detailansicht steht.
+  function unmount(target) {
+    onSelect(target);
+    actions.runAt(target, 'unmount');
+  }
 
   const chips = $derived(items.map((row) => ({ key: row.key, target: rowTarget(row) })));
 
@@ -38,6 +46,7 @@
       >
         <StatusDot mounted={target.mounted} partial={target.partial} />
         <span class="name">{parts.name}{#if parts.sub}{" "}<span class="sub">{parts.sub}</span>{/if}</span>
+        <ErrorMark text={actions.visibleError(target)?.text} />
       </button>
       <Button
         iconOnly
@@ -47,7 +56,7 @@
         label={`${text} aushängen`}
         title={`${text} aushängen`}
         disabled={busy}
-        onclick={() => actions.runAt(target, 'unmount')}
+        onclick={() => unmount(target)}
       />
     </span>
   {:else}

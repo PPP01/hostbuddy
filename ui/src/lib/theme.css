@@ -57,27 +57,7 @@ body {
   line-height: 1.45;
 }
 
-/* Gemeinsame Stile ohne eigene Logik: Knöpfe, Hinweiskästen, Leertexte. */
-.btn,
-.btn-sm {
-  border: 1px solid var(--linie);
-  border-radius: 7px;
-  background: var(--flaeche-2);
-  color: var(--text);
-  cursor: pointer;
-  font-size: 0.85rem;
-}
-
-.btn {
-  padding: 0.3rem 0.6rem;
-}
-
-.btn-sm {
-  padding: 0.25rem 0.5rem;
-}
-
-.btn:disabled,
-.btn-sm:disabled,
+/* Gemeinsame Stile ohne eigene Logik: deaktivierte Bedienelemente, Hinweiskästen, Leertexte. */
 [aria-disabled='true'] {
   opacity: 0.55;
   cursor: not-allowed;

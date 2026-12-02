@@ -233,7 +233,7 @@
         row={recentRow}
       />
       {#if view.recent.length > 0}
-        <button type="button" class="clear" onclick={clearRecent}>Verlauf leeren</button>
+        <div class="clear"><Button size="sm" icon="close" label="Verlauf leeren" onclick={clearRecent} /></div>
       {/if}
     {:else if filtering && allView.groups.length === 0}
       <p class="empty">Keine Treffer.</p>
@@ -376,12 +376,5 @@
 
   .clear {
     align-self: flex-start;
-    padding: 0.25rem 0.6rem;
-    border: 1px solid var(--linie);
-    border-radius: 4px;
-    background: var(--flaeche-2);
-    color: var(--text);
-    cursor: pointer;
-    font-size: 0.85rem;
   }
 </style>

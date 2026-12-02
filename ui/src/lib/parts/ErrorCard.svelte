@@ -3,21 +3,22 @@
   import Icon from './Icon.svelte';
   import { friendlyError } from '../viewModel.js';
 
-  // Fehlerkarte: verständlicher Titel und Hinweis, Rohtext einklappbar, Knöpfe über den Slot, »Schließen«.
-  let { error, onDismiss, children } = $props();
+  // Fehlerkarte: verständlicher Titel und Hinweis, bei übersetzten Meldungen der Rohtext einklappbar, Knöpfe über
+  // den Slot, »Schließen«. fallbackTitle: Titel für Unbekanntes; '' zeigt die Meldung selbst (globale Fehler).
+  let { error, fallbackTitle, onDismiss, children } = $props();
 
-  const friendly = $derived(friendlyError(error));
+  const friendly = $derived(friendlyError(error, { fallbackTitle }));
 </script>
 
 <div class="err" role="alert">
   <Icon name="error" size={16} />
   <div class="body">
-    <strong>{friendly.title}</strong>
-    {#if friendly.hint}<span class="muted">{friendly.hint}</span>{/if}
-    {#if error.text}
+    {#if friendly.title}<strong>{friendly.title}</strong>{/if}
+    {#if friendly.hint}<span class:muted={friendly.title}>{friendly.hint}</span>{/if}
+    {#if friendly.raw}
       <details>
         <summary class="muted">Technische Meldung</summary>
-        <span class="mono muted">{error.text}</span>
+        <span class="mono muted">{friendly.raw}</span>
       </details>
     {/if}
     <div class="line">

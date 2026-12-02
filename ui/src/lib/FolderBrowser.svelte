@@ -151,9 +151,9 @@
 
 <div class="browser">
   {#if !startOpen}
-    <button type="button" class="btn-sm toggle" aria-expanded={expanded} onclick={toggleBrowser}>
-      <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={14} />Ordner durchsuchen
-    </button>
+    <div class="toggle">
+      <Button size="sm" icon={expanded ? 'chevronDown' : 'chevronRight'} label="Ordner durchsuchen" {expanded} onclick={toggleBrowser} />
+    </div>
   {/if}
   {#if expanded}
     <div class="card" role="group" aria-label={startOpen ? 'Unterordner' : 'Ordner'}>
@@ -176,9 +176,6 @@
   }
 
   .toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     align-self: flex-start;
   }
 

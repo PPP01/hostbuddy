@@ -1,5 +1,6 @@
 <script>
   import PopupMenu from './PopupMenu.svelte';
+  import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
 
   let { group, disabled = false, editMode = false, api, onRefresh, onError, handle, children } = $props();
@@ -119,8 +120,8 @@
       {#if renaming}
         <form class="rename" onsubmit={submitRename}>
           <input type="text" bind:value={newName} maxlength="40" required disabled={busy} aria-label="Neuer Name der Gruppe" />
-          <button type="submit" disabled={busy}>Speichern</button>
-          <button type="button" disabled={busy} onclick={() => (renaming = false)}>Abbrechen</button>
+          <Button type="submit" size="sm" variant="primary" label="Speichern" disabled={busy} />
+          <Button size="sm" variant="ghost" label="Abbrechen" disabled={busy} onclick={() => (renaming = false)} />
         </form>
       {:else}
         <PopupMenu icon="more" label="" title={`Menü der Gruppe ${group.name}`} items={menuItems} />
@@ -187,7 +188,10 @@
     font-weight: 500;
   }
 
+  /* Das Formular nimmt den Rest der Kopfzeile ein; das Feld schrumpft, statt aus der Seitenleiste zu ragen. */
   .rename {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
@@ -195,26 +199,13 @@
   }
 
   .rename input {
+    flex: 1 1 8rem;
+    min-width: 0;
     padding: 0.25rem 0.45rem;
     border: 1px solid var(--linie);
     border-radius: 4px;
     background: var(--flaeche);
     color: var(--text);
-  }
-
-  .rename button {
-    padding: 0.25rem 0.55rem;
-    border: 1px solid var(--linie);
-    border-radius: 4px;
-    background: var(--flaeche-2);
-    color: var(--text);
-    cursor: pointer;
-    font-size: 0.8rem;
-  }
-
-  .rename button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
   }
 
   .body {

@@ -3,7 +3,8 @@
 
   // Knopf nach Bausteine-Spec: 32 px (md) oder 28 px (sm), Radius 7 px. `iconOnly` ist quadratisch und
   // braucht `label` als Namen. `disabled` setzt nur aria-disabled, damit der Fokus bleibt, wenn eine Aktion startet.
-  let { variant = 'normal', size = 'md', icon = '', iconOnly = false, label, ariaLabel, disabled = false, title, type = 'button', onclick } = $props();
+  // `expanded` (optional) setzt aria-expanded für Knöpfe, die einen Bereich auf- und zuklappen.
+  let { variant = 'normal', size = 'md', icon = '', iconOnly = false, label, ariaLabel, disabled = false, title, type = 'button', expanded, onclick } = $props();
 </script>
 
 <button
@@ -14,6 +15,7 @@
   {title}
   aria-label={ariaLabel ?? (iconOnly ? label : undefined)}
   aria-disabled={disabled ? 'true' : undefined}
+  aria-expanded={expanded}
   onclick={(e) => {
     // aria-disabled sperrt weder Klick noch Absenden von selbst.
     if (disabled) return e.preventDefault();
