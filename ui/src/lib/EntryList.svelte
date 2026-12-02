@@ -160,6 +160,7 @@
   <!-- Unmittelbare Kinder der Zone = ihre Items, Schlüssel = Item-ID. -->
   <div
     class="zone"
+    class:dragging
     aria-label="Favoriten"
     bind:this={zoneEl}
     use:dragHandleZone={{
@@ -198,11 +199,11 @@
 {/if}
 
 <style>
+  /* Zeilen ohne Zwischenraum wie AuswahlA (.row). */
   .zone,
   .list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
     border-radius: 6px;
   }
 
@@ -226,6 +227,8 @@
     font-size: inherit;
   }
 
+  /* Ziehgriffe erscheinen wie die Schnellaktion erst beim Überfahren oder bei Fokus in der Zeile und während
+     eines Ziehvorgangs; ihr Platz bleibt reserviert (opacity), damit die Zeile nicht springt. Per Tab erreichbar. */
   .grip {
     flex-shrink: 0;
     display: inline-flex;
@@ -236,6 +239,15 @@
     cursor: grab;
     user-select: none;
     touch-action: none;
+    opacity: 0;
+  }
+
+  /* :global, weil der Griff als Snippet in der Zeilenkomponente landet; Svelte kann die Verschachtelung nicht
+     erkennen und würde die Regel sonst still verwerfen. Gemeint ist nur der Griff dieser Zone. */
+  .item:hover :global(.grip),
+  .item:focus-within :global(.grip),
+  .zone.dragging :global(.grip) {
+    opacity: 1;
   }
 
   .grip:focus-visible {

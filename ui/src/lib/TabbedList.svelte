@@ -18,7 +18,8 @@
   import Icon from './parts/Icon.svelte';
   import EntryList from './EntryList.svelte';
 
-  // row(host, handle, menuExtra, path) zeichnet eine Zeile im Reiterinhalt.
+  // row(host, handle, menuExtra, path, pinMark) zeichnet eine Zeile im Reiterinhalt; pinMark false blendet das
+  // Pinned-Kennzeichen aus (im Reiter »Pinned« ist jeder Eintrag gepinnt).
   let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, onToggleEdit, row } = $props();
 
   const uid = $props.id();
@@ -146,7 +147,7 @@
 </script>
 
 {#snippet pinnedRow(item, handle)}
-  {@render row(item.host, handle, undefined, item.path)}
+  {@render row(item.host, handle, undefined, item.path, false)}
 {/snippet}
 
 {#snippet recentRow(item)}
@@ -363,7 +364,6 @@
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 4px;
   }
 
   /* Der globale Leertext (theme.css) ist kleiner; hier bleibt die Listenschrift. */
@@ -376,5 +376,6 @@
 
   .clear {
     align-self: flex-start;
+    margin-top: 4px;
   }
 </style>

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { KIND, KIND_TABLE, kindOf, mountTarget, openSlots } from '../ui/src/lib/mountTarget.js';
+import { KIND, KIND_TABLE, kindOf, labelParts, mountTarget, openSlots } from '../ui/src/lib/mountTarget.js';
 import { mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
 import { buildSmbHosts } from '../server/smb.js';
 
@@ -330,5 +330,27 @@ describe('openSlots: feste Aktionsplätze je Ziel', () => {
     const target = mountTarget({ alias: 'web', mounted: false });
     openSlots(target);
     assert.deepEqual(target.actions, ['remote', 'terminal', 'mount', 'password']);
+  });
+});
+
+describe('labelParts: Name und gedämpfter Teil (Seitenleiste, Eingehängt-Leiste, Überblick)', () => {
+  it('SSH-Ordner: Server und Pfad', () => {
+    assert.deepEqual(labelParts(mountTarget({ alias: 'ha' }, '/opt/fhem')), { name: 'ha', sub: '/opt/fhem' });
+  });
+
+  it('SSH-Host ohne Pfad: nur der Name', () => {
+    assert.deepEqual(labelParts(mountTarget({ alias: 'ha', mounted: true })), { name: 'ha', sub: '' });
+  });
+
+  it('SMB-Freigabe: Server und Freigabe ohne führenden Schrägstrich', () => {
+    assert.deepEqual(labelParts(mountTarget(smbShareHost(nasData, 'Filme'))), { name: 'nas', sub: 'Filme' });
+  });
+
+  it('SMB-Server ohne Freigabe: nur der Name', () => {
+    assert.deepEqual(labelParts(mountTarget(nasServer)), { name: 'nas', sub: '' });
+  });
+
+  it('»/« bleibt als Pfad stehen', () => {
+    assert.deepEqual(labelParts(mountTarget({ alias: 'ha' }, '/')), { name: 'ha', sub: '/' });
   });
 });

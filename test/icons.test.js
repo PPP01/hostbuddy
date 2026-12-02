@@ -6,7 +6,7 @@ import { ACTIONS } from '../ui/src/lib/viewModel.js';
 const NAMEN = [
   'host', 'smb', 'folder', 'favorite', 'pinned', 'mount', 'unmount', 'login', 'code', 'files',
   'remote', 'terminal', 'password', 'search', 'recent', 'reload', 'settings', 'add', 'more',
-  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'error', 'drag', 'logo',
+  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'forward', 'error', 'drag', 'logo',
 ];
 const TAGS = new Set(['path', 'rect', 'circle']);
 

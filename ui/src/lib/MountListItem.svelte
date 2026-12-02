@@ -1,5 +1,6 @@
 <script>
   import { ACTIONS } from './viewModel.js';
+  import { KIND, labelParts } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
@@ -10,9 +11,11 @@
   // Seitenleistenzeile der Spaltenansicht für alle Arten; Aktionen laufen am target (eine Teilmount-Zeile mit
   // target.path). handle: Ziehgriff der sortierbaren Zone; menuExtra: weitere Menüpunkte (Verlauf).
   // mark: 'selected' (angeklickt), 'related' (gleicher Server wie die Auswahl) oder null.
-  let { target, mark = null, actions, onSelect, handle, menuExtra = [] } = $props();
+  // pinMark: false blendet das Pinned-Kennzeichen aus, wo es nichts unterscheidet (Reiter »Pinned«).
+  let { target, mark = null, actions, onSelect, handle, menuExtra = [], pinMark = true } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
+  const parts = $derived(labelParts(target));
   const error = $derived(actions.visibleError(target));
 
   function toggle() {
@@ -33,15 +36,17 @@
   {@render handle?.()}
   <button type="button" class="select" aria-current={mark === 'selected' ? 'true' : undefined} onclick={() => onSelect(target)}>
     <StatusDot mounted={target.mounted} partial={target.partial} />
-    {#if target.icon === 'smb'}<span class="kind"><Icon name="smb" size={16} /></span>{/if}
-    <span class="alias">{target.label}</span>
+    <!-- Name wie in der Eingehängt-Leiste: Server, dahinter gedämpft Pfad bzw. Freigabe -->
+    <span class="alias"
+      >{parts.name}{#if parts.sub}{' '}<span class="sub" class:mono={target.kind === KIND.SSH_FOLDER}>{parts.sub}</span>{/if}</span
+    >
     <!-- Kennzeichen rechts: Pinned, beim Login, Fehler -->
-    {#if target.pinned}<span class="pin"><Icon name="pinned" size={16} filled label="Pinned" /></span>{/if}
+    {#if pinMark && target.pinned}<span class="pin"><Icon name="pinned" size={16} filled label="Pinned" /></span>{/if}
     {#if target.persistent}<PersistMark />{/if}
     <ErrorMark text={error?.text} />
   </button>
   {#if target.toggle}
-    <!-- Schnellaktion: sichtbar beim Überfahren und bei Tastaturfokus in der Zeile (bleibt dabei erreichbar) -->
+    <!-- Schnellaktion: sichtbar beim Überfahren, bei Fokus in der Zeile und an der ausgewählten Zeile (bleibt per Tab erreichbar) -->
     <span class="quick">
       <Button
         size="sm"
@@ -77,9 +82,9 @@
     box-shadow: inset 3px 0 0 var(--akzent);
   }
 
+  /* Ausgewählt wie AuswahlA (.row.sel): nur die Akzentfläche, die Schrift bleibt. */
   .item.selected {
     background: var(--akzentflaeche);
-    color: var(--akzenttext);
   }
 
   .select {
@@ -104,11 +109,6 @@
     outline-offset: -2px;
   }
 
-  .kind {
-    display: inline-flex;
-    color: var(--gedaempft);
-  }
-
   /* Füllt die Zeile: die Kennzeichen stehen rechts. */
   .alias {
     flex: 1;
@@ -119,12 +119,21 @@
     white-space: nowrap;
   }
 
+  .sub {
+    color: var(--gedaempft);
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
   .pin {
     display: inline-flex;
     color: var(--akzenttext);
   }
 
-  /* Die Schnellaktion liegt über den Kennzeichen und erscheint erst bei Überfahren oder Fokus; laufende
+  /* Die Schnellaktion liegt über den Kennzeichen und erscheint erst bei Überfahren, Fokus oder Auswahl; laufende
      Aktionen lassen sie stehen. opacity statt visibility, damit sie per Tab erreichbar bleibt. */
   .quick {
     position: absolute;
@@ -137,6 +146,7 @@
 
   .item:hover .quick,
   .item:focus-within .quick,
+  .item.selected .quick,
   .item.busy .quick {
     opacity: 1;
     pointer-events: auto;

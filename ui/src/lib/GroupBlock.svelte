@@ -141,10 +141,10 @@
 </section>
 
 <style>
+  /* Zeilen und Gruppenkopf ohne Zwischenraum wie Kombi (.grp, .row); der Kopf bringt seinen Abstand mit. */
   .group {
     display: flex;
     flex-direction: column;
-    gap: 2px;
   }
 
   header {
@@ -211,7 +211,6 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: 2px;
   }
 
   .empty {

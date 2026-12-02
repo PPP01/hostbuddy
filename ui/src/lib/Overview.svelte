@@ -1,6 +1,6 @@
 <script>
-  import { overviewTiles } from './viewModel.js';
-  import { KIND, mountTarget, openSlots } from './mountTarget.js';
+  import { ACTIONS, overviewTiles } from './viewModel.js';
+  import { KIND, labelParts, mountTarget, openSlots } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionButton from './ActionButton.svelte';
   import Button from './parts/Button.svelte';
@@ -16,17 +16,11 @@
   const pills = $derived(
     recentRows.map((row) => ({ entry: row.entry, target: mountTarget(row.host, row.path) }))
   );
-
-  // Name wie in der Eingehängt-Leiste: Teile (Ordner, Freigabe) als »Server Pfad«, die Freigabe ohne »/«.
-  function nameParts(target) {
-    if (!target.parent) return { name: target.label, sub: '' };
-    const sub = target.kind === KIND.SMB_SHARE ? target.subPath.replace(/^\//, '') : target.subPath;
-    return { name: target.parent.label, sub };
-  }
 </script>
 
 {#snippet tile({ target, subtitle, mono })}
-  {@const parts = nameParts(target)}
+  {@const parts = labelParts(target)}
+  {@const toggle = target.toggle ? ACTIONS[target.toggle] : null}
   {@const busy = actions.stateFor(target.alias).busy}
   {@const error = actions.visibleError(target)}
   <!-- Tastatur-Alternative zum Menü: die Knöpfe der Kachel -->
@@ -46,13 +40,12 @@
       <ErrorMark text={error?.text} />
       <StatusDot mounted={target.mounted} partial={target.partial} />
     </button>
+    <!-- Reihenfolge wie Kombi: erst die Öffnen-Aktionen, Ein-/Aushängen zuletzt als Symbolknopf wie in den
+         Favoritenzeilen (MountRow) – mit Text passten fünf Knöpfe bei 1280 px nicht in eine Reihe. -->
     <div class="acts">
       {#if target.kind === KIND.SMB_SERVER}
-        <Button size="sm" icon="chevronRight" label="Öffnen" ariaLabel={`${target.label} öffnen`} onclick={() => onSelect(target)} />
+        <Button size="sm" icon="forward" label="Öffnen" ariaLabel={`${target.label} öffnen`} onclick={() => onSelect(target)} />
       {:else}
-        {#if target.toggle}
-          <ActionButton action={target.toggle} detail={target.label} disabled={busy} onclick={() => actions.runAt(target, target.toggle)} />
-        {/if}
         {#each openSlots(target) as slot (slot.key)}
           <ActionButton
             action={slot.key}
@@ -61,6 +54,17 @@
             onclick={() => actions.runAt(target, slot.key)}
           />
         {/each}
+        {#if toggle}
+          <Button
+            size="sm"
+            iconOnly
+            icon={toggle.icon}
+            label={`${toggle.label} – ${target.label}`}
+            title={`${toggle.title} – ${target.label}`}
+            disabled={busy}
+            onclick={() => actions.runAt(target, target.toggle)}
+          />
+        {/if}
       {/if}
     </div>
   </div>
@@ -93,7 +97,7 @@
     {#if pills.length > 0}
       <div class="recent">
         {#each pills as { entry, target } (target.key)}
-          {@const parts = nameParts(target)}
+          {@const parts = labelParts(target)}
           <button
             type="button"
             class="pill"
@@ -112,11 +116,11 @@
 </div>
 
 <style>
+  /* Innenabstand setzt die Spalte (ColumnsView .right). */
   .overview {
     display: flex;
     flex-direction: column;
     gap: 22px;
-    padding: 8px 12px;
   }
 
   h1 {
@@ -218,10 +222,6 @@
 
   .sub {
     color: var(--gedaempft);
-  }
-
-  .name .sub {
-    font-weight: 400;
   }
 
   .subtitle {

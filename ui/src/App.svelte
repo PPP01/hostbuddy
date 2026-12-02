@@ -335,26 +335,30 @@
           { label: 'SMB-Server …', icon: 'smb', onSelect: () => (showSmbServer = true) }
         ]}
       />
-      <Button iconOnly icon="settings" label="Einstellungen" title="Einstellungen" onclick={() => (showSettings = true)} />
+      <Button variant="ghost" iconOnly icon="settings" label="Einstellungen" title="Einstellungen" onclick={() => (showSettings = true)} />
     </div>
   </header>
 
-  {#if !view.complete}
-    <div class="notice" role="alert">
-      <Icon name="error" size={16} />
-      <span>Die SSH-Konfiguration konnte nicht vollständig gelesen werden. Änderungen sind gesperrt.</span>
-    </div>
-  {/if}
+  {#if !view.complete || globalError || globalNote}
+    <div class="messages">
+      {#if !view.complete}
+        <div class="notice" role="alert">
+          <Icon name="error" size={16} />
+          <span>Die SSH-Konfiguration konnte nicht vollständig gelesen werden. Änderungen sind gesperrt.</span>
+        </div>
+      {/if}
 
-  {#if globalError}
-    <!-- Ohne erfundenen Titel: die Meldung selbst ist der Text, nur bekannte Muster werden übersetzt. -->
-    <ErrorCard error={{ text: globalError, code: '' }} fallbackTitle="" onDismiss={() => (globalError = '')} />
-  {/if}
+      {#if globalError}
+        <!-- Ohne erfundenen Titel: die Meldung selbst ist der Text, nur bekannte Muster werden übersetzt. -->
+        <ErrorCard error={{ text: globalError, code: '' }} fallbackTitle="" onDismiss={() => (globalError = '')} />
+      {/if}
 
-  {#if globalNote}
-    <div class="notice note" role="status">
-      <span>{globalNote}</span>
-      <Button variant="ghost" size="sm" label="Schließen" onclick={() => (globalNote = '')} />
+      {#if globalNote}
+        <div class="notice note" role="status">
+          <span>{globalNote}</span>
+          <Button variant="ghost" size="sm" label="Schließen" onclick={() => (globalNote = '')} />
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -438,24 +442,33 @@
     color: var(--text);
   }
 
+  /* Randlos wie Kombi: die App füllt das Fenster. Kopfzeile und Leiste stehen fest, darunter scrollen
+     Seitenleiste und Inhalt jeweils für sich (ColumnsView). */
   main {
-    max-width: 1600px;
-    margin: 0 auto;
-    padding: 1rem;
     box-sizing: border-box;
-    min-height: 100vh;
+    height: 100vh;
     background: var(--grund);
-    border-inline: 1px solid var(--linie);
-    box-shadow: 0 0 40px -10px var(--shadow);
     display: flex;
     flex-direction: column;
-    gap: 1rem;
   }
 
   .hdr {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 12px;
+    padding: 10px 16px;
+    background: var(--flaeche);
+    border-bottom: 1px solid var(--linie);
+  }
+
+  .messages {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--linie);
   }
 
   .brand {
@@ -505,6 +518,8 @@
   }
 
   .status {
+    margin: 0;
+    padding: 24px 28px;
     color: var(--gedaempft);
   }
 </style>

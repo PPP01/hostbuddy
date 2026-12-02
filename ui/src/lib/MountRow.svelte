@@ -30,13 +30,13 @@
         {#if onSelect}
           <button
             type="button"
-            class="open"
+            class="open label"
             class:mono
             title={`${target.label} öffnen`}
             onclick={() => onSelect({ alias: target.alias, path: target.path, server: target.server })}>{label}</button
           >
         {:else}
-          <span class:mono>{label}</span>
+          <span class="label" class:mono>{label}</span>
         {/if}
         {#if target.persistent}<PersistMark labeled />{/if}
       </span>
@@ -118,6 +118,11 @@
     outline: 2px solid var(--akzent);
     outline-offset: 2px;
     border-radius: 4px;
+  }
+
+  /* Namen ohne Monospace (Freigaben) etwas kräftiger, wie DetailSMB (.srow). */
+  .label:not(.mono) {
+    font-weight: 500;
   }
 
   .mono {

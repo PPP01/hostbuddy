@@ -158,6 +158,14 @@ export function mountTarget(host, path) {
   return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
 }
 
+// Beschriftung in zwei Teilen: Name des Servers und gedämpfter Rest (»ha« + »/opt/fhem«, »nas« + »Filme«).
+// Ein ganzes Objekt (Host, SMB-Server) hat keinen Rest; Freigaben stehen ohne führenden Schrägstrich.
+export function labelParts(target) {
+  if (!target.parent) return { name: target.label, sub: '' };
+  const sub = target.kind === KIND.SMB_SHARE ? target.subPath.replace(/^\//, '') : target.subPath;
+  return { name: target.parent.label, sub };
+}
+
 // Feste Aktionsplätze eines Ziels (Zeile der Oberfläche); anders als target.actions immer in derselben Reihenfolge.
 // code und files brauchen einen eingehängten Stand (eigener Mount oder Abdeckung); remote und terminal nicht.
 // SMB-Freigaben haben nur code und files, der SMB-Server keine Plätze.

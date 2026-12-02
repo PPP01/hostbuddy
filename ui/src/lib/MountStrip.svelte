@@ -1,5 +1,6 @@
 <script>
   import { rowTarget, selectionMark } from './viewModel.js';
+  import { labelParts } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import Button from './parts/Button.svelte';
   import StatusDot from './parts/StatusDot.svelte';
@@ -17,19 +18,12 @@
   }
 
   const chips = $derived(items.map((row) => ({ key: row.key, target: rowTarget(row) })));
-
-  // Teile (Ordner, Freigabe) als »Server Pfad«; bei SMB ohne das führende »/« der Freigabe.
-  function chipParts(target) {
-    if (!target.parent) return { name: target.label, sub: '' };
-    const sub = target.icon === 'smb' ? target.subPath.replace(/^\//, '') : target.subPath;
-    return { name: target.parent.label, sub };
-  }
 </script>
 
 <div class="strip" role="group" aria-label="Eingehängt">
   <span class="lbl">Eingehängt</span>
   {#each chips as { key, target } (key)}
-    {@const parts = chipParts(target)}
+    {@const parts = labelParts(target)}
     {@const text = parts.sub ? `${parts.name} ${parts.sub}` : parts.name}
     {@const busy = actions.stateFor(target.alias).busy}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -65,12 +59,13 @@
 </div>
 
 <style>
+  /* Durchgehendes Band unter der Kopfzeile; deren Linie unten trennt beide, daher hier nur die untere. */
   .strip {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 8px;
     padding: 8px 16px;
-    border-top: 1px solid var(--linie);
     border-bottom: 1px solid var(--linie);
     background: var(--flaeche);
     overflow-x: auto;
@@ -100,10 +95,10 @@
     white-space: nowrap;
   }
 
+  /* Ausgewählt wie AuswahlA (.chip.sel): nur die Akzentfläche, ohne Rahmen. */
   .chip.selected {
     background: var(--akzentflaeche);
-    border-color: var(--akzent);
-    color: var(--akzenttext);
+    border-color: transparent;
   }
 
   .pick {
@@ -120,7 +115,9 @@
     cursor: pointer;
   }
 
+  /* Abstand wie Kombi, wo Name und Rest getrennte Teile des Chips sind (gap 8 px). */
   .sub {
+    margin-left: 4px;
     color: var(--gedaempft);
   }
 

@@ -273,9 +273,10 @@
     border-top: 1px solid var(--linie);
   }
 
+  /* Mit dem Innenabstand des Dialogs (16 px) ergibt das oben 24 px wie Einstellungen (.body 8 px + .sec 16 px). */
   .sec:first-child {
     border-top: 0;
-    padding-top: 0;
+    padding-top: 8px;
   }
 
   .lbl {

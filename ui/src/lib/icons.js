@@ -35,6 +35,8 @@ export const ICONS = {
   close: [p('M6 6l12 12M18 6L6 18')],
   chevronDown: [p('M7 10l5 5 5-5')],
   chevronRight: [p('M10 7l5 5-5 5')],
+  // Pfeil nach rechts für »Öffnen« (Kombi, Kachel des SMB-Servers).
+  forward: [p('M5 12h14M13 6l6 6-6 6')],
   error: [circle(12, 12, 9), p('M12 7v6M12 16.5v.01')],
   drag: [circle(9, 6, 1), circle(15, 6, 1), circle(9, 12, 1), circle(15, 12, 1), circle(9, 18, 1), circle(15, 18, 1)],
   // Logo in der Kopfzeile (Kombi): zwei schmalere Einschübe als »host«.

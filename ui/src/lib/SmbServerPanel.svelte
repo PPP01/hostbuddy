@@ -125,6 +125,7 @@
       Weitere Freigaben
       <Button
         size="sm"
+        variant="ghost"
         iconOnly
         icon="reload"
         label={`Freigaben von ${host.host} neu laden`}
@@ -154,11 +155,11 @@
 />
 
 <style>
+  /* Innenabstand setzt die Spalte (ColumnsView .right). */
   .panel {
     display: flex;
     flex-direction: column;
     gap: 20px;
-    padding: 8px 12px;
   }
 
   section {

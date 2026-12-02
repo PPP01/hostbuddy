@@ -111,11 +111,12 @@
   }
 </script>
 
-{#snippet item(target, handle, menuExtra)}
+{#snippet item(target, handle, menuExtra, pinMark)}
   <MountListItem
     {target}
     {handle}
     {menuExtra}
+    {pinMark}
     mark={selectionMark(target, selection)}
     {actions}
     onSelect={select}
@@ -136,15 +137,13 @@
       <Icon name="overview" size={16} />Überblick
     </button>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit}>
-      {#snippet row(host, handle, menuExtra, path)}
-        {@render item(mountTarget(host, path), handle, menuExtra)}
+      {#snippet row(host, handle, menuExtra, path, pinMark)}
+        {@render item(mountTarget(host, path), handle, menuExtra, pinMark)}
       {/snippet}
     </TabbedList>
   </aside>
 
-  {#if narrow}
-    <div class="gap"></div>
-  {:else}
+  {#if !narrow}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class="resizer"
@@ -186,10 +185,11 @@
 </div>
 
 <style>
+  /* Füllt die Resthöhe unter Kopfzeile und Leiste; beide Spalten scrollen für sich. */
   .columns {
+    flex: 1;
+    min-height: 0;
     display: flex;
-    gap: 0;
-    align-items: flex-start;
   }
 
   .columns.dragging {
@@ -197,7 +197,7 @@
     user-select: none;
   }
 
-  /* Seitenleiste nach Kombi (.side): Fläche mit Linie, darin Überblick, Suche, Reiter und Liste. */
+  /* Seitenleiste nach Kombi (.side): volle Höhe in Flächenfarbe, Linie rechts, darin Überblick, Suche, Reiter und Liste. */
   .side {
     flex: 0 0 300px;
     min-width: 0;
@@ -206,10 +206,8 @@
     flex-direction: column;
     gap: 10px;
     padding: 12px;
-    border: 1px solid var(--linie);
-    border-radius: 12px;
+    border-right: 1px solid var(--linie);
     background: var(--flaeche);
-    max-height: calc(100vh - 6rem);
     overflow-y: auto;
   }
 
@@ -245,14 +243,12 @@
     outline-offset: -2px;
   }
 
-  /* Schmales Fenster: feste Breite, kein Ziehbereich; derselbe Abstand wie der Ziehbereich. */
-  .gap {
-    flex: 0 0 1rem;
-  }
-
+  /* Ziehbereich liegt über der Trennlinie der Seitenleiste (negativer Rand, nimmt keinen Platz weg); im
+     schmalen Fenster entfällt er. Die Linie wird beim Überfahren, Fokus und Ziehen zum Akzent. */
   .resizer {
-    flex: 0 0 1rem;
-    align-self: stretch;
+    flex: 0 0 9px;
+    margin: 0 -4px 0 -5px;
+    z-index: 1;
     cursor: col-resize;
     position: relative;
     touch-action: none;
@@ -274,15 +270,19 @@
   .resizer:hover::after,
   .resizer:focus-visible::after,
   .dragging .resizer::after {
-    background: var(--linie);
+    background: var(--akzent);
   }
 
   .resizer:focus-visible {
     outline: none;
   }
 
+  /* Inhalt rechts mit eigenem Innenabstand wie Kombi (.main). */
   .right {
     flex: 1;
     min-width: 0;
+    box-sizing: border-box;
+    padding: 24px 28px;
+    overflow-y: auto;
   }
 </style>
