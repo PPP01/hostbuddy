@@ -9,20 +9,16 @@
     matchesQuery,
     smbShareNames,
     favoriteItems,
-    reorderFavorites,
-    mountedItems,
-    rowTarget
+    reorderFavorites
   } from './viewModel.js';
-  import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
   import PinIcon from './parts/PinIcon.svelte';
   import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
   import EntryList from './EntryList.svelte';
 
-  // row(host, handle, menuExtra, path) zeichnet eine Zeile im Reiterinhalt, mountedRow(host, target) eine im Bereich
-  // »Eingehängt« (host: der echte Eintrag, target: sein Ziel, bei Teilmounts der Ordner).
-  let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, onToggleEdit, row, mountedRow } = $props();
+  // row(host, handle, menuExtra, path) zeichnet eine Zeile im Reiterinhalt.
+  let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, onToggleEdit, row } = $props();
 
   const uid = $props.id();
 
@@ -86,7 +82,6 @@
   }
 
   const filtering = $derived(query.trim() !== '');
-  const mounted = $derived(mountedItems(view.groups, smb));
 
   // Links stehen nur gepinnte Einträge (Stufe 1); Stufe 2 (nur Stern) erscheint im rechten Panel.
   const pinnedEntries = $derived(view.favorites.filter((e) => e.level === 1));
@@ -172,17 +167,6 @@
 {/snippet}
 
 <div class="tabbed">
-  <!-- »Eingehängt« steht über Filter und Reitern und ist von beiden deutlich abgesetzt; ungefiltert in allen Reitern. -->
-  {#if mounted.length > 0}
-    <div class="mounted-block">
-      <MountedSection hosts={mounted}>
-        {#each mounted as item (item.key)}
-          {@render mountedRow(item.host, rowTarget(item))}
-        {/each}
-      </MountedSection>
-    </div>
-  {/if}
-
   <input
     class="filter"
     type="search"
@@ -278,11 +262,6 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
-  }
-
-  .mounted-block {
-    padding-bottom: 1rem;
-    border-bottom: 2px solid var(--line);
   }
 
   .filter {

@@ -1,6 +1,7 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, smbEntries, withFavorites, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, smbEntries, withFavorites, mountedItems, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
+  import MountStrip from './lib/MountStrip.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
@@ -83,6 +84,7 @@
 
   const smbServers = $derived(withFavorites(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.favorites, view.persistent));
   const smbHostEntries = $derived(smbEntries(smbServers));
+  const mounted = $derived(mountedItems(view.groups, smbServers));
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -344,6 +346,15 @@
 
   {#if globalError}
     <ErrorCard error={{ text: globalError, code: '' }} onDismiss={() => (globalError = '')} />
+  {/if}
+
+  {#if !loading}
+    <MountStrip
+      items={mounted}
+      {actions}
+      {selection}
+      onSelect={(target) => (selection = { alias: target.alias, path: target.path, server: target.server })}
+    />
   {/if}
 
   {#if loading}
