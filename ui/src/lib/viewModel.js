@@ -54,22 +54,33 @@ export function orderedCodeModes(defaultMode) {
   return first ? [first, ...CODE_MODES.filter((m) => m !== first)] : [...CODE_MODES];
 }
 
-function actionMenuItems(keys, run) {
-  return keys.map((key) => ({ label: ACTIONS[key].label, onSelect: () => run(key) }));
+// Stufen des Merkens: 0 nicht gemerkt, 1 gepinnt (zugleich Favorit), 2 Favorit ohne Pin.
+export const MARK_LEVELS = [
+  { level: 0, label: 'Nicht gemerkt', icon: null },
+  { level: 2, label: 'Favorit', hint: 'Im Server-Panel unter »Favoriten«', icon: 'favorite' },
+  { level: 1, label: 'Pinned', hint: 'Favorit und zusätzlich links im Reiter »Pinned«', icon: 'pinned' }
+];
+
+// Merk-Zustand eines Ziels: `levels` (Favorit und Pin, drei Stufen), `toggle` (nur Pin) oder null (nichts zu merken).
+export function markState(target) {
+  const mode = target.canFavorite ? 'levels' : target.canPin ? 'toggle' : null;
+  const level = target.pinned ? 1 : target.favorite ? 2 : 0;
+  return { mode, level };
 }
 
-// Stufen eines Favoriten: 0 keiner, 1 gepinnt (zugleich Favorit), 2 Favorit ohne Pin.
-// Stern eines Ziels als [Aktion, Optionen]: schaltet zwischen Stufe 0 und 2; ohne Stern null.
-export function starAction(target) {
-  return target.canFavorite ? ['favorite', { level: target.favorite ? 0 : 2 }] : null;
+// Merken eines Ziels als [Aktion, Optionen] für die Stufe `level`; null, wenn die Stufe im Modus nicht erlaubt ist.
+export function markAction(target, level) {
+  const { mode } = markState(target);
+  if (mode === null) return null;
+  if (mode === 'toggle' && level !== 0 && level !== 1) return null;
+  if (!MARK_LEVELS.some((l) => l.level === level)) return null;
+  return ['favorite', { level }];
 }
 
-// Pin eines Ziels als [Aktion, Optionen]: Stufe 1; wieder lösen bringt einen Favoriten auf 2, sonst auf 0.
-export function pinAction(target) {
-  if (!target.canPin) return null;
-  if (!target.pinned) return ['favorite', { level: 1 }];
-  return ['favorite', { level: target.favorite ? 2 : 0 }];
-}
+// Zielstufen der Stern- und Pin-Knöpfe der alten Oberfläche (entfallen mit der neuen Merken-Auswahl):
+// Stern schaltet zwischen 2 und 0; Pin setzt 1, Lösen bringt einen Favoriten auf 2, sonst auf 0.
+export const starLevel = (target) => (target.favorite ? 0 : 2);
+export const pinLevel = (target) => (target.pinned ? (target.favorite ? 2 : 0) : 1);
 
 // Anker eines Ziels als [Aktion, Optionen]; ohne Anker null.
 export function persistAction(target) {
@@ -83,30 +94,47 @@ export function configLocked(target, disabled) {
   return Boolean(disabled) && target.needsCompleteConfig === true;
 }
 
-// Kontextmenü eines Ziels: seine Aktionen, Stern, Pin und Anker, danach `extra` (z. B. »Aus Verlauf
-// entfernen«). `run(key, opts?)` führt die Aktion für das Ziel aus; `disabled` wie bei configLocked.
+// Kontextmenü eines Ziels in Gruppen mit Trennern: Öffnen · Einhängen (Aktion, Login, Ziel) · Merken ·
+// Verwaltung (Passwort, danach `extra`, z. B. »Aus Verlauf entfernen«). `run(key, opts?)` führt die Aktion für
+// das Ziel aus; `disabled` wie bei configLocked sperrt Login, Ziel und Merken.
+const OPEN_KEYS = ['code', 'files', 'remote', 'terminal'];
+
 export function targetMenuItems(target, run, { extra = [], disabled = false } = {}) {
   const lock = configLocked(target, disabled) ? { disabled: true } : {};
-  const starCall = starAction(target);
-  const star = starCall && {
-    label: target.favorite ? '★ Als Favorit entfernen' : '★ Als Favorit setzen',
-    ...lock,
-    onSelect: () => run(...starCall)
-  };
-  const pinCall = pinAction(target);
-  const pin = pinCall && {
-    label: target.pinned ? 'Nicht mehr pinnen' : 'Pinnen',
-    ...lock,
-    onSelect: () => run(...pinCall)
-  };
+  const action = (key) => ({ icon: ACTIONS[key].icon, label: ACTIONS[key].label, onSelect: () => run(key) });
+  const open = target.actions.filter((key) => OPEN_KEYS.includes(key)).map(action);
+
   const persist = persistAction(target);
-  const anchor = persist && {
-    label: target.persistent ? '⚓ Nicht mehr dauerhaft' : '⚓ Dauerhaft einhängen',
-    ...lock,
-    onSelect: () => run(...persist)
-  };
-  const targetItem = canSetTarget(target) && { label: 'Ziel ändern…', ...lock, onSelect: () => run('target') };
-  return [...actionMenuItems(target.actions, run), star, pin, anchor, targetItem, ...extra].filter(Boolean);
+  const mount = [
+    ...target.actions.filter((key) => key === 'mount' || key === 'unmount').map(action),
+    persist && { icon: 'login', label: 'Beim Login einhängen', checked: target.persistent, ...lock, onSelect: () => run(...persist) },
+    canSetTarget(target) && { icon: 'folder', label: 'Ziel ändern …', ...lock, onSelect: () => run('target') }
+  ];
+
+  const { mode, level } = markState(target);
+  let mark = [];
+  if (mode === 'levels') {
+    mark = [
+      { type: 'label', label: 'Merken' },
+      ...MARK_LEVELS.map((l) => ({
+        ...(l.icon ? { icon: l.icon } : {}),
+        label: l.label,
+        checked: level === l.level,
+        ...lock,
+        onSelect: () => run(...markAction(target, l.level))
+      }))
+    ];
+  } else if (mode === 'toggle') {
+    mark = [{ icon: 'pinned', label: 'Pinnen', checked: level === 1, ...lock, onSelect: () => run(...markAction(target, level === 1 ? 0 : 1)) }];
+  }
+
+  const manage = [
+    target.actions.includes('password') && { icon: ACTIONS.password.icon, label: 'Passwort …', onSelect: () => run('password') },
+    ...extra
+  ];
+
+  const groups = [open, mount, mark, manage].map((group) => group.filter(Boolean)).filter((group) => group.length > 0);
+  return groups.flatMap((group, i) => (i === 0 ? group : [{ type: 'separator' }, ...group]));
 }
 
 // Eigenes Mount-Ziel (#9): für SSH-Hosts, SSH-Ordner (nicht »/«, das ist der Host) und SMB-Freigaben.

@@ -1,6 +1,6 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { pinAction, findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
+  import { markAction, pinLevel, findSmbData, smbServerRows, smbBrowserOpenByDefault, smbPanelSections } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
@@ -97,7 +97,7 @@
     <SmbIcon decorative />
     {target.label}
     {#if target.canPin}
-      <PinToggle on={target.pinned} label={target.label} onToggle={() => actions.runAt(target, ...pinAction(target))} />
+      <PinToggle on={target.pinned} label={target.label} onToggle={() => actions.runAt(target, ...markAction(target, pinLevel(target)))} />
     {/if}
     <span class="server-actions"><HostActions {target} {actions} size="md" /></span>
   </h2>

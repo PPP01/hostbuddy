@@ -310,28 +310,34 @@ describe('createHostActions mit path (Teilmounts)', () => {
     const fhem = { alias: 'fhem', mounted: false, favorites: ['/srv'], mounts: [], persistentPaths: [] };
     const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => {} }];
     const items = ha.menuFor(mountTarget(fhem, '/srv'), extra);
-    assert.deepEqual(items.map((i) => i.label), [
-      'Remote', 'Terminal', 'Einhängen', '★ Als Favorit entfernen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…', 'Aus Verlauf entfernen'
+    assert.deepEqual(items.map((i) => i.type ?? i.label), [
+      'Remote', 'Terminal', 'separator',
+      'Einhängen', 'Beim Login einhängen', 'Ziel ändern …', 'separator',
+      'label', 'Nicht gemerkt', 'Favorit', 'Pinned', 'separator',
+      'Aus Verlauf entfernen'
     ]);
-    await items[2].onSelect();
-    await items[3].onSelect();
+    await items.find((i) => i.label === 'Einhängen').onSelect();
+    await items.find((i) => i.label === 'Nicht gemerkt').onSelect();
     assert.deepEqual(api.calls, [
       { fn: 'mount', alias: 'fhem', creds: undefined, path: '/srv' },
       { fn: 'setFavoriteLevel', entry: { kind: 'ssh', alias: 'fhem', path: '/srv' }, level: 0 }
     ]);
-    assert.deepEqual(ha.menuFor(mountTarget(fhem)).map((i) => i.label), [
-      'Remote', 'Terminal', 'Einhängen', 'Passwort…', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…'
+    assert.deepEqual(ha.menuFor(mountTarget(fhem)).map((i) => i.type ?? i.label), [
+      'Remote', 'Terminal', 'separator',
+      'Einhängen', 'Beim Login einhängen', 'Ziel ändern …', 'separator',
+      'Pinnen', 'separator',
+      'Passwort …'
     ]);
   });
 
-  it('menuFor sperrt bei unvollständiger SSH-Konfiguration nur Stern, Pin und Anker von SSH-Zielen', () => {
+  it('menuFor sperrt bei unvollständiger SSH-Konfiguration nur Login, Ziel und Merken von SSH-Zielen', () => {
     let complete = false;
     const ha = createHostActions(makePathApi(), () => Promise.resolve(), { isConfigComplete: () => complete });
     const fhem = { alias: 'fhem', mounted: false, favorites: [], mounts: [], persistentPaths: [] };
     const share = { kind: 'smb', alias: 'nas/Filme', host: 'nas', share: 'Filme', mounted: false };
     const lockedLabels = (items) => items.filter((i) => i.disabled).map((i) => i.label);
-    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
-    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['★ Als Favorit setzen', 'Pinnen', '⚓ Dauerhaft einhängen', 'Ziel ändern…']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem))), ['Beim Login einhängen', 'Ziel ändern …', 'Pinnen']);
+    assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(fhem, '/srv'))), ['Beim Login einhängen', 'Ziel ändern …', 'Nicht gemerkt', 'Favorit', 'Pinned']);
     assert.deepEqual(lockedLabels(ha.menuFor(mountTarget(share))), []);
     // Gelesen wird beim Öffnen des Menüs, nicht beim Anlegen der Aktionen.
     complete = true;

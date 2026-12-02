@@ -1,8 +1,9 @@
 <script>
   import { onMount } from 'svelte';
+  import Icon from './parts/Icon.svelte';
 
   // Gemeinsame Liste für ☰-Menü und Kontextmenü. Tastatur: Pfeil hoch/runter (kreisend),
-  // Home/End, Escape und Tab schließen (onClose, der Aufrufer gibt den Fokus zurück).
+  // Home/End (Trenner und Überschriften sind keine Knöpfe und werden übersprungen), Escape und Tab schließen (onClose, der Aufrufer gibt den Fokus zurück).
   let { items = [], onPick, onClose } = $props();
 
   let list = $state();
@@ -61,6 +62,10 @@
           </button>
         {/each}
       </li>
+    {:else if item.type === 'separator'}
+      <li role="separator" class="separator"></li>
+    {:else if item.type === 'label'}
+      <li role="presentation" class="heading">{item.label}</li>
     {:else}
       <li role="none">
         <button
@@ -70,7 +75,7 @@
           disabled={item.disabled}
           onclick={() => !item.disabled && onPick?.(item)}
         >
-          <span class="check" aria-hidden="true">{item.checked ? '✓' : ''}</span>{item.label}
+          <span class="check" aria-hidden="true">{item.checked ? '✓' : ''}</span>{#if item.icon}<Icon name={item.icon} size={15} />{/if}<span>{item.label}</span>
         </button>
       </li>
     {/if}
@@ -97,7 +102,9 @@
   }
 
   .menu button {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
     width: 100%;
     padding: 0.4rem 0.6rem;
     border: 0;
@@ -108,8 +115,24 @@
     cursor: pointer;
   }
 
+  .separator {
+    height: 1px;
+    margin: 0.25rem 0.1rem;
+    background: var(--line);
+  }
+
+  .heading {
+    padding: 0.3rem 0.6rem 0.15rem;
+    color: var(--muted, var(--fg));
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
   .check {
     display: inline-block;
+    flex-shrink: 0;
     width: 1.1rem;
   }
 
@@ -124,6 +147,7 @@
 
   .row button {
     flex: 1;
+    justify-content: center;
     text-align: center;
     border: 1px solid var(--btn-line);
     background: var(--btn);

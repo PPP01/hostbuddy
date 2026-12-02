@@ -1,5 +1,5 @@
 <script>
-  import { configLocked, persistAction, starAction, pinAction } from './viewModel.js';
+  import { configLocked, persistAction, markAction, starLevel, pinLevel } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import HostActions from './HostActions.svelte';
   import FavoriteToggle from './parts/FavoriteToggle.svelte';
@@ -32,11 +32,11 @@
       {label}
       disabled={locked}
       {removeOnly}
-      onToggle={() => actions.runAt(target, ...starAction(target))}
+      onToggle={() => actions.runAt(target, ...markAction(target, starLevel(target)))}
     />
   {/if}
   {#if target.canPin}
-    <PinToggle on={target.pinned} {label} disabled={locked} onToggle={() => actions.runAt(target, ...pinAction(target))} />
+    <PinToggle on={target.pinned} {label} disabled={locked} onToggle={() => actions.runAt(target, ...markAction(target, pinLevel(target)))} />
   {/if}
   <PersistToggle
     on={target.persistent}

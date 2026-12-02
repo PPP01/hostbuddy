@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { configLocked, starAction, pinAction } from './viewModel.js';
+  import { configLocked, markAction, starLevel, pinLevel } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import ActionBar from './parts/ActionBar.svelte';
@@ -105,10 +105,10 @@
                 onRun={(key) => actions.runAt(folder, key)}
               />
               {#if folder.canFavorite}
-                <FavoriteToggle on={folder.favorite} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...starAction(folder))} />
+                <FavoriteToggle on={folder.favorite} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...markAction(folder, starLevel(folder)))} />
               {/if}
               {#if folder.canPin}
-                <PinToggle on={folder.pinned} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...pinAction(folder))} />
+                <PinToggle on={folder.pinned} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...markAction(folder, pinLevel(folder)))} />
               {/if}
               <button
                 type="button"
