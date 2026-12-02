@@ -1,5 +1,6 @@
 <script>
   import PopupMenu from './PopupMenu.svelte';
+  import Icon from './parts/Icon.svelte';
 
   let { group, disabled = false, editMode = false, api, onRefresh, onError, handle, children } = $props();
 
@@ -108,7 +109,7 @@
         aria-label={`Gruppe ${title} ${collapsed ? 'aufklappen' : 'zuklappen'}`}
         onclick={toggle}
       >
-        <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+        <Icon name={collapsed ? 'chevronRight' : 'chevronDown'} size={14} />
         <span class="name">{title}</span>
         <span class="count">({group.hosts.length})</span>
       </button>
@@ -122,7 +123,7 @@
           <button type="button" disabled={busy} onclick={() => (renaming = false)}>Abbrechen</button>
         </form>
       {:else}
-        <PopupMenu label="⋯" title={`Menü der Gruppe ${group.name}`} items={menuItems} />
+        <PopupMenu icon="more" label="" title={`Menü der Gruppe ${group.name}`} items={menuItems} />
       {/if}
     {/if}
   </header>
@@ -142,7 +143,7 @@
   .group {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 2px;
   }
 
   header {
@@ -151,32 +152,39 @@
     gap: 0.5rem;
   }
 
-  .toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.25rem 0.4rem;
-    border: 0;
-    background: transparent;
-    color: var(--fg);
-    cursor: pointer;
-    font-size: 1rem;
-  }
-
+  /* Gruppenkopf nach Kombi (.grp): klein, Großbuchstaben, gesperrt, gedämpft. */
+  .toggle,
   .title {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0.25rem 0.4rem;
-    color: var(--fg);
+    gap: 6px;
+    padding: 8px 6px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--gedaempft);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
-  .name {
-    font-weight: 600;
+  .toggle {
+    cursor: pointer;
+  }
+
+  .toggle:hover {
+    color: var(--text);
+  }
+
+  .toggle:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: -2px;
   }
 
   .count {
-    color: var(--muted);
+    font-weight: 500;
   }
 
   .rename {
@@ -212,7 +220,7 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 2px;
   }
 
   .empty {

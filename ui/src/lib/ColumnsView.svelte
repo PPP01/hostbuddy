@@ -1,10 +1,12 @@
 <script>
-  import { resolveSelection, selectionMark, smbEntries } from './viewModel.js';
+  import { resolveEntries, resolveSelection, selectionMark, smbEntries } from './viewModel.js';
   import { readSetting, writeSetting } from './settings.js';
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
   import MountListItem from './MountListItem.svelte';
   import HostPanel from './HostPanel.svelte';
+  import Overview from './Overview.svelte';
+  import Icon from './parts/Icon.svelte';
 
   let {
     view,
@@ -24,13 +26,21 @@
 
   const picked = $derived(resolveSelection(view.groups, smbEntries(smb), selection));
 
+  // Startschirm: gepinnte Einträge (Stufe 1) in der Reihenfolge des Reiters »Pinned« und der Verlauf.
+  const pinnedRows = $derived(resolveEntries(view.favorites.filter((e) => e.level === 1), view.groups, smb));
+  const recentRows = $derived(resolveEntries(view.recent, view.groups, smb));
+
   // target: ein Ziel aus mountTarget oder { alias, path, server } (Server-Knopf der Detailansicht).
   function select(target) {
     selection = { alias: target.alias, path: target.path, server: target.server };
   }
 
-  // Breite der Serverspalte: null = automatisch (clamp per CSS), sonst vom Nutzer gezogene Pixelbreite.
-  const MIN_LEFT = 240;
+  // Breite der Seitenleiste: null = Standard (300 px), sonst vom Nutzer gezogene Pixelbreite. Unter 900 px
+  // Fensterbreite gilt fest NARROW_LEFT; die gezogene Breite bleibt gespeichert und gilt im breiten Fenster wieder.
+  const DEFAULT_LEFT = 300;
+  const NARROW_LEFT = 240;
+  const NARROW_BELOW = 900;
+  const MIN_LEFT = NARROW_LEFT;
   const MAX_LEFT = 640;
   const STEP = 16;
 
@@ -52,6 +62,9 @@
   }
 
   let leftWidth = $state(loadWidth());
+  let windowWidth = $state(window.innerWidth);
+  const narrow = $derived(windowWidth < NARROW_BELOW);
+  const shownWidth = $derived(narrow ? `${NARROW_LEFT}px` : `min(${leftWidth ?? DEFAULT_LEFT}px, 60%)`);
   let dragging = $state(false);
   let leftEl = $state();
   let containerEl = $state();
@@ -106,32 +119,47 @@
   />
 {/snippet}
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <div class="columns" class:dragging bind:this={containerEl}>
-  <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
+  <aside class="side" aria-label="Server" bind:this={leftEl} style:flex-basis={shownWidth}>
+    <button
+      type="button"
+      class="nav"
+      class:on={!picked}
+      aria-current={picked ? undefined : 'page'}
+      onclick={() => (selection = null)}
+    >
+      <Icon name="overview" size={16} />Überblick
+    </button>
     <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit}>
       {#snippet row(host, handle, menuExtra, path)}
         {@render item(mountTarget(host, path), handle, menuExtra)}
       {/snippet}
     </TabbedList>
-  </div>
+  </aside>
 
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="resizer"
-    role="separator"
-    aria-orientation="vertical"
-    aria-label="Breite der Serverspalte (Pfeiltasten ändern, Doppelklick setzt zurück)"
-    aria-valuemin={MIN_LEFT}
-    aria-valuemax={MAX_LEFT}
-    aria-valuenow={leftWidth === null ? undefined : Math.round(leftWidth)}
-    tabindex="0"
-    onpointerdown={onPointerDown}
-    onpointermove={onPointerMove}
-    onpointerup={endDrag}
-    onpointercancel={endDrag}
-    onkeydown={onKeydown}
-    ondblclick={reset}
-  ></div>
+  {#if narrow}
+    <div class="gap"></div>
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Breite der Serverspalte (Pfeiltasten ändern, Doppelklick setzt zurück)"
+      aria-valuemin={MIN_LEFT}
+      aria-valuemax={MAX_LEFT}
+      aria-valuenow={leftWidth === null ? undefined : Math.round(leftWidth)}
+      tabindex="0"
+      onpointerdown={onPointerDown}
+      onpointermove={onPointerMove}
+      onpointerup={endDrag}
+      onpointercancel={endDrag}
+      onkeydown={onKeydown}
+      ondblclick={reset}
+    ></div>
+  {/if}
 
   <div class="right">
     {#if picked}
@@ -149,7 +177,7 @@
         {onSmbAutoLoad}
       />
     {:else}
-      <p class="hint">Links einen Server auswählen.</p>
+      <Overview {pinnedRows} {recentRows} {smb} {actions} onSelect={select} />
     {/if}
   </div>
 </div>
@@ -166,14 +194,57 @@
     user-select: none;
   }
 
-  .left {
-    flex: 0 0 clamp(280px, 30%, 420px);
+  /* Seitenleiste nach Kombi (.side): Fläche mit Linie, darin Überblick, Suche, Reiter und Liste. */
+  .side {
+    flex: 0 0 300px;
     min-width: 0;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--linie);
+    border-radius: 12px;
+    background: var(--flaeche);
     max-height: calc(100vh - 6rem);
     overflow-y: auto;
+  }
+
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 36px;
+    flex: none;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .nav:hover {
+    background: var(--flaeche-2);
+  }
+
+  .nav.on {
+    background: var(--akzentflaeche);
+    color: var(--akzenttext);
+  }
+
+  .nav:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: -2px;
+  }
+
+  /* Schmales Fenster: feste Breite, kein Ziehbereich; derselbe Abstand wie der Ziehbereich. */
+  .gap {
+    flex: 0 0 1rem;
   }
 
   .resizer {
@@ -210,11 +281,5 @@
   .right {
     flex: 1;
     min-width: 0;
-  }
-
-  .hint {
-    margin: 0;
-    padding: 1rem;
-    color: var(--muted);
   }
 </style>

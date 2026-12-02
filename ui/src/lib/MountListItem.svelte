@@ -1,7 +1,8 @@
 <script>
   import { ACTIONS } from './viewModel.js';
   import { openContextMenu } from './contextMenu.svelte.js';
-  import SmbIcon from './SmbIcon.svelte';
+  import Button from './parts/Button.svelte';
+  import Icon from './parts/Icon.svelte';
   import StatusDot from './parts/StatusDot.svelte';
   import PersistMark from './parts/PersistMark.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
@@ -26,86 +27,118 @@
   class="item"
   class:selected={mark === 'selected'}
   class:related={mark === 'related'}
+  class:busy={st.busy}
   oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}
 >
   {@render handle?.()}
   <button type="button" class="select" aria-current={mark === 'selected' ? 'true' : undefined} onclick={() => onSelect(target)}>
     <StatusDot mounted={target.mounted} partial={target.partial} />
-    {#if target.icon === 'smb'}<SmbIcon decorative />{/if}
+    {#if target.icon === 'smb'}<span class="kind"><Icon name="smb" size={16} /></span>{/if}
     <span class="alias">{target.label}</span>
-    <ErrorMark text={error?.text} />
+    <!-- Kennzeichen rechts: Pinned, beim Login, Fehler -->
+    {#if target.pinned}<span class="pin"><Icon name="pinned" size={16} filled label="Pinned" /></span>{/if}
     {#if target.persistent}<PersistMark />{/if}
+    <ErrorMark text={error?.text} />
   </button>
   {#if target.toggle}
-    <button
-      type="button"
-      class="toggle"
-      title={`${target.label}: ${ACTIONS[target.toggle].title}`}
-      aria-label={`${target.label}: ${ACTIONS[target.toggle].title}`}
-      disabled={st.busy}
-      onclick={toggle}
-    >
-      <span aria-hidden="true">{ACTIONS[target.toggle].icon}</span>
-    </button>
+    <!-- Schnellaktion: sichtbar beim Überfahren und bei Tastaturfokus in der Zeile (bleibt dabei erreichbar) -->
+    <span class="quick">
+      <Button
+        size="sm"
+        iconOnly
+        icon={ACTIONS[target.toggle].icon}
+        label={`${target.label}: ${ACTIONS[target.toggle].title}`}
+        title={`${target.label}: ${ACTIONS[target.toggle].title}`}
+        disabled={st.busy}
+        onclick={toggle}
+      />
+    </span>
   {/if}
 </div>
 
 <style>
   .item {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--card);
-    padding-right: 0.3rem;
+    gap: 4px;
+    height: 38px;
+    padding: 0 6px 0 4px;
+    border-radius: 8px;
+    color: var(--text);
   }
 
-  /* Verwandte Zeile (gleicher Server): nur der Balken, der Rand färbt sich allein bei der angeklickten. */
+  .item:hover {
+    background: var(--flaeche-2);
+  }
+
+  /* Verwandte Zeile (gleicher Server): schmaler Akzentbalken; die angeklickte trägt die Akzentfläche. */
   .item.related {
-    box-shadow: inset 3px 0 0 var(--accent);
+    box-shadow: inset 3px 0 0 var(--akzent);
   }
 
   .item.selected {
-    border-color: var(--accent);
-    box-shadow: inset 3px 0 0 var(--accent);
+    background: var(--akzentflaeche);
+    color: var(--akzenttext);
   }
 
   .select {
     flex: 1;
     min-width: 0;
+    align-self: stretch;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.45rem 0.6rem;
+    gap: 10px;
+    padding: 0 0 0 6px;
     border: 0;
+    border-radius: 8px;
     background: transparent;
-    color: var(--fg);
+    color: inherit;
     cursor: pointer;
     text-align: left;
     font: inherit;
   }
 
-  /* Füllt die Zeile: Fehlermarke und Anker stehen rechts, der Anker direkt vor dem Knopf. */
+  .select:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: -2px;
+  }
+
+  .kind {
+    display: inline-flex;
+    color: var(--gedaempft);
+  }
+
+  /* Füllt die Zeile: die Kennzeichen stehen rechts. */
   .alias {
     flex: 1;
-    font-weight: 600;
+    min-width: 0;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .toggle {
-    padding: 0.2rem 0.45rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
+  .pin {
+    display: inline-flex;
+    color: var(--akzenttext);
   }
 
-  .toggle:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
+  /* Die Schnellaktion liegt über den Kennzeichen und erscheint erst bei Überfahren oder Fokus; laufende
+     Aktionen lassen sie stehen. opacity statt visibility, damit sie per Tab erreichbar bleibt. */
+  .quick {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .item:hover .quick,
+  .item:focus-within .quick,
+  .item.busy .quick {
+    opacity: 1;
+    pointer-events: auto;
   }
 </style>

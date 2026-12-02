@@ -1,0 +1,273 @@
+<script>
+  import { overviewTiles } from './viewModel.js';
+  import { KIND, mountTarget, openSlots } from './mountTarget.js';
+  import { openContextMenu } from './contextMenu.svelte.js';
+  import ActionButton from './ActionButton.svelte';
+  import Button from './parts/Button.svelte';
+  import Icon from './parts/Icon.svelte';
+  import StatusDot from './parts/StatusDot.svelte';
+  import ErrorMark from './parts/ErrorMark.svelte';
+
+  // Startschirm ohne Auswahl: gepinnte Einträge als Kacheln, »Zuletzt« als Pillen. pinnedRows/recentRows sind
+  // Zeilen { entry, host, path } aus resolveEntries; smb (mit Freigabenliste) zählt die Freigaben der SMB-Server.
+  let { pinnedRows, recentRows, smb = [], actions, onSelect } = $props();
+
+  const tiles = $derived(overviewTiles(pinnedRows, smb));
+  const pills = $derived(
+    recentRows.map((row) => ({ entry: row.entry, target: mountTarget(row.host, row.path) }))
+  );
+
+  const KIND_ICONS = { [KIND.SSH]: 'host', [KIND.SSH_FOLDER]: 'folder', [KIND.SMB_SHARE]: 'smb', [KIND.SMB_SERVER]: 'smb' };
+
+  // Name wie in der Eingehängt-Leiste: Teile (Ordner, Freigabe) als »Server Pfad«, die Freigabe ohne »/«.
+  function nameParts(target) {
+    if (!target.parent) return { name: target.label, sub: '' };
+    const sub = target.kind === KIND.SMB_SHARE ? target.subPath.replace(/^\//, '') : target.subPath;
+    return { name: target.parent.label, sub };
+  }
+</script>
+
+{#snippet tile({ target, subtitle, mono })}
+  {@const parts = nameParts(target)}
+  {@const busy = actions.stateFor(target.alias).busy}
+  {@const error = actions.visibleError(target)}
+  <!-- Tastatur-Alternative zum Menü: die Knöpfe der Kachel -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="tile" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
+    <button type="button" class="top" onclick={() => onSelect(target)}>
+      <span class="ico"><Icon name={KIND_ICONS[target.kind]} size={16} /></span>
+      <span class="text">
+        <span class="name"
+          >{parts.name}{#if parts.sub}{' '}<span class="sub" class:mono={target.kind === KIND.SSH_FOLDER}>{parts.sub}</span
+            >{/if}</span
+        >
+        <span class="subtitle"
+          >{subtitle.slice(0, subtitle.length - mono.length)}{#if mono}<span class="mono">{mono}</span>{/if}</span
+        >
+      </span>
+      <ErrorMark text={error?.text} />
+      <StatusDot mounted={target.mounted} partial={target.partial} />
+    </button>
+    <div class="acts">
+      {#if target.kind === KIND.SMB_SERVER}
+        <Button size="sm" icon="chevronRight" label="Öffnen" ariaLabel={`${target.label} öffnen`} onclick={() => onSelect(target)} />
+      {:else}
+        {#if target.toggle}
+          <ActionButton action={target.toggle} detail={target.label} disabled={busy} onclick={() => actions.runAt(target, target.toggle)} />
+        {/if}
+        {#each openSlots(target) as slot (slot.key)}
+          <ActionButton
+            action={slot.key}
+            detail={target.label}
+            disabled={busy || slot.disabled}
+            onclick={() => actions.runAt(target, slot.key)}
+          />
+        {/each}
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+<div class="overview">
+  <div>
+    <h1>Überblick</h1>
+    <p class="lead">Was eingehängt ist, steht immer oben in der Leiste.</p>
+  </div>
+
+  <section aria-labelledby="overview-pinned">
+    <h2 id="overview-pinned"><Icon name="pinned" size={16} filled />Pinned</h2>
+    {#if tiles.length > 0}
+      <div class="tiles">
+        {#each tiles as t (t.key)}
+          {@render tile(t)}
+        {/each}
+      </div>
+    {:else}
+      <p class="empty">
+        Noch nichts gepinnt. Gepinnte Server, Ordner und Freigaben stehen hier – pinnen lässt sich in der Detailansicht
+        über »Pinnen« bzw. »Merken« oder per Rechtsklick in der Liste.
+      </p>
+    {/if}
+  </section>
+
+  <section aria-labelledby="overview-recent">
+    <h2 id="overview-recent"><Icon name="recent" size={16} />Zuletzt</h2>
+    {#if pills.length > 0}
+      <div class="recent">
+        {#each pills as { entry, target } (target.key)}
+          {@const parts = nameParts(target)}
+          <button
+            type="button"
+            class="pill"
+            title={`Eingehängt am ${new Date(entry.at).toLocaleString('de-DE')}`}
+            onclick={() => onSelect(target)}
+          >
+            <StatusDot mounted={target.mounted} partial={target.partial} />
+            <span>{parts.name}{#if parts.sub}{' '}<span class="sub">{parts.sub}</span>{/if}</span>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <p class="empty">Noch nichts über die App eingehängt.</p>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .overview {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding: 8px 12px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    letter-spacing: -0.015em;
+  }
+
+  .lead {
+    margin: 2px 0 0;
+    color: var(--gedaempft);
+  }
+
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  h2 {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gedaempft);
+  }
+
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  @media (max-width: 899px) {
+    .tiles {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    background: var(--flaeche);
+    border: 1px solid var(--linie);
+    border-radius: 12px;
+  }
+
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .top:focus-visible,
+  .pill:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 2px;
+  }
+
+  .ico {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--chip);
+    color: var(--gedaempft);
+  }
+
+  .text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sub {
+    color: var(--gedaempft);
+  }
+
+  .name .sub {
+    font-weight: 400;
+  }
+
+  .subtitle {
+    font-size: 12.5px;
+    color: var(--gedaempft);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .recent {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--linie);
+    background: var(--flaeche);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .empty {
+    margin: 0;
+    color: var(--gedaempft);
+  }
+</style>

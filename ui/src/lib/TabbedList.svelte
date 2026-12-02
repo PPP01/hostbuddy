@@ -12,7 +12,6 @@
     reorderFavorites
   } from './viewModel.js';
   import SortableLayout from './SortableLayout.svelte';
-  import PinIcon from './parts/PinIcon.svelte';
   import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
   import EntryList from './EntryList.svelte';
@@ -167,19 +166,20 @@
 {/snippet}
 
 <div class="tabbed">
-  <input
-    class="filter"
-    type="search"
-    placeholder="Filtern…"
-    aria-label="Server filtern"
-    autocomplete="off"
-    spellcheck="false"
-    bind:value={query}
-    onkeydown={onQueryKeydown}
-  />
+  <label class="search">
+    <Icon name="search" size={16} />
+    <input
+      type="search"
+      placeholder="Server suchen …"
+      aria-label="Server suchen"
+      autocomplete="off"
+      spellcheck="false"
+      bind:value={query}
+      onkeydown={onQueryKeydown}
+    />
+  </label>
 
-  <div class="tabrow">
-  <div class="tabs" role="tablist" aria-label="Serverlisten">
+  <div class="seg" role="tablist" aria-label="Serverlisten">
     {#each TABS as t, i (t.id)}
       <button
         type="button"
@@ -188,16 +188,14 @@
         aria-selected={tab === t.id}
         aria-controls={`${uid}-panel`}
         tabindex={tab === t.id ? 0 : -1}
-        class:active={tab === t.id}
+        class:on={tab === t.id}
         bind:this={tabEls[i]}
         onclick={() => select(t.id)}
         onkeydown={(e) => onTabKeydown(e, i)}
       >
-        {#if t.icon === 'pin'}<PinIcon />{/if}
         {t.label}
       </button>
     {/each}
-  </div>
   </div>
 
   {#if tab === 'all' && !editMode}
@@ -235,7 +233,7 @@
         items={pinnedVisible}
         sortable={!filtering}
         emptyText={pinnedRows.length === 0
-          ? 'Noch nichts gepinnt – im rechten Panel oder per Rechtsklick pinnen.'
+          ? 'Noch nichts gepinnt – in der Detailansicht oder per Rechtsklick pinnen.'
           : 'Keine Treffer.'}
         onReorder={reorder}
         row={pinnedRow}
@@ -261,43 +259,76 @@
   .tabbed {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 10px;
   }
 
-  .filter {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 0.4rem 0.6rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 6px;
-    background: var(--card);
-    color: var(--fg);
-    font: inherit;
-  }
-
-  .filter:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-
-  .tabrow {
+  /* Suchfeld und Segment-Schalter nach Kombi (.search, .seg). */
+  .search {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    margin-top: -0.5rem;
-    border-bottom: 1px solid var(--line);
+    gap: 8px;
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid var(--linie);
+    border-radius: 8px;
+    background: var(--grund);
+    color: var(--gedaempft);
   }
 
-  .tabs {
-    display: flex;
-    gap: 0.25rem;
+  .search:focus-within {
+    outline: 2px solid var(--akzent);
+    outline-offset: -1px;
+  }
+
+  .search input {
     flex: 1;
     min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+
+  .seg {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--chip);
+  }
+
+  .seg button {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--gedaempft);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .seg button.on {
+    background: var(--flaeche-2);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  .seg button:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: -2px;
   }
 
   .sort-btn {
     align-self: flex-end;
-    margin-top: -0.5rem;
   }
 
   .editbar {
@@ -341,37 +372,10 @@
     font-size: 12.5px;
   }
 
-  .tabs button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.35rem 0.7rem;
-    border: 1px solid transparent;
-    border-bottom: 0;
-    border-radius: 6px 6px 0 0;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-    margin-bottom: -1px;
-  }
-
-  .tabs button.active {
-    border-color: var(--line);
-    background: var(--card);
-    color: var(--fg);
-    font-weight: 600;
-  }
-
-  .tabs button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 4px;
   }
 
   /* Der globale Leertext (theme.css) ist kleiner; hier bleibt die Listenschrift. */

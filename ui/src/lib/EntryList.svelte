@@ -4,6 +4,7 @@
   import { dragHandleZone, dragHandle, SOURCES, TRIGGERS } from 'svelte-dnd-action';
   import { PINNED_ZONE } from './viewModel.js';
   import { targetLabel } from './mountTarget.js';
+  import Icon from './parts/Icon.svelte';
 
   // items: [{ id, entry, host, path?, title? }]; row(item, handle) zeichnet eine Zeile.
   // Mit `sortable` eine Zone mit Ziehgriffen (deutsche Bedienhilfe-Texte setzt SortableLayout global).
@@ -179,7 +180,7 @@
             data-grip={item.id}
             aria-label={`${itemLabel(item)} verschieben`}
             title={`${itemLabel(item)} verschieben`}
-            use:dragHandle>⠿</span
+            use:dragHandle><Icon name="drag" size={16} /></span
           >
         {/snippet}
         {@render row(item, grip)}
@@ -201,7 +202,7 @@
   .list {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 2px;
     border-radius: 6px;
   }
 
@@ -227,11 +228,11 @@
 
   .grip {
     flex-shrink: 0;
-    padding: 0.1rem 0.25rem;
-    border-radius: 4px;
-    color: var(--muted);
-    font-size: 1.1rem;
-    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 6px;
+    color: var(--gedaempft);
     cursor: grab;
     user-select: none;
     touch-action: none;

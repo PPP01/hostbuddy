@@ -37,6 +37,7 @@
   } from 'svelte-dnd-action';
   import { GROUP_ZONE, HOST_ZONE, UNGROUPED_ID, layoutFromGroups, layoutRequest, sameLayout } from './viewModel.js';
   import { targetLabel } from './mountTarget.js';
+  import Icon from './parts/Icon.svelte';
   import GroupBlock from './GroupBlock.svelte';
 
   let { view, editMode = false, disabled = false, api, onRefresh, onError, row } = $props();
@@ -315,7 +316,7 @@
             data-grip={item.id}
             aria-label={`Server ${hostLabel(item.host)} verschieben`}
             title={`Server ${hostLabel(item.host)} verschieben`}
-            use:dragHandle>⠿</span
+            use:dragHandle><Icon name="drag" size={16} /></span
           >
         {/snippet}
         {@render row(item.host, grip)}
@@ -359,7 +360,7 @@
                 data-grip={group.id}
                 aria-label={`Gruppe ${group.name} verschieben`}
                 title={`Gruppe ${group.name} verschieben`}
-                use:dragHandle>⠿</span
+                use:dragHandle><Icon name="drag" size={16} /></span
               >
             {/snippet}
             <GroupBlock {group} {disabled} {editMode} {api} {onRefresh} {onError} handle={groupGrip}>
@@ -390,7 +391,7 @@
   .zone {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 2px;
     min-height: 2.5rem;
     border-radius: 6px;
   }
@@ -421,7 +422,7 @@
   .group-zone {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 4px;
     border-radius: 6px;
   }
 
@@ -448,11 +449,11 @@
 
   .grip {
     flex-shrink: 0;
-    padding: 0.1rem 0.25rem;
-    border-radius: 4px;
-    color: var(--muted);
-    font-size: 1.1rem;
-    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 6px;
+    color: var(--gedaempft);
     cursor: grab;
     user-select: none;
     touch-action: none;

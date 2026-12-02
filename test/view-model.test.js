@@ -56,6 +56,7 @@ import {
   reorderFavorites,
   TABS,
   initialTab,
+  overviewTiles,
   targetMenuItems,
   configLocked,
   persistAction,
@@ -694,12 +695,73 @@ describe('Favoriten, Verlauf und Filter in der Ansicht', () => {
   });
 
   it('initialTab', () => {
-    assert.deepEqual(TABS[0], { id: 'pinned', label: 'Pinned', icon: 'pin' });
-    assert.deepEqual(TABS.map((t) => t.id), ['pinned', 'recent', 'all']);
+    assert.deepEqual(TABS, [
+      { id: 'pinned', label: 'Pinned' },
+      { id: 'recent', label: 'Zuletzt' },
+      { id: 'all', label: 'Alle' }
+    ]);
     assert.equal(initialTab('recent', 0), 'recent');
     assert.equal(initialTab(null, 2), 'pinned');
     assert.equal(initialTab(undefined, 0), 'all');
     assert.equal(initialTab('quatsch', 3), 'pinned');
+  });
+});
+
+describe('overviewTiles', () => {
+  const ha = { alias: 'ha', user: 'root', hostName: '10.0.0.5', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '~/mnt/ha.opt-fhem' }] };
+  const docker2 = { alias: 'docker2', hostName: '192.168.1.31', port: 2222, mounted: false };
+  const nasHost = { kind: 'smb-server', alias: 'smb:nas.test', host: 'nas.test', mounted: true, mountedCount: 1 };
+  const nas = {
+    host: 'nas.test',
+    loaded: true,
+    shares: [{ name: 'Filme', mounted: false }, { name: 'Meine Fotos', mounted: false }, { name: 'Musik', mounted: true, mountpoint: '/run/m', linkPath: '~/mnt/nas.test-Musik' }]
+  };
+  const row = (entry, host, path) => ({ entry, host, path });
+
+  it('SSH-Ordner und Freigabe eingehängt: »Eingehängt unter <Ort>«, der Ort in Monospace', () => {
+    const [folder, share] = overviewTiles([
+      row({ kind: 'ssh', alias: 'ha', path: '/opt/fhem', level: 1 }, ha, '/opt/fhem'),
+      row({ kind: 'smb', host: 'nas.test', share: 'Musik', level: 1 }, smbShareHost(nas, 'Musik'))
+    ], [nas]);
+    assert.equal(folder.key, 'ssh:ha:/opt/fhem');
+    assert.equal(folder.target.kind, KIND.SSH_FOLDER);
+    assert.equal(folder.subtitle, 'Eingehängt unter ~/mnt/ha.opt-fhem');
+    assert.equal(folder.mono, '~/mnt/ha.opt-fhem');
+    assert.equal(share.target.kind, KIND.SMB_SHARE);
+    assert.equal(share.subtitle, 'Eingehängt unter ~/mnt/nas.test-Musik');
+    assert.equal(share.mono, '~/mnt/nas.test-Musik');
+  });
+
+  it('Freigabe bzw. Ordner nicht eingehängt', () => {
+    const [share, folder] = overviewTiles([
+      row({ kind: 'smb', host: 'nas.test', share: 'Filme', level: 1 }, smbShareHost(nas, 'Filme')),
+      row({ kind: 'ssh', alias: 'ha', path: '/etc', level: 1 }, ha, '/etc')
+    ], [nas]);
+    assert.equal(share.subtitle, 'Freigabe · nicht eingehängt');
+    assert.equal(share.mono, '');
+    assert.equal(folder.subtitle, 'Ordner · nicht eingehängt');
+    assert.equal(folder.mono, '');
+  });
+
+  it('SSH-Host: Endpunkt in Monospace', () => {
+    const [tile] = overviewTiles([row({ kind: 'ssh', alias: 'docker2', level: 1 }, docker2)], []);
+    assert.equal(tile.key, 'ssh:docker2');
+    assert.equal(tile.target.kind, KIND.SSH);
+    assert.equal(tile.subtitle, '192.168.1.31:2222');
+    assert.equal(tile.mono, '192.168.1.31:2222');
+  });
+
+  it('SMB-Server: Zähler nur mit geladener Freigabenliste', () => {
+    const entry = { kind: 'smb', host: 'nas.test', level: 1 };
+    const [loaded] = overviewTiles([row(entry, nasHost)], [nas]);
+    assert.equal(loaded.key, 'smb:nas.test');
+    assert.equal(loaded.target.kind, KIND.SMB_SERVER);
+    assert.equal(loaded.subtitle, 'SMB-Server · 1 von 3 Freigaben eingehängt');
+    assert.equal(loaded.mono, '');
+    const [unloaded] = overviewTiles([row(entry, nasHost)], [{ ...nas, loaded: false }]);
+    assert.equal(unloaded.subtitle, 'SMB-Server');
+    const [unknown] = overviewTiles([row(entry, nasHost)], []);
+    assert.equal(unknown.subtitle, 'SMB-Server');
   });
 });
 

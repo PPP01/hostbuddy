@@ -570,10 +570,35 @@ export function reorderFavorites(all, visibleOrdered) {
 }
 
 export const TABS = [
-  { id: 'pinned', label: 'Pinned', icon: 'pin' },
-  { id: 'recent', label: '⟲ Zuletzt' },
+  { id: 'pinned', label: 'Pinned' },
+  { id: 'recent', label: 'Zuletzt' },
   { id: 'all', label: 'Alle' }
 ];
+
+// Kacheln des Überblicks aus den gepinnten Zeilen { entry, host, path } (Reihenfolge wie im Reiter »Pinned«).
+// `subtitle` ist die Unterzeile, `mono` ihr Endstück in Monospace (Ort oder Endpunkt), sonst ''.
+// SMB-Server zählen ihre Freigaben nur, wenn die Liste geladen ist (`smbServers` aus withFavorites).
+export function overviewTiles(rows, smbServers = []) {
+  return rows.map(({ entry, host, path }) => {
+    const target = mountTarget(host, path);
+    return { key: entryKey(entry), target, ...tileSubtitle(target, host, smbServers) };
+  });
+}
+
+function tileSubtitle(target, host, smbServers) {
+  if (target.kind === KIND.SSH) return { subtitle: target.endpoint, mono: target.endpoint };
+  if (target.kind === KIND.SMB_SERVER) {
+    const data = findSmbData(smbServers, host.host);
+    if (!data?.loaded) return { subtitle: 'SMB-Server', mono: '' };
+    const shares = data.shares ?? [];
+    const mounted = shares.filter((s) => s.mounted).length;
+    return { subtitle: `SMB-Server · ${mounted} von ${shares.length} Freigaben eingehängt`, mono: '' };
+  }
+  if (target.mounted && target.mountLocation) {
+    return { subtitle: `Eingehängt unter ${target.mountLocation}`, mono: target.mountLocation };
+  }
+  return { subtitle: target.kind === KIND.SMB_SHARE ? 'Freigabe · nicht eingehängt' : 'Ordner · nicht eingehängt', mono: '' };
+}
 
 export function initialTab(stored, pinnedCount) {
   if (TABS.some((t) => t.id === stored)) return stored;
