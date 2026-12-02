@@ -1,0 +1,29 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { ICONS } from '../ui/src/lib/icons.js';
+
+const NAMEN = [
+  'host', 'smb', 'folder', 'favorite', 'pinned', 'mount', 'unmount', 'login', 'code', 'files',
+  'remote', 'terminal', 'password', 'search', 'recent', 'reload', 'settings', 'add', 'more',
+  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'error', 'drag',
+];
+const TAGS = new Set(['path', 'rect', 'circle']);
+
+describe('Symbolsatz (#13)', () => {
+  it('enthält jedes benötigte Symbol', () => {
+    for (const name of NAMEN) {
+      assert.ok(Array.isArray(ICONS[name]) && ICONS[name].length > 0, `Symbol fehlt: ${name}`);
+    }
+  });
+
+  it('nutzt nur erlaubte SVG-Elemente mit Attributen', () => {
+    for (const [name, elements] of Object.entries(ICONS)) {
+      for (const el of elements) {
+        assert.ok(TAGS.has(el.tag), `${name}: unerlaubtes Element ${el.tag}`);
+        assert.equal(typeof el.attrs, 'object', `${name}: attrs fehlen`);
+      }
+    }
+  });
+
+  it.todo('jede Aktion in ACTIONS hat ein Symbol in ICONS (wird in Aufgabe 4 scharf geschaltet)');
+});
