@@ -46,7 +46,7 @@
   }
 </script>
 
-<Dialog open={request !== null} title={request ? `Ziel für ${request.label}` : ''} onClose={() => onDone(false)} onsubmit={onSubmit} width={480}>
+<Dialog open={request !== null} title={request ? `Ziel für ${request.label}` : ''} onClose={() => onDone(false)} {busy} onsubmit={onSubmit} width={480}>
   {#if request}
     <label class="field">
       <span>Pfad im Home-Verzeichnis (leer = Standard)</span>

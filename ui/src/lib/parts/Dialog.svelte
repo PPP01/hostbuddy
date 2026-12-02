@@ -9,9 +9,10 @@
 
   // Gemeinsamer Rahmen der Dialoge (Spec »Dialoge«). Kopf mit Titel und Schließen-Symbol, scrollender Inhalt,
   // Fuß mit den Knöpfen (Hauptknopf rechts). Hintergrundklick schließt nicht. Mit `onsubmit` bilden Inhalt und
-  // Fuß ein Formular, damit ein Submit-Knopf im Fuß funktioniert. `initialFocus`: CSS-Selektor des ersten
+  // Fuß ein Formular, damit ein Submit-Knopf im Fuß funktioniert. `busy` sperrt Escape und das Schließen-Symbol,
+  // solange eine Aktion läuft. `initialFocus`: CSS-Selektor des ersten
   // Fokus; ohne Angabe das erste Feld, sonst der erste Knopf im Inhalt oder Fuß.
-  let { open = false, title, onClose, onsubmit, initialFocus, width = 440, footer, children } = $props();
+  let { open = false, title, onClose, onsubmit, initialFocus, width = 440, busy = false, footer, children } = $props();
 
   const titleId = `dialog-title-${Math.random().toString(36).slice(2, 9)}`;
   const token = {};
@@ -46,10 +47,11 @@
 
   // Capture-Phase am Fenster: Escape gehört allein dem obersten Dialog.
   function onWindowKeydown(e) {
-    if (!open || e.key !== 'Escape' || stack[stack.length - 1] !== token) return;
+    // Escape während einer IME-/Tot-Tasten-Komposition gehört der Komposition.
+    if (e.isComposing || !open || e.key !== 'Escape' || stack[stack.length - 1] !== token) return;
     e.stopPropagation();
     e.preventDefault();
-    onClose();
+    if (!busy) onClose();
   }
 
   // Fokusfalle: Tab und Umschalt+Tab kreisen innerhalb des Dialogs.
@@ -90,7 +92,7 @@
       <svelte:element this={onsubmit ? 'form' : 'div'} class="frame" {onsubmit}>
         <div class="head">
           <h2 id={titleId}>{title}</h2>
-          <Button variant="ghost" icon="close" iconOnly label="Schließen" onclick={onClose} />
+          <Button variant="ghost" icon="close" iconOnly label="Schließen" disabled={busy} onclick={onClose} />
         </div>
         <div class="body">{@render children?.()}</div>
         {#if footer}

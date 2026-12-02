@@ -114,7 +114,7 @@
   }
 </script>
 
-<Dialog {open} title="Einstellungen" {onClose}>
+<Dialog {open} title="Einstellungen" {onClose} busy={moving}>
   {#each GROUPS as g (g.key)}
     <fieldset aria-busy={busy} class:busy>
       <legend>{g.legend}</legend>

@@ -62,7 +62,7 @@
   }
 </script>
 
-<Dialog {open} title="Neuer Server" onClose={cancel} onsubmit={handleSubmit}>
+<Dialog {open} title="Neuer Server" onClose={cancel} busy={submitting} onsubmit={handleSubmit}>
   <label>
     <span>Alias *</span>
     <input type="text" bind:value={alias} required disabled={submitting} placeholder="z. B. docker3" />

@@ -43,7 +43,7 @@
   }
 </script>
 
-<Dialog {open} title="Neuer SMB-Server" onClose={cancel} onsubmit={handleSubmit}>
+<Dialog {open} title="Neuer SMB-Server" onClose={cancel} busy={submitting} onsubmit={handleSubmit}>
   <label>
     <span>Host / IP *</span>
     <input type="text" bind:value={host} required disabled={submitting} placeholder="z. B. nas.local" />
@@ -78,8 +78,7 @@
     color: var(--muted);
   }
 
-  input,
-  select {
+  input {
     padding: 0.4rem 0.5rem;
     border: 1px solid var(--btn-line);
     border-radius: 4px;

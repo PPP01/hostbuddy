@@ -92,7 +92,7 @@
   );
 </script>
 
-<Dialog open={request !== null} title={dialogTitle} onClose={cancel} onsubmit={handleSubmit} initialFocus="input[type='password']">
+<Dialog open={request !== null} title={dialogTitle} onClose={cancel} busy={submitting} onsubmit={handleSubmit} initialFocus="input[type='password']">
   {#if request}
     {#if request.share}
       <p class="hint">Freigabe »{request.share}«</p>
@@ -196,8 +196,7 @@
     color: var(--muted);
   }
 
-  input,
-  select {
+  input {
     padding: 0.4rem 0.5rem;
     border: 1px solid var(--btn-line);
     border-radius: 4px;
