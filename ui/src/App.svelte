@@ -488,7 +488,6 @@
 <style>
   :global(body) {
     margin: 0;
-    font-family: system-ui, -apple-system, sans-serif;
     background: var(--page-bg);
     color: var(--fg);
   }

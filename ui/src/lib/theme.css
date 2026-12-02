@@ -1,47 +1,79 @@
+/*
+ * Tokens der Oberfläche (Spec »Bausteine«). Hell unter :root, dunkel unter
+ * :root[data-theme='dark']. Die alten Namen weiter unten bleiben als Aliase
+ * auf die neuen Tokens erhalten, bis die Komponenten umgestellt sind.
+ */
 :root {
   color-scheme: light;
-  --page-bg: #e9eef5;
-  --bg: #f8fafc;
-  --card: #ffffff;
-  --line: #e2e8f0;
-  --soft: #f1f5f9;
-  --fg: #102a43;
-  --muted: #64748b;
-  --btn: #ffffff;
-  --btn-line: #cbd5e1;
-  --accent: #2563eb;
-  --accent-fg: #ffffff;
-  --ok: #16a34a;
+  --font-ui: Inter, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --grund: #f3f5f8;
+  --flaeche: #ffffff;
+  --flaeche-2: #f7f8fa;
+  --linie: #dde2ea;
+  --text: #151a22;
+  --gedaempft: #566070;
+  --akzent: #2563eb;
+  --akzenttext: #1d4ed8;
+  --akzentflaeche: rgba(37, 99, 235, 0.1);
+  --status-ok: #13804b;
+  --fehler: #c62828;
+  --fehlerflaeche: rgba(198, 40, 40, 0.08);
+  --chip: #edf0f4;
+
+  --backdrop: rgba(15, 23, 42, 0.45);
+  --shadow: rgba(0, 0, 0, 0.2);
   --warn-bg: #fff4e5;
   --warn-fg: #8d2b0b;
   --warn-line: #f7c948;
-  --err-bg: #fef2f2;
-  --err-fg: #b91c1c;
-  --backdrop: rgba(15, 23, 42, 0.45);
-  --shadow: rgba(0, 0, 0, 0.2);
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --page-bg: #080d1a;
-  --bg: #0f172a;
-  --card: #1e293b;
-  --line: #334155;
-  --soft: #172033;
-  --fg: #e2e8f0;
-  --muted: #94a3b8;
-  --btn: #273449;
-  --btn-line: #3b4a63;
-  --accent: #2563eb;
-  --accent-fg: #ffffff;
-  --ok: #22c55e;
+  --grund: #0e1116;
+  --flaeche: #161a21;
+  --flaeche-2: #1c2129;
+  --linie: #2a303b;
+  --text: #e7eaf0;
+  --gedaempft: #a0a9b8;
+  --akzent: #2563eb;
+  --akzenttext: #8db8ff;
+  --akzentflaeche: rgba(37, 99, 235, 0.18);
+  --status-ok: #34c27a;
+  --fehler: #f27272;
+  --fehlerflaeche: rgba(242, 114, 114, 0.12);
+  --chip: #222833;
+
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --shadow: rgba(0, 0, 0, 0.5);
   --warn-bg: #3b2a10;
   --warn-fg: #fcd9a0;
   --warn-line: #7a5a1c;
-  --err-bg: #3b1d24;
-  --err-fg: #fca5a5;
-  --backdrop: rgba(0, 0, 0, 0.6);
-  --shadow: rgba(0, 0, 0, 0.5);
+}
+
+/* Aliase der bisherigen Variablennamen (Aufgabe 18 räumt sie auf). */
+:root {
+  --page-bg: var(--grund);
+  --bg: var(--grund);
+  --card: var(--flaeche);
+  --line: var(--linie);
+  --soft: var(--flaeche-2);
+  --fg: var(--text);
+  --muted: var(--gedaempft);
+  --btn: var(--flaeche-2);
+  --btn-line: var(--linie);
+  --accent: var(--akzent);
+  --accent-fg: #ffffff;
+  --ok: var(--status-ok);
+  --err-bg: var(--fehlerflaeche);
+  --err-fg: var(--fehler);
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 /* Gemeinsame Stile ohne eigene Logik: Knöpfe, Hinweiskästen, Leertexte. */
