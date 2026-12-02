@@ -58,6 +58,7 @@ import {
   initialTab,
   overviewTiles,
   targetMenuItems,
+  targetManageItems,
   configLocked,
   persistAction,
   rowTarget,
@@ -934,6 +935,30 @@ describe('targetMenuItems', () => {
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(server), () => {}, lockedOpts)), []);
     // Vollständige Konfiguration: kein Eintrag trägt disabled.
     assert.ok(targetMenuItems(mountTarget(fhem), () => {}).every((i) => !('disabled' in i)));
+  });
+
+  it('targetManageItems: »⋯« der Detailansicht – Passwort, Ziel ändern, extra; ohne Öffnen, Mount und Merken', () => {
+    const { calls, run } = recorder();
+    const extra = [{ label: 'Aus Verlauf entfernen', onSelect: () => calls.push(['extra']) }];
+    const host = { alias: 'web1', mounted: false, favorites: ['/srv'], mounts: [], persistentPaths: [] };
+    const items = targetManageItems(mountTarget(host), run, { extra });
+    assert.deepEqual(layout(items), ['Passwort …', 'Ziel ändern …', 'Aus Verlauf entfernen']);
+    assert.deepEqual(items.map((i) => i.icon), ['password', 'folder', undefined]);
+    items.forEach((i) => i.onSelect());
+    assert.deepEqual(calls, [['password'], ['target'], ['extra']]);
+    // Dieselben Einträge wie im Kontextmenü (gleiche Beschriftung und Sperre).
+    const strip = ({ onSelect: _run, ...rest }) => rest;
+    const [target, password] = targetMenuItems(mountTarget(host), () => {}, { disabled: true })
+      .filter((i) => i.label === 'Passwort …' || i.label === 'Ziel ändern …')
+      .map(strip);
+    const manage = targetManageItems(mountTarget(host), () => {}, { disabled: true }).map(strip);
+    assert.deepEqual(manage, [password, target]);
+    assert.deepEqual(manage.filter((i) => i.disabled).map((i) => i.label), ['Ziel ändern …']);
+    // Ordner: nur Ziel ändern; »/« und SMB-Server ohne eigenes Ziel.
+    assert.deepEqual(layout(targetManageItems(mountTarget(host, '/srv'), run)), ['Ziel ändern …']);
+    assert.deepEqual(layout(targetManageItems(mountTarget(host, '/'), run)), []);
+    const server = { kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: false };
+    assert.deepEqual(layout(targetManageItems(mountTarget(server), run, { extra })), ['Passwort …', 'Aus Verlauf entfernen']);
   });
 
   it('persistAction je Art', () => {

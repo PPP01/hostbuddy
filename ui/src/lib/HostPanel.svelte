@@ -1,20 +1,16 @@
 <script>
-  import { configLocked, markAction, starLevel, pinLevel, persistAction, hostPanelSections } from './viewModel.js';
+  import { hostPanelSections } from './viewModel.js';
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
-  import HostActions from './HostActions.svelte';
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
   import MountRow from './MountRow.svelte';
   import SmbServerPanel from './SmbServerPanel.svelte';
-  import FavoriteToggle from './parts/FavoriteToggle.svelte';
-  import PinToggle from './parts/PinToggle.svelte';
-  import PersistToggle from './parts/PersistToggle.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
-  import MountLocation from './parts/MountLocation.svelte';
-  import MountTargetLine from './parts/MountTargetLine.svelte';
+  import ActionRow from './parts/ActionRow.svelte';
+  import DetailHead from './parts/DetailHead.svelte';
+  import MountBar from './parts/MountBar.svelte';
 
-  // path: Ordner eines SSH-Hosts (eigene Detailansicht); onSelect: Auswahl ändern (Server-Knopf).
+  // path: Ordner eines SSH-Hosts (eigene Detailansicht); onSelect: Auswahl ändern (Rücksprung, Pfad einer Zeile).
   let {
     host,
     path,
@@ -30,9 +26,8 @@
   } = $props();
 
   const target = $derived(mountTarget(host, path));
-  const locked = $derived(configLocked(target, disabled));
-  // Eingehängte Ordner ohne Stern (#3): bleiben sichtbar und lassen sich hier wieder favorisieren.
-  const mountedPaths = $derived(hostPanelSections(host).mounted);
+  // Favoriten und eingehängte Ordner ohne Stern (#3): jeder Pfad in genau einer Karte.
+  const sections = $derived(hostPanelSections(host));
 </script>
 
 {#if target.kind === KIND.SMB_SERVER}
@@ -51,56 +46,43 @@
   {/key}
 {:else}
   <div class="panel">
-    <!-- Tastatur-Alternative: die Knöpfe des Panels; das Menü ist eine Mausabkürzung -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <h2 oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-      <StatusDot mounted={target.mounted} partial={target.partial} size="lg" />
-      {#if target.parent}
-        <!-- Eingehängter Ordner bzw. Freigabe: der Server führt zu seiner eigenen Ansicht.
-             Das span hält Knopf und Pfad zusammen (sonst trennt sie der Abstand der Flex-Überschrift). -->
-        <span>
-          <button
-            type="button"
-            class="parent-link"
-            title={`Zum Server ${target.parent.label}`}
-            onclick={() => onSelect?.({ alias: target.parent.alias, server: target.server })}
-          >{target.parent.label}</button>: {target.subPath}
-        </span>
-      {:else}
-        {target.label}
-      {/if}
-      {#if target.canFavorite}
-        <FavoriteToggle on={target.favorite} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...markAction(target, starLevel(target)))} />
-      {/if}
-      {#if target.canPin}
-        <PinToggle on={target.pinned} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...markAction(target, pinLevel(target)))} />
-      {/if}
-      <PersistToggle on={target.persistent} label={target.label} disabled={locked} onToggle={() => actions.runAt(target, ...persistAction(target))} />
-    </h2>
-    <p class="endpoint">{target.endpoint}</p>
-    <MountLocation {target} />
-    <MountTargetLine {target} {actions} disabled={locked} />
-    <div class="actions">
-      <HostActions {target} {actions} size="md" panelHead />
+    <!-- Tastatur-Alternative: die Knöpfe und das »⋯« des Kopfs; das Kontextmenü ist eine Mausabkürzung -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
+      <!-- Eingehängter Ordner bzw. Freigabe: der Rücksprung führt zur Ansicht des Servers. -->
+      <DetailHead
+        {target}
+        {actions}
+        {disabled}
+        back={target.parent?.label ?? ''}
+        onBack={() => onSelect?.({ alias: target.parent.alias, server: target.server })}
+      />
     </div>
+    <MountBar {target} {actions} {disabled} />
+    <ActionRow {target} {actions} />
     {#if target.kind === KIND.SSH}
-      <section class="part">
-        <h3>Favoriten</h3>
-        <FavoriteList {host} {actions} {disabled} />
+      <section aria-labelledby="host-favorites">
+        <h2 id="host-favorites">
+          Favoriten{#if sections.favorites.length > 0}<span class="badge">{sections.favorites.length}</span>{/if}
+        </h2>
+        <FavoriteList {host} {actions} {disabled} {onSelect} />
       </section>
-      {#if mountedPaths.length > 0}
-        <section class="part">
-          <h3>Eingehängt</h3>
+      {#if sections.mounted.length > 0}
+        <section aria-labelledby="host-mounted">
+          <h2 id="host-mounted">Eingehängt</h2>
           <ul class="rows">
-            {#each mountedPaths as mountedPath (mountedPath)}
-              <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {disabled} />
+            {#each sections.mounted as mountedPath (mountedPath)}
+              <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {disabled} {onSelect} />
             {/each}
           </ul>
         </section>
       {/if}
-      {#key host.alias}
-        <FolderBrowser {host} {api} {actions} {disabled} />
-      {/key}
+      <section aria-labelledby="host-folders">
+        <h2 id="host-folders">Ordner</h2>
+        {#key host.alias}
+          <FolderBrowser {host} {api} {actions} {disabled} />
+        {/key}
+      </section>
     {/if}
   </div>
 {/if}
@@ -109,77 +91,47 @@
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
-    padding: 1rem;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--card);
+    gap: 20px;
+    padding: 8px 12px;
+  }
+
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
   h2 {
+    margin: 0;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    margin: 0;
-    font-size: 1.2rem;
-    overflow-wrap: anywhere;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gedaempft);
   }
 
-  /* Server-Teil der Überschrift als erkennbarer Knopf (gleiche Schrift wie die Überschrift). */
-  .parent-link {
-    padding: 0 0.4rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .parent-link:hover,
-  .parent-link:focus-visible {
-    border-color: var(--accent);
-  }
-
-  h3 {
-    margin: 0 0 0.4rem;
-    font-size: 1rem;
-  }
-
-  .part {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--gedaempft);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0;
   }
 
   .rows {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-  }
-
-  p {
-    margin: 0;
-  }
-
-  .endpoint {
-    color: var(--muted);
-    font-family: monospace;
-  }
-
-  .panel > :global(.mount-location),
-  .panel > :global(.mount-target) {
-    font-size: 0.9rem;
-  }
-
-  .actions :global(.host-actions) {
-    align-items: flex-start;
-  }
-
-  .actions :global(.host-actions .action-bar) {
-    justify-content: flex-start;
+    background: var(--flaeche);
+    border: 1px solid var(--linie);
+    border-radius: 12px;
   }
 </style>

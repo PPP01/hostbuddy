@@ -347,6 +347,25 @@ describe('createHostActions mit path (Teilmounts)', () => {
     assert.deepEqual(lockedLabels(plain.menuFor(mountTarget(fhem))), []);
   });
 
+  it('manageMenuFor: Verwaltungseinträge mit Sperre wie menuFor, Aktionen über runAt', async () => {
+    let complete = false;
+    const logins = [];
+    const fhem = { alias: 'fhem', mounted: false, favorites: [], mounts: [], persistentPaths: [] };
+    const ha = createHostActions(makePathApi(), () => Promise.resolve(), {
+      isConfigComplete: () => complete,
+      findHost: () => fhem,
+      onLogin: (req) => logins.push(req)
+    });
+    const extra = [{ label: 'X', onSelect: () => {} }];
+    const items = ha.manageMenuFor(mountTarget(fhem), extra);
+    assert.deepEqual(items.map((i) => i.label), ['Passwort …', 'Ziel ändern …', 'X']);
+    assert.deepEqual(items.filter((i) => i.disabled).map((i) => i.label), ['Ziel ändern …']);
+    await items[0].onSelect();
+    assert.deepEqual(logins, [{ mode: 'store', hasPassword: false, kind: 'ssh', alias: 'fhem' }]);
+    complete = true;
+    assert.deepEqual(ha.manageMenuFor(mountTarget(fhem)).filter((i) => i.disabled), []);
+  });
+
   it('fehlende Anmeldung beim Einhängen eines Ordners öffnet den Dialog mit path', async () => {
     const api = makePathApi();
     api.mount = () => Promise.reject(Object.assign(new Error('Anmeldung erforderlich.'), { code: 'AUTH_REQUIRED' }));

@@ -1,4 +1,4 @@
-import { aliasKey, entryFromAlias, failureApplies, folderErrorApplies, needsLogin, loginErrorText, parseSmbAlias, targetMenuItems } from './viewModel.js';
+import { aliasKey, entryFromAlias, failureApplies, folderErrorApplies, needsLogin, loginErrorText, parseSmbAlias, targetManageItems, targetMenuItems } from './viewModel.js';
 import { KIND, kindOf, mountTarget } from './mountTarget.js';
 
 const EMPTY = Object.freeze({ busy: false, error: '', errorCode: '', note: '', failedAction: '', failedPath: '' });
@@ -214,11 +214,18 @@ export function createHostActions(
     return run(target.alias, action, withPath(target.path, opts));
   }
 
+  // Gelesen beim Öffnen eines Menüs, nicht beim Anlegen der Aktionen.
+  const configIncomplete = () => !(isConfigComplete?.() ?? true);
+
   // Kontextmenü eines Ziels; jede Aktion läuft über runAt. `extra`: weitere Menüpunkte. Ist die
   // SSH-Konfiguration unvollständig, sperrt targetMenuItems Stern, Pin und Anker von SSH-Zielen (configLocked).
   function menuFor(target, extra = []) {
-    const disabled = !(isConfigComplete?.() ?? true);
-    return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled });
+    return targetMenuItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled: configIncomplete() });
+  }
+
+  // »⋯« im Kopf der Detailansicht: nur die Verwaltungseinträge (Passwort …, Ziel ändern …, `extra`), gesperrt wie menuFor.
+  function manageMenuFor(target, extra = []) {
+    return targetManageItems(target, (key, opts) => runAt(target, key, opts), { extra, disabled: configIncomplete() });
   }
 
   // Eigenes Mount-Ziel eines Ziels ({ target, shared }) oder null.
@@ -227,7 +234,7 @@ export function createHostActions(
   }
 
   return {
-    stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor, mountTargetOf,
+    stateFor, visibleError, visibleNote, discardStale, dismiss, run, runAt, menuFor, manageMenuFor, mountTargetOf,
     // Basisverzeichnis in gespeicherter Form (#8), für die Anzeige des Standard-Orts.
     mountBase: () => mountBase?.() ?? '~/mnt'
   };

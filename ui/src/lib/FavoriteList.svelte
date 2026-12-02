@@ -2,19 +2,18 @@
   import { mountTarget } from './mountTarget.js';
   import MountRow from './MountRow.svelte';
 
-  let { host, actions, disabled = false } = $props();
+  // Favoriten eines SSH-Hosts als Karte; Klick auf den Pfad öffnet die Detailansicht des Ordners (onSelect).
+  let { host, actions, disabled = false, onSelect } = $props();
 
   const favorites = $derived(host.favorites ?? []);
 </script>
 
 {#if favorites.length === 0}
-  <p class="empty">Noch keine Favoriten – im Ordnerbrowser mit ★ setzen.</p>
+  <p class="empty">Noch keine Favoriten – Ordner unten im Ordnerbrowser merken.</p>
 {:else}
   <ul class="favorites">
     {#each favorites as path (path)}
-      {@const folder = mountTarget(host, path)}
-      <!-- Jeder Pfad steht in favorites: der Stern entfernt den Favoriten. -->
-      <MountRow target={folder} {actions} label={path} mono {disabled} removeOnly />
+      <MountRow target={mountTarget(host, path)} {actions} label={path} mono {disabled} {onSelect} />
     {/each}
   </ul>
 {/if}
@@ -24,8 +23,8 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
+    background: var(--flaeche);
+    border: 1px solid var(--linie);
+    border-radius: 12px;
   }
 </style>

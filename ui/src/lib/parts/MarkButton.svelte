@@ -4,7 +4,8 @@
 
   // Merken-Knopf für Ordner und Freigaben: ein Knopf statt Stern und Pin. Beschriftung und Symbol zeigen die
   // Stufe (Merken · Favorit · Pinned), Akzentfläche, sobald gemerkt; Klick öffnet die Auswahl der Stufen.
-  let { target, actions, disabled = false } = $props();
+  // size: 'md' (Kopf der Detailansicht) oder 'sm' (Zeilen).
+  let { target, actions, disabled = false, size = 'md' } = $props();
 
   const state = $derived(markState(target));
   // Im Modus »toggle« gibt es nur die Stufen 0 und 1.
@@ -26,6 +27,7 @@
   <PopupMenu
     {items}
     {disabled}
+    {size}
     named
     on={state.level > 0}
     icon={current.icon ?? 'favorite'}

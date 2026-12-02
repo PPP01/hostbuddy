@@ -1,81 +1,140 @@
 <script>
-  import { configLocked, persistAction, markAction, starLevel, pinLevel } from './viewModel.js';
+  import { ACTIONS, configLocked } from './viewModel.js';
+  import { KIND, openSlots } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
+  import ActionButton from './ActionButton.svelte';
   import HostActions from './HostActions.svelte';
-  import FavoriteToggle from './parts/FavoriteToggle.svelte';
-  import PinToggle from './parts/PinToggle.svelte';
-  import PersistToggle from './parts/PersistToggle.svelte';
+  import Button from './parts/Button.svelte';
+  import MarkButton from './parts/MarkButton.svelte';
+  import PersistMark from './parts/PersistMark.svelte';
   import StatusDot from './parts/StatusDot.svelte';
-  import MountLocation from './parts/MountLocation.svelte';
 
-  // Eine Zeile für Favoriten-Ordner (auch »/«) und SMB-Freigaben; Aktionen laufen am target.
-  // removeOnly: der Stern kann nur entfernen (Favoritenliste). disabled (SSH-Konfiguration unvollständig) sperrt nur Stern und Anker
-  // eines SSH-Ziels (configLocked); die Knöpfe bleiben bedienbar.
-  let {
-    target,
-    actions,
-    label = target.label,
-    disabled = false,
-    removeOnly = false,
-    mono = false
-  } = $props();
+  // Eine Zeile für Favoriten-Ordner, eingehängte Ordner und SMB-Freigaben; Aktionen laufen am target.
+  // Statuspunkt, Name (mit onSelect ein Knopf zur Detailansicht), Kennzeichen »beim Login«, Merken, die festen
+  // Aktionsplätze und Ein-/Aushängen als Symbolknopf. Login und »Ziel ändern« stehen in der Detailansicht und im
+  // Kontextmenü. disabled (SSH-Konfiguration unvollständig) sperrt nur das Merken eines SSH-Ziels (configLocked).
+  let { target, actions, label = target.label, disabled = false, mono = false, onSelect } = $props();
 
   const locked = $derived(configLocked(target, disabled));
+  const busy = $derived(actions.stateFor(target.alias).busy);
+  const toggle = $derived(target.toggle ? ACTIONS[target.toggle] : null);
 </script>
 
 <!-- Tastatur-Alternative: die Knöpfe der Zeile; das Menü ist eine Mausabkürzung -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <li class="row" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
-  {#if target.canFavorite}
-    <FavoriteToggle
-      on={target.favorite}
-      {label}
-      disabled={locked}
-      {removeOnly}
-      onToggle={() => actions.runAt(target, ...markAction(target, starLevel(target)))}
-    />
-  {/if}
-  {#if target.canPin}
-    <PinToggle on={target.pinned} {label} disabled={locked} onToggle={() => actions.runAt(target, ...markAction(target, pinLevel(target)))} />
-  {/if}
-  <PersistToggle
-    on={target.persistent}
-    {label}
-    disabled={locked}
-    onToggle={() => actions.runAt(target, ...persistAction(target))}
-  />
-  <StatusDot mounted={target.mounted} />
-  {#if mono}<code class="name">{label}</code>{:else}<span class="name">{label}</span>{/if}
-  <HostActions {target} {actions} detail={label} />
-  <MountLocation {target} />
+  <HostActions {target} {actions}>
+    <div class="line">
+      <StatusDot mounted={target.mounted} />
+      <span class="name">
+        {#if onSelect}
+          <button
+            type="button"
+            class="open"
+            class:mono
+            title={`${target.label} öffnen`}
+            onclick={() => onSelect({ alias: target.alias, path: target.path, server: target.server })}>{label}</button
+          >
+        {:else}
+          <span class:mono>{label}</span>
+        {/if}
+        {#if target.persistent}<PersistMark labeled />{/if}
+      </span>
+      <MarkButton {target} {actions} disabled={locked} size="sm" />
+      <div class="acts">
+        {#each openSlots(target) as slot (slot.key)}
+          <ActionButton
+            action={slot.key}
+            size="sm"
+            detail={label}
+            disabled={busy || slot.disabled}
+            onclick={() => actions.runAt(target, slot.key)}
+          />
+        {/each}
+        {#if toggle}
+          <Button
+            size="sm"
+            iconOnly
+            icon={toggle.icon}
+            label={`${label} ${toggle.label.toLowerCase()}`}
+            title={toggle.title}
+            disabled={busy}
+            onclick={() => actions.runAt(target, target.toggle)}
+          />
+        {/if}
+      </div>
+    </div>
+    {#if target.kind === KIND.SMB_SHARE && target.mountLocation}
+      <!-- Freigaben zeigen ihren Ort als Unterzeile (SSH-Ordner in ihrer Detailansicht). -->
+      <span class="location">Eingehängt unter <span class="mono">{target.mountLocation}</span></span>
+    {/if}
+  </HostActions>
 </li>
 
 <style>
   .row {
+    padding: 9px 14px;
+    border-top: 1px solid var(--linie);
+  }
+
+  .row:first-child {
+    border-top: 0;
+  }
+
+  .line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.25rem 0.4rem;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-  }
-
-  .row :global(.host-actions) {
-    margin-left: auto;
+    gap: 8px 12px;
   }
 
   .name {
-    flex: 1;
-    min-width: 8rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    flex: 1 1 8rem;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
 
-  .row :global(.mount-location) {
-    flex-basis: 100%;
-    padding-left: 2rem;
-    font-size: 0.8rem;
-    color: var(--muted);
+  .open {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .open:hover {
+    color: var(--akzenttext);
+    text-decoration: underline;
+  }
+
+  .open:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .location {
+    padding-left: 20px;
+    font-size: 12.5px;
+    color: var(--gedaempft);
     overflow-wrap: anywhere;
   }
 </style>

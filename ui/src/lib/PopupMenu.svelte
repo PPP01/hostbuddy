@@ -4,7 +4,20 @@
 
   // icon/on: Auslöser im Stil des Merken-Knopfes (Symbol, Akzentfläche bei `on`); `named`: der sichtbare Text ist
   // der Name (kein aria-label), `title` bleibt als Tooltip. `disabled` setzt aria-disabled, der Fokus bleibt.
-  let { items = [], label = '⋯', title = 'Menü', icon = '', on = false, filled = false, named = false, disabled = false } = $props();
+  // Nur mit `icon`: size 'sm' (28 px), `ghost` (ohne Rahmen, gedämpft), `iconOnly` (quadratisch, Name aus `title`).
+  let {
+    items = [],
+    label = '⋯',
+    title = 'Menü',
+    icon = '',
+    on = false,
+    filled = false,
+    named = false,
+    disabled = false,
+    size = 'md',
+    ghost = false,
+    iconOnly = false
+  } = $props();
 
   let open = $state(false);
   let root = $state();
@@ -47,6 +60,9 @@
     class="trigger"
     class:mark={icon}
     class:on
+    class:sm={size === 'sm'}
+    class:ghost
+    class:icon-only={iconOnly}
     aria-disabled={disabled ? 'true' : undefined}
     aria-haspopup="menu"
     aria-expanded={open}
@@ -55,10 +71,10 @@
     bind:this={trigger}
     onclick={() => !disabled && (open = !open)}
   >
-    {#if icon}<Icon name={icon} size={16} {filled} />{/if}{label}
+    {#if icon}<Icon name={icon} size={size === 'sm' ? 14 : 16} {filled} />{/if}{#if !iconOnly}{label}{/if}
   </button>
   {#if open}
-    <div class="menu-pos" class:left={icon}>
+    <div class="menu-pos" class:left={icon && !iconOnly}>
       <MenuList {items} onPick={pick} onClose={closeAndFocus} />
     </div>
   {/if}
@@ -99,12 +115,33 @@
     color: var(--akzenttext);
   }
 
+  .trigger.mark.sm {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12.5px;
+    min-width: 92px;
+  }
+
+  .trigger.mark.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--gedaempft);
+  }
+
+  .trigger.mark.icon-only {
+    justify-content: center;
+    width: 32px;
+    min-width: 0;
+    padding: 0;
+  }
+
   .trigger[aria-disabled='true'] {
     opacity: 0.45;
     cursor: not-allowed;
   }
 
-  /* Merken-Auswahl: linksbündig unter dem Knopf, breit genug für die Zusatzzeile */
+  /* Merken-Auswahl: linksbündig unter dem Knopf, breit genug für die Zusatzzeile. Symbolknöpfe (»⋯« rechts im
+     Kopf) bleiben rechtsbündig, damit das Menü nicht über den Rand läuft. */
   .menu-pos.left {
     right: auto;
     left: 0;
