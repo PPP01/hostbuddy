@@ -18,14 +18,15 @@
   const locked = $derived(configLocked(target, disabled));
   const mode = $derived(markState(target).mode);
   const mono = $derived(target.kind === KIND.SSH_FOLDER);
-  const title = $derived(mono ? target.subPath : target.label);
+  // Freigabe: nur der Name (subPath »/Musik«); der Server steht in der Unterzeile.
+  const title = $derived(mono ? target.subPath : target.kind === KIND.SMB_SHARE ? target.subPath.replace(/^\//, '') : target.label);
   const manage = $derived(actions.manageMenuFor(target, extra));
   const manageNames = $derived(manage.map((item) => item.label.replace(/ …$/, '')).join(', '));
 </script>
 
 <div class="detail-head">
   {#if back}
-    <button type="button" class="back" onclick={() => onBack?.()}><Icon name="back" size={16} />{back}</button>
+    <button type="button" class="back" aria-label={`Zum Server ${back}`} onclick={() => onBack?.()}><Icon name="back" size={16} />{back}</button>
   {/if}
   <div class="row">
     <div class="titles">

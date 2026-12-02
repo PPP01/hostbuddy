@@ -12,6 +12,8 @@
 
   const locked = $derived(configLocked(target, disabled));
   const busy = $derived(actions.stateFor(target.alias).busy);
+  // Ordner »/« meint den ganzen Host.
+  const wholeHost = $derived(target.kind === KIND.SSH || (target.kind === KIND.SSH_FOLDER && target.path === '/'));
   const ownTarget = $derived(canSetTarget(target));
   const info = $derived(ownTarget ? actions.mountTargetOf(target) : null);
   const path = $derived(info?.target ?? defaultMountPath(target, actions.mountBase()));
@@ -25,7 +27,7 @@
     {#if target.mounted}
       Eingehängt unter <span class="mono">{target.mountLocation}</span>
     {:else}
-      {target.kind === KIND.SSH ? 'Ganzer Host nicht eingehängt' : 'Nicht eingehängt'}
+      {wholeHost ? 'Ganzer Host nicht eingehängt' : 'Nicht eingehängt'}
       {#if ownTarget}· <span class="muted">Ziel</span> <span class="mono">{path}</span>{/if}
     {/if}
     {#if info?.shared}<span class="muted">· für andere freigegeben</span>{/if}

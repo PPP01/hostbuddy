@@ -1,14 +1,18 @@
 <script>
   import { onMount } from 'svelte';
-  import { configLocked, markAction, starLevel, pinLevel } from './viewModel.js';
+  import { configLocked, markState } from './viewModel.js';
   import { mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
-  import ActionBar from './parts/ActionBar.svelte';
-  import FavoriteToggle from './parts/FavoriteToggle.svelte';
-  import PinToggle from './parts/PinToggle.svelte';
+  import ActionButton from './ActionButton.svelte';
+  import Button from './parts/Button.svelte';
+  import Icon from './parts/Icon.svelte';
+  import PopupMenu from './PopupMenu.svelte';
+  import MarkButton from './parts/MarkButton.svelte';
   import StatusDot from './parts/StatusDot.svelte';
 
-  let { host, api, actions, disabled = false, startOpen = false } = $props();
+  // root: Ordner, dessen Unterordner der Baum zeigt (Standard: ganzer Host). startOpen: sofort geladen und ohne
+  // Aufklapp-Knopf (Detailansicht eines Ordners); sonst klappt »Ordner durchsuchen« den Baum erst auf Klick auf.
+  let { host, api, actions, disabled = false, startOpen = false, root = '/' } = $props();
 
   // Je Pfad: { open, loading, error, dirs, truncated, loaded }. Der Baum gehört zu einem Server
   // (der Elternteil setzt {#key host.alias}); Laden passiert erst auf Klick.
@@ -41,14 +45,14 @@
     }
   }
 
-  // Nur der Anfangszustand: bei startOpen sofort aufklappen und `/` laden.
+  // Nur der Anfangszustand: bei startOpen sofort aufklappen und `root` laden.
   onMount(() => {
     if (startOpen) toggleBrowser();
   });
 
   function toggleBrowser() {
     expanded = !expanded;
-    if (expanded && !nodes['/']) load('/');
+    if (expanded && !nodes[root]) load(root);
   }
 
   function toggleNode(path) {
@@ -74,7 +78,7 @@
     {:else if node.error}
       <div class="node-error" role="alert">
         <span>{node.error}</span>
-        <button type="button" class="btn-sm" onclick={() => load(path)}>↻ Erneut laden</button>
+        <Button size="sm" icon="reload" label="Erneut laden" onclick={() => load(path)} />
       </div>
     {:else}
       {#if node.dirs.length === 0}
@@ -83,45 +87,53 @@
       <ul>
         {#each node.dirs as dir (dir.path)}
           {@const folder = mountTarget(host, dir.path)}
+          {@const open = nodes[dir.path]?.open === true}
+          {@const mark = markState(folder).level}
+          {@const toggle = folder.toggle}
           <li>
             <!-- Tastatur-Alternative: der »⋯«-Knopf -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="row" oncontextmenu={(e) => menu(e, folder)}>
               <button
                 type="button"
-                class="arrow"
-                aria-expanded={nodes[dir.path]?.open === true}
-                aria-label={`${dir.name} ${nodes[dir.path]?.open ? 'einklappen' : 'aufklappen'}`}
+                class="name"
+                aria-expanded={open}
+                aria-label={`${dir.name} ${open ? 'einklappen' : 'aufklappen'}`}
                 onclick={() => toggleNode(dir.path)}
               >
-                {nodes[dir.path]?.open ? '▾' : '▸'}
+                <span class="arrow" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                <Icon name="folder" size={16} />
+                <span class="label">{dir.name}</span>
               </button>
-              {#if folder.mounted}<StatusDot mounted size="sm" />{/if}
-              <span class="name">{dir.name}</span>
-              <ActionBar
-                keys={[folder.toggle]}
-                busy={actions.stateFor(folder.alias).busy}
-                detail={dir.path}
-                onRun={(key) => actions.runAt(folder, key)}
-              />
-              {#if folder.canFavorite}
-                <FavoriteToggle on={folder.favorite} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...markAction(folder, starLevel(folder)))} />
+              <!-- Kennzeichen bleiben stehen; die Aktionen erscheinen beim Überfahren und bei Tastaturfokus. -->
+              <div class="hov">
+                <MarkButton target={folder} {actions} disabled={configLocked(folder, disabled)} size="sm" />
+                {#if toggle}
+                  <ActionButton
+                    action={toggle}
+                    size="sm"
+                    detail={dir.path}
+                    disabled={actions.stateFor(folder.alias).busy}
+                    onclick={() => actions.runAt(folder, toggle)}
+                  />
+                {/if}
+                <PopupMenu
+                  items={actions.menuFor(folder)}
+                  icon="more"
+                  iconOnly
+                  ghost
+                  size="sm"
+                  title={`Weitere Aktionen: ${dir.path}`}
+                />
+              </div>
+              {#if folder.mounted}<StatusDot mounted />{/if}
+              {#if mark === 1}
+                <span class="mark"><Icon name="pinned" size={16} filled label="Pinned" /></span>
+              {:else if mark === 2}
+                <span class="mark"><Icon name="favorite" size={16} filled label="Favorit" /></span>
               {/if}
-              {#if folder.canPin}
-                <PinToggle on={folder.pinned} label={dir.path} disabled={configLocked(folder, disabled)} onToggle={() => actions.runAt(folder, ...markAction(folder, pinLevel(folder)))} />
-              {/if}
-              <button
-                type="button"
-                class="more"
-                title="Weitere Aktionen"
-                aria-label={`Weitere Aktionen: ${dir.path}`}
-                aria-haspopup="menu"
-                onclick={(e) => menu(e, folder)}
-              >
-                ⋯
-              </button>
             </div>
-            {#if nodes[dir.path]?.open}
+            {#if open}
               <div class="children">{@render level(dir.path)}</div>
             {/if}
           </li>
@@ -135,11 +147,13 @@
 {/snippet}
 
 <div class="browser">
-  <button type="button" class="btn-sm toggle" aria-expanded={expanded} onclick={toggleBrowser}>
-    {expanded ? '▾' : '▸'} Ordner durchsuchen
-  </button>
+  {#if !startOpen}
+    <button type="button" class="btn-sm toggle" aria-expanded={expanded} onclick={toggleBrowser}>
+      {expanded ? '▾' : '▸'} Ordner durchsuchen
+    </button>
+  {/if}
   {#if expanded}
-    <div class="tree">{@render level('/')}</div>
+    <div class="card" aria-label="Unterordner">{@render level(root)}</div>
   {/if}
 </div>
 
@@ -147,11 +161,17 @@
   .browser {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: 10px;
   }
 
   .toggle {
     align-self: flex-start;
+  }
+
+  .card {
+    background: var(--flaeche);
+    border: 1px solid var(--linie);
+    border-radius: 12px;
   }
 
   ul {
@@ -161,68 +181,99 @@
   }
 
   .children {
-    margin-left: 1.2rem;
+    padding-left: 18px;
   }
 
   .row {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.1rem 0.2rem;
-    border-radius: 4px;
+    gap: 10px;
+    min-height: 36px;
+    padding: 0 10px 0 14px;
+    border-top: 1px solid var(--linie);
   }
 
-  .row:hover {
-    background: var(--line);
+  .card > ul > li:first-child > .row {
+    border-top: 0;
+  }
+
+  .row:hover,
+  .row:focus-within {
+    background: var(--flaeche-2);
   }
 
   .name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     flex: 1;
     min-width: 0;
-    font-family: monospace;
+    min-height: 36px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .name:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  .name :global(.icon),
+  .arrow {
+    color: var(--gedaempft);
+  }
+
+  .arrow {
+    width: 10px;
+    font-size: 11px;
+  }
+
+  .label {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
     overflow-wrap: anywhere;
   }
 
-  .arrow,
-  .more {
-    padding: 0.1rem 0.4rem;
-    border: 0;
-    background: transparent;
-    color: var(--fg);
-    cursor: pointer;
-    font-size: 0.95rem;
-  }
-
-  .more {
+  .hov {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     opacity: 0;
   }
 
-  .more:disabled {
-    cursor: not-allowed;
-  }
-
-  .row:hover .more,
-  .row:focus-within .more,
-  .more:focus-visible {
+  .row:hover .hov,
+  .row:focus-within .hov {
     opacity: 1;
   }
 
+  .mark {
+    display: inline-flex;
+    color: var(--akzenttext);
+  }
+
   .status {
-    margin: 0.2rem 0;
-    color: var(--muted);
-    font-size: 0.85rem;
+    margin: 0;
+    padding: 9px 14px;
+    color: var(--gedaempft);
+    font-size: 12.5px;
   }
 
   .node-error {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    margin: 0.2rem 0;
-    padding: 0.4rem 0.6rem;
-    border-radius: 4px;
-    background: var(--err-bg);
-    color: var(--err-fg);
-    font-size: 0.85rem;
+    gap: 8px;
+    margin: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--fehlerflaeche);
+    color: var(--fehler);
+    font-size: 12.5px;
   }
 </style>

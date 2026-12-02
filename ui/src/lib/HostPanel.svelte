@@ -31,7 +31,14 @@
   // Favoriten und eingehängte Ordner ohne Stern (#3): jeder Pfad in genau einer Karte.
   const sections = $derived(hostPanelSections(host));
   const headExtra = $derived(recentExtra?.(target) ?? []);
+  const isFolder = $derived(target.kind === KIND.SSH_FOLDER);
 </script>
+
+{#snippet partOf()}
+  <!-- Unterzeile eines eingehängten Teils: Ordner mit Zugang des Hosts, Freigabe nur mit dem Server. -->
+  {isFolder ? 'Ordner' : 'Freigabe'} auf <strong>{target.parent?.label}</strong>
+  {#if isFolder}· <span class="mono">{target.endpoint}</span>{/if}
+{/snippet}
 
 {#if target.kind === KIND.SMB_SERVER}
   {#key host.alias}
@@ -58,6 +65,7 @@
         {actions}
         {disabled}
         extra={headExtra}
+        subtitle={target.parent ? partOf : undefined}
         back={target.parent?.label ?? ''}
         onBack={() => onSelect?.({ alias: target.parent.alias, server: target.server })}
       />
@@ -85,6 +93,13 @@
         <h2 id="host-folders">Ordner</h2>
         {#key host.alias}
           <FolderBrowser {host} {api} {actions} {disabled} />
+        {/key}
+      </section>
+    {:else if isFolder}
+      <section aria-labelledby="folder-subs">
+        <h2 id="folder-subs">Unterordner</h2>
+        {#key target.key}
+          <FolderBrowser {host} {api} {actions} {disabled} root={target.path} startOpen />
         {/key}
       </section>
     {/if}
@@ -115,6 +130,16 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--gedaempft);
+  }
+
+  strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
   }
 
   .badge {

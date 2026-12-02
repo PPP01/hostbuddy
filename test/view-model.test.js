@@ -44,7 +44,6 @@ import {
   markState,
   markAction,
   MARK_LEVELS,
-  starLevel,
   pinLevel,
   smbShareHost,
   resolveEntries,
@@ -799,10 +798,8 @@ describe('markState und markAction', () => {
     assert.deepEqual(MARK_LEVELS.map((l) => [l.level, l.label, l.icon]), [[0, 'Nicht gemerkt', null], [2, 'Favorit', 'favorite'], [1, 'Pinned', 'pinned']]);
   });
 
-  it('starLevel und pinLevel: Zielstufen der alten Stern- und Pin-Knöpfe', () => {
+  it('pinLevel: Zielstufen des alten Pin-Knopfs', () => {
     const t = (favorite, pinned) => ({ favorite, pinned });
-    assert.equal(starLevel(t(false, false)), 2);
-    assert.equal(starLevel(t(true, true)), 0);
     assert.equal(pinLevel(t(true, false)), 1);
     assert.equal(pinLevel(t(true, true)), 2);
     assert.equal(pinLevel(t(false, true)), 0);
