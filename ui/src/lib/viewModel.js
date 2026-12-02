@@ -4,7 +4,7 @@ import { KIND, SMB_SERVER_PREFIX, aliasKey, endpointLabel, isFavoritePath, kindO
 
 export { aliasKey, endpointLabel, isFavoritePath };
 
-export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 };
+export const DEFAULT_SETTINGS = { theme: 'system', codeOpen: 'replace', recentLimit: 10 };
 
 export const RECENT_LIMITS = [5, 10, 15, 20];
 

@@ -118,8 +118,8 @@ describe('viewModel', () => {
     assert.equal(ACTIONS.password.label, 'Passwort…');
   });
 
-  it('DEFAULT_SETTINGS hat genau die fünf Schlüssel', () => {
-    assert.deepEqual(DEFAULT_SETTINGS, { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 });
+  it('DEFAULT_SETTINGS hat genau die drei Schlüssel', () => {
+    assert.deepEqual(DEFAULT_SETTINGS, { theme: 'system', codeOpen: 'replace', recentLimit: 10 });
     assert.deepEqual(RECENT_LIMITS, [5, 10, 15, 20]);
   });
 

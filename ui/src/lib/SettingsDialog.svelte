@@ -44,41 +44,24 @@
     runMove(() => api.setMountBase(baseValue.trim()));
   }
 
-  const GROUPS = [
-    {
-      key: 'view',
-      legend: 'Ansicht',
-      options: [
-        { value: 'columns', label: 'Zwei Spalten' },
-        { value: 'list', label: 'Liste' }
-      ]
-    },
-    {
-      key: 'buttons',
-      legend: 'Button-Darstellung',
-      options: [
-        { value: 'both', label: 'Symbol + Text' },
-        { value: 'icon', label: 'Nur Symbol' },
-        { value: 'text', label: 'Nur Text' }
-      ]
-    },
+  // Farbschema und Verlauf als Segment-Schalter, »In VS Code öffnen« als Auswahlliste.
+  const SECTIONS = [
     {
       key: 'theme',
-      legend: 'Farbschema',
+      label: 'Farbschema',
+      kind: 'seg',
       options: [
-        { value: 'system', label: 'Wie das System' },
+        { value: 'system', label: 'System' },
         { value: 'light', label: 'Hell' },
         { value: 'dark', label: 'Dunkel' }
       ]
     },
-    {
-      key: 'codeOpen',
-      legend: 'Standard beim Öffnen in VS Code',
-      options: CODE_MODES
-    },
+    { key: 'codeOpen', label: 'In VS Code öffnen', hint: 'Was »Code« standardmäßig macht', kind: 'radios', options: CODE_MODES },
     {
       key: 'recentLimit',
-      legend: 'Einträge unter ›Zuletzt‹',
+      label: 'Verlauf',
+      hint: 'Einträge unter »Zuletzt«',
+      kind: 'seg',
       options: RECENT_LIMITS.map((n) => ({ value: n, label: String(n) }))
     }
   ];
@@ -112,143 +95,244 @@
       busy = false;
     }
   }
+
+  // Segment-Schalter: Pfeiltasten wählen und verschieben den Fokus (Roving-Tabindex).
+  function onSegKey(e, g) {
+    const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    if (busy) return;
+    const i = g.options.findIndex((o) => o.value === shown[g.key]);
+    const next = g.options[(i + dir + g.options.length) % g.options.length];
+    const buttons = [...e.currentTarget.querySelectorAll('[role=radio]')];
+    change(g.key, next.value);
+    buttons[g.options.indexOf(next)]?.focus();
+  }
 </script>
 
-<Dialog {open} title="Einstellungen" {onClose} busy={moving}>
-  {#each GROUPS as g (g.key)}
-    <fieldset aria-busy={busy} class:busy>
-      <legend>{g.legend}</legend>
-      {#each g.options as o (o.value)}
-        <label class="option">
-          <input
-            type="radio"
-            name={g.key}
-            value={o.value}
-            checked={shown[g.key] === o.value}
-            onclick={(e) => busy && e.preventDefault()}
-            onchange={(e) => {
-              if (busy) e.currentTarget.checked = shown[g.key] === o.value;
-              else change(g.key, o.value);
-            }}
-          />
-          <span>{o.label}</span>
-        </label>
-      {/each}
-    </fieldset>
+<Dialog {open} title="Einstellungen" {onClose} busy={moving} width={620} initialFocus='.seg [role="radio"][aria-checked="true"]'>
+  {#each SECTIONS as g (g.key)}
+    <div class="sec">
+      <div class="lbl">
+        {g.label}
+        {#if g.hint}<div class="hint">{g.hint}</div>{/if}
+      </div>
+      {#if g.kind === 'seg'}
+        <div>
+          <div class="seg" class:busy role="radiogroup" aria-label={g.label} aria-busy={busy} tabindex="-1" onkeydown={(e) => onSegKey(e, g)}>
+            {#each g.options as o (o.value)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={shown[g.key] === o.value}
+                tabindex={shown[g.key] === o.value ? 0 : -1}
+                class:on={shown[g.key] === o.value}
+                onclick={() => change(g.key, o.value)}>{o.label}</button
+              >
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <div class="radios" class:busy role="radiogroup" aria-label={g.label} aria-busy={busy}>
+          {#each g.options as o (o.value)}
+            <label>
+              <input
+                type="radio"
+                name={g.key}
+                value={o.value}
+                checked={shown[g.key] === o.value}
+                onclick={(e) => busy && e.preventDefault()}
+                onchange={(e) => {
+                  if (busy) e.currentTarget.checked = shown[g.key] === o.value;
+                  else change(g.key, o.value);
+                }}
+              />
+              {o.label}
+            </label>
+          {/each}
+        </div>
+      {/if}
+    </div>
   {/each}
 
-  <fieldset class="base" aria-busy={moving}>
-    <legend>Basisverzeichnis für Mounts</legend>
-    <form class="base-form" onsubmit={submitBase}>
-      <input
-        type="text"
-        bind:value={baseValue}
-        aria-label="Basisverzeichnis für Mounts"
-        spellcheck="false"
-        autocomplete="off"
-        disabled={moving}
-      />
-      <button type="submit" disabled={moving}>Übernehmen</button>
-    </form>
-    {#if moving}
-      <p class="status" role="status">Ziehe um …</p>
-    {/if}
-    {#if baseError}
-      <p class="error" role="alert">{baseError}</p>
-    {/if}
-    {#if results.length > 0}
-      <ul class="results">
-        {#each results as r (r.key + (r.from ?? ''))}
-          <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
-        {/each}
-      </ul>
-    {/if}
-    {#if migration?.from?.length}
-      <p class="pending">Noch nicht umgezogen: Mounts in {migration.from.join(', ')}</p>
-      <button type="button" disabled={moving} onclick={() => runMove(() => api.retryMountBase())}>Erneut versuchen</button>
-    {/if}
-  </fieldset>
+  <div class="sec">
+    <div class="lbl">
+      Basisverzeichnis
+      <div class="hint">Hier entstehen die Mountpunkte</div>
+    </div>
+    <div class="base" aria-busy={moving}>
+      <form class="field" onsubmit={submitBase}>
+        <input
+          type="text"
+          bind:value={baseValue}
+          aria-label="Basisverzeichnis für Mounts"
+          spellcheck="false"
+          autocomplete="off"
+          disabled={moving}
+        />
+        <Button type="submit" label="Umziehen …" disabled={moving} />
+      </form>
+      <p class="note">Eingehängtes wird beim Umziehen aus- und am neuen Ort wieder eingehängt. Du bestätigst vorher.</p>
+      {#if moving}
+        <p class="status" role="status">Ziehe um …</p>
+      {/if}
+      {#if baseError}
+        <p class="error" role="alert">{baseError}</p>
+      {/if}
+      {#if results.length > 0}
+        <ul class="results">
+          {#each results as r (r.key + (r.from ?? ''))}
+            <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
+          {/each}
+        </ul>
+      {/if}
+      {#if migration?.from?.length}
+        <p class="pending">Noch nicht umgezogen: Mounts in {migration.from.join(', ')}</p>
+        <div>
+          <Button icon="reload" label="Erneut versuchen" disabled={moving} onclick={() => runMove(() => api.retryMountBase())} />
+        </div>
+      {/if}
+    </div>
+  </div>
 
   {#if error}
     <p class="error" role="alert">{error}</p>
   {/if}
 
   {#snippet footer()}
+    <span class="foot-note">Änderungen gelten sofort.</span>
     <Button variant="primary" label="Fertig" onclick={onClose} />
   {/snippet}
 </Dialog>
 
 <style>
-  fieldset {
-    margin: 0 0 0.9rem;
-    padding: 0;
-    border: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem 1.1rem;
+  .sec {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 18px;
+    padding: 16px 0;
+    border-top: 1px solid var(--linie);
   }
 
-  legend {
-    padding: 0;
-    margin-bottom: 0.35rem;
-    font-size: 0.85rem;
-    color: var(--muted);
+  .sec:first-child {
+    border-top: 0;
+    padding-top: 0;
   }
 
-  .option {
-    display: flex;
+  .lbl {
+    font-weight: 600;
+    font-size: 13.5px;
+  }
+
+  .hint {
+    margin-top: 2px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--gedaempft);
+  }
+
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 8px;
+    background: var(--chip);
+  }
+
+  .seg button {
+    display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 6px;
+    height: 30px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--gedaempft);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
     cursor: pointer;
   }
 
-  fieldset.busy .option {
+  .seg button.on {
+    background: var(--flaeche-2);
+    color: var(--text);
+    box-shadow: 0 1px 2px var(--shadow);
+  }
+
+  .seg button:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 1px;
+  }
+
+  .seg.busy button,
+  .radios.busy label {
     opacity: 0.6;
     cursor: progress;
   }
 
-  fieldset.base {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-  }
-
-  .base-form {
+  .radios {
     display: flex;
-    gap: 0.5rem;
+    flex-direction: column;
+    gap: 8px;
   }
 
-  .base-form input {
+  .radios label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-size: 13.5px;
+    cursor: pointer;
+  }
+
+  .radios input {
+    accent-color: var(--akzent);
+    margin: 0;
+  }
+
+  .base {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .field {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .field input {
     flex: 1;
     min-width: 0;
-    padding: 0.35rem 0.5rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--linie);
+    border-radius: 8px;
     background: var(--bg);
-    color: var(--fg);
-    font-family: monospace;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 13px;
   }
 
-  .base button {
-    padding: 0.35rem 0.7rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-    align-self: flex-start;
+  .field input:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 1px;
   }
 
-  .base button:disabled {
-    cursor: progress;
-    opacity: 0.6;
-  }
-
+  .note,
   .status,
-  .pending {
+  .pending,
+  .foot-note {
     margin: 0;
-    font-size: 0.85rem;
-    color: var(--muted);
+    font-size: 12.5px;
+    color: var(--gedaempft);
+  }
+
+  .foot-note {
+    flex: 1;
   }
 
   .results {
@@ -262,20 +346,11 @@
   }
 
   .error {
-    margin: 0 0 0.75rem;
+    margin: 0;
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
     background: var(--err-bg);
     color: var(--err-fg);
     font-size: 0.85rem;
-  }
-
-  button {
-    padding: 0.4rem 0.8rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
   }
 </style>
