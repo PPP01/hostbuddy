@@ -1,0 +1,3 @@
+# HostDock
+
+@.claude/lessons.md
