@@ -1,6 +1,8 @@
 <script>
   import { untrack } from 'svelte';
   import { KIND } from './mountTarget.js';
+  import Dialog from './parts/Dialog.svelte';
+  import Button from './parts/Button.svelte';
 
   // Eigenes Mount-Ziel (#9) setzen oder auf den Standard zurückstellen.
   // request: { entry, label, current: { target, shared } | null, kind, mounted } oder null (geschlossen).
@@ -11,12 +13,10 @@
   let shared = $state(false);
   let error = $state('');
   let busy = $state(false);
-  let dialogEl = $state();
-  let inputEl = $state();
 
   const isSsh = $derived(request?.kind === KIND.SSH || request?.kind === KIND.SSH_FOLDER);
 
-  // Beim Öffnen vorbelegen; Fokus-Rückgabe an den Auslöser beim Schließen.
+  // Beim Öffnen vorbelegen.
   $effect(() => {
     if (!request) return;
     untrack(() => {
@@ -25,14 +25,6 @@
       error = '';
       busy = false;
     });
-    const previous = untrack(() => document.activeElement);
-    return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    };
-  });
-
-  $effect(() => {
-    if (request && inputEl) inputEl.focus();
   });
 
   async function save(target, withShared) {
@@ -52,109 +44,38 @@
     e.preventDefault();
     save(value.trim() === '' ? null : value.trim(), isSsh && shared);
   }
-
-  // Fokusfalle über alle bedienbaren Elemente des Dialogs.
-  function onDialogKeydown(e) {
-    if (e.key !== 'Tab') return;
-    const items = [...dialogEl.querySelectorAll('input, button:not(:disabled)')];
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-
-  // Escape gehört allein diesem Dialog.
-  function onKeydown(e) {
-    if (!request || e.key !== 'Escape') return;
-    e.stopPropagation();
-    e.preventDefault();
-    onDone(false);
-  }
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} />
+<Dialog open={request !== null} title={request ? `Ziel für ${request.label}` : ''} onClose={() => onDone(false)} onsubmit={onSubmit} width={480}>
+  {#if request}
+    <label class="field">
+      <span>Pfad im Home-Verzeichnis (leer = Standard)</span>
+      <input type="text" bind:value placeholder="~/projekte/…" spellcheck="false" autocomplete="off" />
+    </label>
+    {#if isSsh}
+      <label class="check">
+        <input type="checkbox" bind:checked={shared} />
+        <span>Auch für andere Benutzer und Container freigeben</span>
+      </label>
+      <p class="hint">
+        Nötig, wenn Container oder Dienste unter einem anderen Benutzer zugreifen (z. B. Podman mit <code>--user</code>
+        oder <code>--userns=keep-id</code>). Jeder Prozess auf diesem Rechner erhält dann die Rechte des SSH-Benutzers.
+      </p>
+    {/if}
+    {#if error}
+      <p class="error" role="alert">{error}</p>
+    {/if}
+  {/if}
 
-{#if request}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onDone(false)}>
-    <div
-      class="dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="mount-target-title"
-      tabindex="-1"
-      bind:this={dialogEl}
-      onkeydown={onDialogKeydown}
-    >
-      <h2 id="mount-target-title">Ziel für {request.label}</h2>
-      <form onsubmit={onSubmit}>
-        <label class="field">
-          <span>Pfad im Home-Verzeichnis (leer = Standard)</span>
-          <input type="text" bind:value bind:this={inputEl} placeholder="~/projekte/…" spellcheck="false" autocomplete="off" />
-        </label>
-        {#if isSsh}
-          <label class="check">
-            <input type="checkbox" bind:checked={shared} />
-            <span>Auch für andere Benutzer und Container freigeben</span>
-          </label>
-          <p class="hint">
-            Nötig, wenn Container oder Dienste unter einem anderen Benutzer zugreifen (z. B. Podman mit <code>--user</code>
-            oder <code>--userns=keep-id</code>). Jeder Prozess auf diesem Rechner erhält dann die Rechte des SSH-Benutzers.
-          </p>
-        {/if}
-        {#if error}
-          <p class="error" role="alert">{error}</p>
-        {/if}
-        <div class="buttons">
-          <button type="submit" class="primary" disabled={busy}>Speichern</button>
-          <button type="button" disabled={busy || !request.current} onclick={() => save(null, false)}>Standard verwenden</button>
-          <button type="button" onclick={() => onDone(false)}>Abbrechen</button>
-        </div>
-      </form>
-    </div>
-  </div>
-{/if}
+  {#snippet footer()}
+    <Button label="Standard verwenden" disabled={busy || !request?.current} onclick={() => save(null, false)} />
+    <span class="spacer"></span>
+    <Button label="Abbrechen" onclick={() => onDone(false)} />
+    <Button type="submit" variant="primary" label="Speichern" disabled={busy} />
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--backdrop);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    z-index: 30;
-  }
-
-  .dialog {
-    outline: none;
-    width: 100%;
-    max-width: 480px;
-    background: var(--card);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 1.25rem;
-    box-shadow: 0 10px 30px var(--shadow);
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.1rem;
-    overflow-wrap: anywhere;
-  }
-
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
   .field {
     display: flex;
     flex-direction: column;
@@ -192,34 +113,7 @@
     border-radius: 4px;
   }
 
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  button {
-    padding: 0.5rem 0.8rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-  }
-
-  button:disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-  }
-
-  button.primary {
-    font-weight: 600;
-    border-color: var(--fg);
-  }
-
-  input:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
+  .spacer {
+    flex: 1;
   }
 </style>

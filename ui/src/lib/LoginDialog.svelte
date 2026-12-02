@@ -1,5 +1,7 @@
 <script>
   import { tick } from 'svelte';
+  import Dialog from './parts/Dialog.svelte';
+  import Button from './parts/Button.svelte';
 
   // request = { kind: 'smb'|'ssh', mode: 'auth'|'store', host|alias, share?,
   //             user, domain, hasPassword, error, persistent? } oder null (geschlossen).
@@ -88,117 +90,81 @@
         : `Anmeldung bei ${displayHost}`
       : ''
   );
-  const titleId = 'login-dialog-title';
 </script>
 
-{#if request}
-  <div class="backdrop" role="presentation">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <h2 id={titleId}>{dialogTitle}</h2>
-      {#if request.share}
-        <p class="hint">Freigabe »{request.share}«</p>
+<Dialog open={request !== null} title={dialogTitle} onClose={cancel} onsubmit={handleSubmit} initialFocus="input[type='password']">
+  {#if request}
+    {#if request.share}
+      <p class="hint">Freigabe »{request.share}«</p>
+    {/if}
+    {#if isStore && request.hasPassword}
+      <p class="hint saved">Ein Passwort ist gespeichert.</p>
+    {/if}
+    {#if !isSsh}
+      <label>
+        <span>Benutzer{userRequired ? ' *' : ''}</span>
+        <input
+          type="text"
+          bind:value={user}
+          disabled={submitting}
+          autocomplete="off"
+          required={userRequired}
+        />
+      </label>
+
+      <label>
+        <span>Domain</span>
+        <input type="text" bind:value={domain} disabled={submitting} autocomplete="off" placeholder="optional" />
+      </label>
+    {/if}
+
+    <label>
+      <span>Passwort{isStore ? ' *' : ''}</span>
+      <input
+        type="password"
+        bind:this={passwordInput}
+        bind:value={password}
+        disabled={submitting}
+        autocomplete="off"
+        required={isStore}
+      />
+    </label>
+
+    {#if !isStore}
+      <label class="checkbox">
+        <input
+          type="checkbox"
+          checked={forceSave || savePassword}
+          onchange={(e) => (savePassword = e.currentTarget.checked)}
+          disabled={submitting || forceSave}
+        />
+        Im Schlüsselbund speichern
+      </label>
+      {#if forceSave}
+        <p class="hint">Für dauerhafte Mounts nötig</p>
       {/if}
+    {/if}
+
+    {#if shownError}
+      <p class="error" role="alert">{shownError}</p>
+    {/if}
+  {/if}
+
+  {#snippet footer()}
+    {#if request}
       {#if isStore && request.hasPassword}
-        <p class="hint saved">Ein Passwort ist gespeichert.</p>
+        <Button variant="danger" label="Entfernen" disabled={submitting} onclick={handleRemove} />
+        <span class="spacer"></span>
       {/if}
-      <form onsubmit={handleSubmit}>
-        {#if !isSsh}
-          <label>
-            <span>Benutzer{userRequired ? ' *' : ''}</span>
-            <input
-              type="text"
-              bind:value={user}
-              disabled={submitting}
-              autocomplete="off"
-              required={userRequired}
-            />
-          </label>
-
-          <label>
-            <span>Domain</span>
-            <input type="text" bind:value={domain} disabled={submitting} autocomplete="off" placeholder="optional" />
-          </label>
-        {/if}
-
-        <label>
-          <span>Passwort{isStore ? ' *' : ''}</span>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input
-            type="password"
-            bind:this={passwordInput}
-            bind:value={password}
-            disabled={submitting}
-            autocomplete="off"
-            autofocus
-            required={isStore}
-          />
-        </label>
-
-        {#if !isStore}
-          <label class="checkbox">
-            <input
-              type="checkbox"
-              checked={forceSave || savePassword}
-              onchange={(e) => (savePassword = e.currentTarget.checked)}
-              disabled={submitting || forceSave}
-            />
-            Im Schlüsselbund speichern
-          </label>
-          {#if forceSave}
-            <p class="hint">Für dauerhafte Mounts nötig</p>
-          {/if}
-        {/if}
-
-        {#if shownError}
-          <p class="error" role="alert">{shownError}</p>
-        {/if}
-
-        <div class="actions">
-          {#if isStore}
-            <button type="button" disabled={submitting} onclick={cancel}>Abbrechen</button>
-            {#if request.hasPassword}
-              <button type="button" class="danger" disabled={submitting} onclick={handleRemove}>Entfernen</button>
-            {/if}
-            <button type="submit" class="primary" disabled={submitting}>Speichern</button>
-          {:else}
-            <button type="button" disabled={submitting} onclick={cancel}>Abbrechen</button>
-            <button type="submit" class="primary" disabled={submitting}>Anmelden</button>
-          {/if}
-        </div>
-      </form>
-    </div>
-  </div>
-{/if}
+      <Button label="Abbrechen" disabled={submitting} onclick={cancel} />
+      <Button type="submit" variant="primary" label={isStore ? 'Speichern' : 'Anmelden'} disabled={submitting} />
+    {/if}
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--backdrop);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    z-index: 20;
-  }
-
-  .dialog {
-    width: 100%;
-    max-width: 420px;
-    background: var(--card);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 1.25rem;
-    box-shadow: 0 10px 30px var(--shadow);
-  }
-
-  h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.15rem;
-  }
-
   .hint {
-    margin: 0 0 0.75rem;
+    margin: 0;
     color: var(--muted);
     font-size: 0.9rem;
   }
@@ -207,18 +173,8 @@
     color: var(--ok);
   }
 
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.85rem;
-    color: var(--muted);
+  .spacer {
+    flex: 1;
   }
 
   label.checkbox {
@@ -232,7 +188,16 @@
     width: auto;
   }
 
-  input {
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  input,
+  select {
     padding: 0.4rem 0.5rem;
     border: 1px solid var(--btn-line);
     border-radius: 4px;
@@ -248,38 +213,5 @@
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
     font-size: 0.85rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
-
-  button {
-    padding: 0.4rem 0.8rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
-  }
-
-  button.danger {
-    background: var(--err-fg);
-    border-color: var(--err-fg);
-    color: var(--card);
   }
 </style>

@@ -1,5 +1,7 @@
 <script>
   import { portFromInput } from './viewModel.js';
+  import Dialog from './parts/Dialog.svelte';
+  import Button from './parts/Button.svelte';
 
   let {
     open = false,
@@ -29,6 +31,11 @@
     error = '';
   }
 
+  function cancel() {
+    reset();
+    onClose();
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     submitting = true;
@@ -55,101 +62,58 @@
   }
 </script>
 
-{#if open}
-  <div class="backdrop" role="presentation">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="new-srv-title">
-      <h2 id="new-srv-title">Neuer Server</h2>
-      <form onsubmit={handleSubmit}>
-        <label>
-          <span>Alias *</span>
-          <input type="text" bind:value={alias} required disabled={submitting} placeholder="z. B. docker3" />
-        </label>
+<Dialog {open} title="Neuer Server" onClose={cancel} onsubmit={handleSubmit}>
+  <label>
+    <span>Alias *</span>
+    <input type="text" bind:value={alias} required disabled={submitting} placeholder="z. B. docker3" />
+  </label>
 
-        <label>
-          <span>HostName / IP *</span>
-          <input type="text" bind:value={hostName} required disabled={submitting} placeholder="192.168.1.10" />
-        </label>
+  <label>
+    <span>HostName / IP *</span>
+    <input type="text" bind:value={hostName} required disabled={submitting} placeholder="192.168.1.10" />
+  </label>
 
-        <label>
-          <span>User</span>
-          <input type="text" bind:value={user} disabled={submitting} placeholder="optional" />
-        </label>
+  <label>
+    <span>User</span>
+    <input type="text" bind:value={user} disabled={submitting} placeholder="optional" />
+  </label>
 
-        <label>
-          <span>Port</span>
-          <input type="number" min="1" max="65535" bind:value={portInput} disabled={submitting} placeholder="22" />
-        </label>
+  <label>
+    <span>Port</span>
+    <input type="number" min="1" max="65535" bind:value={portInput} disabled={submitting} placeholder="22" />
+  </label>
 
-        <label>
-          <span>IdentityFile</span>
-          <select bind:value={identityFile} disabled={submitting}>
-            <option value="">Standard / ssh-agent</option>
-            {#each keys as k}
-              <option value={k}>{k}</option>
-            {/each}
-          </select>
-        </label>
+  <label>
+    <span>IdentityFile</span>
+    <select bind:value={identityFile} disabled={submitting}>
+      <option value="">Standard / ssh-agent</option>
+      {#each keys as k}
+        <option value={k}>{k}</option>
+      {/each}
+    </select>
+  </label>
 
-        <label>
-          <span>Gruppe</span>
-          <select bind:value={group} disabled={submitting}>
-            <option value="">Ohne Gruppe</option>
-            {#each groups as g}
-              <option value={g}>{g}</option>
-            {/each}
-          </select>
-        </label>
+  <label>
+    <span>Gruppe</span>
+    <select bind:value={group} disabled={submitting}>
+      <option value="">Ohne Gruppe</option>
+      {#each groups as g}
+        <option value={g}>{g}</option>
+      {/each}
+    </select>
+  </label>
 
-        {#if error}
-          <p class="error">{error}</p>
-        {/if}
+  {#if error}
+    <p class="error">{error}</p>
+  {/if}
 
-        <div class="actions">
-          <button type="button" disabled={submitting} onclick={() => { reset(); onClose(); }}>
-            Abbrechen
-          </button>
-          <button type="submit" class="primary" disabled={submitting}>
-            Anlegen
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-{/if}
+  {#snippet footer()}
+    <Button label="Abbrechen" disabled={submitting} onclick={cancel} />
+    <Button type="submit" variant="primary" label="Anlegen" disabled={submitting} />
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--backdrop);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    z-index: 20;
-  }
-
-  .dialog {
-    width: 100%;
-    max-width: 420px;
-    background: var(--card);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 1.25rem;
-    box-shadow: 0 10px 30px var(--shadow);
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.15rem;
-  }
-
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-  }
-
   label {
     display: flex;
     flex-direction: column;
@@ -175,27 +139,5 @@
     padding: 0.45rem 0.6rem;
     border-radius: 4px;
     font-size: 0.85rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
-
-  button {
-    padding: 0.4rem 0.8rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-  }
-
-  button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
   }
 </style>

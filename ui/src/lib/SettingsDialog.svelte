@@ -1,5 +1,7 @@
 <script>
   import { untrack } from 'svelte';
+  import Dialog from './parts/Dialog.svelte';
+  import Button from './parts/Button.svelte';
   import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS, mountResultText } from './viewModel.js';
 
   // mountBase: Basisverzeichnis (gespeicherte Form); migration: offener Umzug { from } oder null (#8).
@@ -84,16 +86,11 @@
   let shown = $state({ ...DEFAULT_SETTINGS });
   let busy = $state(false);
   let error = $state('');
-  let dialogEl = $state();
 
   // Ein Neuladen der Liste überschreibt die Anzeige erst nach der laufenden Anfrage.
   $effect(() => {
     const incoming = { ...settings };
     if (!busy) shown = incoming;
-  });
-
-  $effect(() => {
-    if (open) dialogEl?.focus();
   });
 
   // Beim Öffnen keinen alten Fehlertext zeigen.
@@ -115,122 +112,73 @@
       busy = false;
     }
   }
-
-  function onKeydown(e) {
-    if (open && e.key === 'Escape') onClose();
-  }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
-{#if open}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
-    <div
-      class="dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-title"
-      tabindex="-1"
-      bind:this={dialogEl}
-    >
-      <h2 id="settings-title">Einstellungen</h2>
-
-      {#each GROUPS as g (g.key)}
-        <fieldset aria-busy={busy} class:busy>
-          <legend>{g.legend}</legend>
-          {#each g.options as o (o.value)}
-            <label class="option">
-              <input
-                type="radio"
-                name={g.key}
-                value={o.value}
-                checked={shown[g.key] === o.value}
-                onclick={(e) => busy && e.preventDefault()}
-                onchange={(e) => {
-                  if (busy) e.currentTarget.checked = shown[g.key] === o.value;
-                  else change(g.key, o.value);
-                }}
-              />
-              <span>{o.label}</span>
-            </label>
-          {/each}
-        </fieldset>
-      {/each}
-
-      <fieldset class="base" aria-busy={moving}>
-        <legend>Basisverzeichnis für Mounts</legend>
-        <form class="base-form" onsubmit={submitBase}>
+<Dialog {open} title="Einstellungen" {onClose}>
+  {#each GROUPS as g (g.key)}
+    <fieldset aria-busy={busy} class:busy>
+      <legend>{g.legend}</legend>
+      {#each g.options as o (o.value)}
+        <label class="option">
           <input
-            type="text"
-            bind:value={baseValue}
-            aria-label="Basisverzeichnis für Mounts"
-            spellcheck="false"
-            autocomplete="off"
-            disabled={moving}
+            type="radio"
+            name={g.key}
+            value={o.value}
+            checked={shown[g.key] === o.value}
+            onclick={(e) => busy && e.preventDefault()}
+            onchange={(e) => {
+              if (busy) e.currentTarget.checked = shown[g.key] === o.value;
+              else change(g.key, o.value);
+            }}
           />
-          <button type="submit" disabled={moving}>Übernehmen</button>
-        </form>
-        {#if moving}
-          <p class="status" role="status">Ziehe um …</p>
-        {/if}
-        {#if baseError}
-          <p class="error" role="alert">{baseError}</p>
-        {/if}
-        {#if results.length > 0}
-          <ul class="results">
-            {#each results as r (r.key + (r.from ?? ''))}
-              <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if migration?.from?.length}
-          <p class="pending">Noch nicht umgezogen: Mounts in {migration.from.join(', ')}</p>
-          <button type="button" disabled={moving} onclick={() => runMove(() => api.retryMountBase())}>Erneut versuchen</button>
-        {/if}
-      </fieldset>
+          <span>{o.label}</span>
+        </label>
+      {/each}
+    </fieldset>
+  {/each}
 
-      {#if error}
-        <p class="error" role="alert">{error}</p>
-      {/if}
+  <fieldset class="base" aria-busy={moving}>
+    <legend>Basisverzeichnis für Mounts</legend>
+    <form class="base-form" onsubmit={submitBase}>
+      <input
+        type="text"
+        bind:value={baseValue}
+        aria-label="Basisverzeichnis für Mounts"
+        spellcheck="false"
+        autocomplete="off"
+        disabled={moving}
+      />
+      <button type="submit" disabled={moving}>Übernehmen</button>
+    </form>
+    {#if moving}
+      <p class="status" role="status">Ziehe um …</p>
+    {/if}
+    {#if baseError}
+      <p class="error" role="alert">{baseError}</p>
+    {/if}
+    {#if results.length > 0}
+      <ul class="results">
+        {#each results as r (r.key + (r.from ?? ''))}
+          <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
+        {/each}
+      </ul>
+    {/if}
+    {#if migration?.from?.length}
+      <p class="pending">Noch nicht umgezogen: Mounts in {migration.from.join(', ')}</p>
+      <button type="button" disabled={moving} onclick={() => runMove(() => api.retryMountBase())}>Erneut versuchen</button>
+    {/if}
+  </fieldset>
 
-      <div class="actions">
-        <button type="button" onclick={onClose}>Schließen</button>
-      </div>
-    </div>
-  </div>
-{/if}
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+
+  {#snippet footer()}
+    <Button variant="primary" label="Fertig" onclick={onClose} />
+  {/snippet}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--backdrop);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    z-index: 20;
-  }
-
-  .dialog {
-    width: 100%;
-    max-width: 420px;
-    max-height: calc(100vh - 2rem);
-    overflow-y: auto;
-    background: var(--card);
-    color: var(--fg);
-    border-radius: 8px;
-    padding: 1.25rem;
-    box-shadow: 0 10px 30px var(--shadow);
-    outline: none;
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.15rem;
-  }
-
   fieldset {
     margin: 0 0 0.9rem;
     padding: 0;
@@ -320,11 +268,6 @@
     background: var(--err-bg);
     color: var(--err-fg);
     font-size: 0.85rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
   }
 
   button {

@@ -3,18 +3,22 @@
 
   // Knopf nach Bausteine-Spec: 32 px (md) oder 28 px (sm), Radius 7 px. `iconOnly` ist quadratisch und
   // braucht `label` als Namen. `disabled` setzt nur aria-disabled, damit der Fokus bleibt, wenn eine Aktion startet.
-  let { variant = 'normal', size = 'md', icon = '', iconOnly = false, label, ariaLabel, disabled = false, title, onclick } = $props();
+  let { variant = 'normal', size = 'md', icon = '', iconOnly = false, label, ariaLabel, disabled = false, title, type = 'button', onclick } = $props();
 </script>
 
 <button
-  type="button"
+  {type}
   class="btn {variant}"
   class:sm={size === 'sm'}
   class:icon-only={iconOnly}
   {title}
   aria-label={ariaLabel ?? (iconOnly ? label : undefined)}
   aria-disabled={disabled ? 'true' : undefined}
-  onclick={(e) => !disabled && onclick?.(e)}
+  onclick={(e) => {
+    // aria-disabled sperrt weder Klick noch Absenden von selbst.
+    if (disabled) return e.preventDefault();
+    onclick?.(e);
+  }}
 >
   {#if icon}<Icon name={icon} size={size === 'sm' ? 14 : 16} />{/if}
   {#if !iconOnly}{label}{/if}
@@ -70,6 +74,11 @@
     background: transparent;
     border-color: var(--fehler);
     color: var(--fehler);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 2px;
   }
 
   button[aria-disabled='true'] {
