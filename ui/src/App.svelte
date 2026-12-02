@@ -162,10 +162,10 @@
   }
 
   // Freigaben laden; fehlen Zugangsdaten, erscheint der Anmeldedialog.
-  function onSmbLoad(server) {
+  function onSmbLoad(server, creds) {
     return guarded(`load:${server.host}`, async () => {
       try {
-        await api.smbShares(server.host);
+        await api.smbShares(server.host, creds);
         await refresh();
       } catch (err) {
         if (needsLogin(err)) {
@@ -205,10 +205,10 @@
     });
   }
 
-  // Neuer SMB-Server: Freigaben laden.
-  async function handleSmbServerCreated(host) {
+  // Neuer SMB-Server: Freigaben laden, mit dem eingegebenen Passwort (falls vorhanden).
+  async function handleSmbServerCreated(host, creds) {
     await refresh();
-    await onSmbLoad({ host });
+    await onSmbLoad({ host }, creds);
   }
 
   // Wirft bei falschen Zugangsdaten, damit der Dialog offen bleibt und die Meldung zeigt.

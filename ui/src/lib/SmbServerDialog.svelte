@@ -7,6 +7,9 @@
   let host = $state('');
   let user = $state('');
   let domain = $state('');
+  // Das Passwort lebt nur im Dialog: es wird beim Absenden und Schließen geleert.
+  let password = $state('');
+  let savePassword = $state(true);
   let submitting = $state(false);
   let error = $state('');
 
@@ -14,6 +17,8 @@
     host = '';
     user = '';
     domain = '';
+    password = '';
+    savePassword = true;
     error = '';
   }
 
@@ -22,11 +27,17 @@
     onClose();
   }
 
+  // Bei SMB ist der Benutzer Pflicht, sobald ein Passwort eingegeben ist (wie im LoginDialog).
+  const userRequired = $derived(password.length > 0);
+
   async function handleSubmit(e) {
     e.preventDefault();
     submitting = true;
     error = '';
     const name = host.trim();
+    // Ohne Passwort bleibt alles beim Alten (kein creds-Argument).
+    const creds = password ? { password, save: Boolean(savePassword) } : undefined;
+    password = '';
     try {
       await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim() });
     } catch (err) {
@@ -39,7 +50,7 @@
     // Dialog darf sich nicht vom Ende dieser Aktion entsperren lassen.
     reset();
     onClose();
-    await onCreated(name);
+    await (creds ? onCreated(name, creds) : onCreated(name));
   }
 </script>
 
@@ -50,13 +61,23 @@
   </label>
 
   <label>
-    <span>Benutzer</span>
-    <input type="text" bind:value={user} disabled={submitting} placeholder="optional" autocomplete="off" />
+    <span>Benutzer{userRequired ? ' *' : ''}</span>
+    <input type="text" bind:value={user} required={userRequired} disabled={submitting} placeholder="optional" autocomplete="off" />
   </label>
 
   <label>
     <span>Domain</span>
     <input type="text" bind:value={domain} disabled={submitting} placeholder="optional" autocomplete="off" />
+  </label>
+
+  <label>
+    <span>Passwort</span>
+    <input type="password" bind:value={password} disabled={submitting} placeholder="optional" autocomplete="off" />
+  </label>
+
+  <label class="checkbox">
+    <input type="checkbox" bind:checked={savePassword} disabled={submitting} />
+    Im Schlüsselbund speichern
   </label>
 
   {#if error}
@@ -85,6 +106,17 @@
     font-size: 0.9rem;
     background: var(--card);
     color: var(--fg);
+  }
+
+  label.checkbox {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--fg);
+  }
+
+  label.checkbox input {
+    width: auto;
   }
 
   .error {
