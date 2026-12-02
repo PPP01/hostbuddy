@@ -218,7 +218,7 @@
     border-top: 1px solid var(--linie);
   }
 
-    .crumbs + ul > li:first-child > .row {
+  .crumbs + ul > li:first-child > .row {
     border-top: 0;
   }
 
@@ -274,7 +274,7 @@
 
   .row:hover .hov,
   .row:focus-within .hov,
-  .row:has([aria-expanded='true']) .hov {
+  .row:has([aria-haspopup='menu'][aria-expanded='true']) .hov {
     opacity: 1;
   }
 
