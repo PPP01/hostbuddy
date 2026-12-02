@@ -227,8 +227,9 @@
     font-size: inherit;
   }
 
-  /* Ziehgriffe erscheinen wie die Schnellaktion erst beim Überfahren oder bei Fokus in der Zeile und während
-     eines Ziehvorgangs; ihr Platz bleibt reserviert (opacity), damit die Zeile nicht springt. Per Tab erreichbar. */
+  /* Ziehgriffe erscheinen erst beim Überfahren, bei Tastaturfokus in der Zeile (:focus-visible – ein Mausklick
+     lässt sie verborgen) und während eines Ziehvorgangs; ihr Platz bleibt reserviert (opacity), damit die Zeile
+     nicht springt. Per Tab erreichbar. */
   .grip {
     flex-shrink: 0;
     display: inline-flex;
@@ -245,7 +246,7 @@
   /* :global, weil der Griff als Snippet in der Zeilenkomponente landet; Svelte kann die Verschachtelung nicht
      erkennen und würde die Regel sonst still verwerfen. Gemeint ist nur der Griff dieser Zone. */
   .item:hover :global(.grip),
-  .item:focus-within :global(.grip),
+  .item:has(:global(:focus-visible)) :global(.grip),
   .zone.dragging :global(.grip) {
     opacity: 1;
   }

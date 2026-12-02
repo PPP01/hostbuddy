@@ -133,8 +133,8 @@
     color: var(--akzenttext);
   }
 
-  /* Die Schnellaktion liegt über den Kennzeichen und erscheint erst bei Überfahren, Fokus oder Auswahl; laufende
-     Aktionen lassen sie stehen. opacity statt visibility, damit sie per Tab erreichbar bleibt. */
+  /* Die Schnellaktion liegt über den Kennzeichen und erscheint erst bei Überfahren, Tastaturfokus (:focus-visible)
+     oder Auswahl; laufende Aktionen lassen sie stehen. opacity statt visibility, damit sie per Tab erreichbar bleibt. */
   .quick {
     position: absolute;
     right: 6px;
@@ -145,7 +145,7 @@
   }
 
   .item:hover .quick,
-  .item:focus-within .quick,
+  .item:has(:global(:focus-visible)) .quick,
   .item.selected .quick,
   .item.busy .quick {
     opacity: 1;

@@ -243,11 +243,12 @@
     outline-offset: -2px;
   }
 
-  /* Ziehbereich liegt über der Trennlinie der Seitenleiste (negativer Rand, nimmt keinen Platz weg); im
-     schmalen Fenster entfällt er. Die Linie wird beim Überfahren, Fokus und Ziehen zum Akzent. */
+  /* Ziehbereich liegt rechts neben der Trennlinie über dem Innenabstand des Inhalts (negativer Rand, nimmt
+     keinen Platz weg), damit die Scrollleiste der Seitenleiste frei bleibt; im schmalen Fenster entfällt er.
+     Die Linie sitzt genau auf der Trennlinie und wird beim Überfahren, Fokus und Ziehen zum Akzent. */
   .resizer {
     flex: 0 0 9px;
-    margin: 0 -4px 0 -5px;
+    margin: 0 -9px 0 0;
     z-index: 1;
     cursor: col-resize;
     position: relative;
@@ -259,7 +260,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 50%;
+    left: 0;
     width: 2px;
     transform: translateX(-50%);
     border-radius: 1px;
