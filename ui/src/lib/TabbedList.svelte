@@ -9,7 +9,9 @@
     matchesQuery,
     smbShareNames,
     favoriteItems,
-    reorderFavorites
+    reorderFavorites,
+    mutateAndRefresh,
+    recentMenuExtra
   } from './viewModel.js';
   import SortableLayout from './SortableLayout.svelte';
   import Button from './parts/Button.svelte';
@@ -126,16 +128,7 @@
   }
 
   // Erst neu laden, dann melden: ein gelungenes Neuladen leert die Fehlermeldung in App.
-  async function mutate(task, message) {
-    try {
-      await task();
-    } catch (err) {
-      await refreshQuietly();
-      onError(err?.message || message);
-      return;
-    }
-    await refreshQuietly();
-  }
+  const mutate = (task, message) => mutateAndRefresh(task, message, { onRefresh, onError });
 
   // Gesendet wird die Liste der gepinnten Einträge: ausgeblendete Einträge behalten ihre Position (gleiche Menge für den Server).
   function reorder(visibleEntries) {
@@ -145,12 +138,7 @@
     );
   }
 
-  const recentMenu = (entry) => [
-    {
-      label: 'Aus Verlauf entfernen',
-      onSelect: () => mutate(() => api.deleteRecent(entry), 'Der Eintrag konnte nicht entfernt werden.')
-    }
-  ];
+  const recentMenu = (entry) => recentMenuExtra(view.recent, entry, { api, onRefresh, onError });
 
   function clearRecent() {
     mutate(() => api.clearRecent(), 'Der Verlauf konnte nicht geleert werden.');

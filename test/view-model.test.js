@@ -59,6 +59,8 @@ import {
   overviewTiles,
   targetMenuItems,
   targetManageItems,
+  recentMenuExtra,
+  mutateAndRefresh,
   configLocked,
   persistAction,
   rowTarget,
@@ -1138,5 +1140,55 @@ describe('friendlyError', () => {
   }
   it('BUSY hat Vorrang vor dem Rohtext', () => {
     assert.equal(friendlyError({ text: 'Connection refused', code: 'BUSY' }).title, 'Ordner ist noch belegt');
+  });
+});
+
+describe('Verlauf im Detailkopf', () => {
+  const recent = [
+    { kind: 'ssh', alias: 'ha', at: 1 },
+    { kind: 'ssh', alias: 'ha', path: '/opt/fhem', at: 2 },
+    { kind: 'smb', host: 'nas.test', share: 'Musik', at: 3 }
+  ];
+  const deps = (log, { fail = false, refreshFails = false } = {}) => ({
+    api: {
+      deleteRecent: async (entry) => {
+        log.push(['delete', entry]);
+        if (fail) throw new Error('kaputt');
+      }
+    },
+    onRefresh: async () => {
+      log.push(['refresh']);
+      if (refreshFails) throw new Error('weg');
+    },
+    onError: (msg) => log.push(['error', msg])
+  });
+
+  it('recentMenuExtra: Eintrag nur, wenn das Ziel im Verlauf steht (Abgleich über entryKey)', () => {
+    const labels = (alias, path) => recentMenuExtra(recent, entryFromAlias(alias, path), deps([])).map((i) => i.label);
+    assert.deepEqual(labels('HA'), ['Aus Verlauf entfernen']);
+    assert.deepEqual(labels('ha', '/opt/fhem'), ['Aus Verlauf entfernen']);
+    assert.deepEqual(labels('nas.test/musik'), ['Aus Verlauf entfernen']);
+    assert.deepEqual(labels('ha', '/opt'), []);
+    assert.deepEqual(labels('web1'), []);
+    assert.deepEqual(recentMenuExtra(undefined, entryFromAlias('ha'), deps([])), []);
+  });
+
+  it('recentMenuExtra: Klick entfernt den Verlaufseintrag und lädt neu', async () => {
+    const log = [];
+    const [item] = recentMenuExtra(recent, entryFromAlias('ha', '/opt/fhem'), deps(log));
+    await item.onSelect();
+    assert.deepEqual(log, [['delete', recent[1]], ['refresh']]);
+  });
+
+  it('mutateAndRefresh: bei Fehler erst neu laden, dann melden; Neuladen-Fehler bleiben still', async () => {
+    const log = [];
+    const d = deps(log, { refreshFails: true });
+    await mutateAndRefresh(() => Promise.reject(new Error('')), 'Ersatztext', d);
+    await mutateAndRefresh(() => Promise.reject(new Error('Server sagt nein')), 'Ersatztext', d);
+    assert.deepEqual(log, [['refresh'], ['error', 'Ersatztext'], ['refresh'], ['error', 'Server sagt nein']]);
+    const failed = [];
+    const [item] = recentMenuExtra(recent, entryFromAlias('ha'), deps(failed, { fail: true }));
+    await item.onSelect();
+    assert.deepEqual(failed, [['delete', recent[0]], ['refresh'], ['error', 'kaputt']]);
   });
 });

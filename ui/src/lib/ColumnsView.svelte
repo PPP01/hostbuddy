@@ -1,5 +1,5 @@
 <script>
-  import { resolveEntries, resolveSelection, selectionMark, smbEntries } from './viewModel.js';
+  import { entryFromAlias, recentMenuExtra, resolveEntries, resolveSelection, selectionMark, smbEntries } from './viewModel.js';
   import { readSetting, writeSetting } from './settings.js';
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
@@ -29,6 +29,9 @@
   // Startschirm: gepinnte Einträge (Stufe 1) in der Reihenfolge des Reiters »Pinned« und der Verlauf.
   const pinnedRows = $derived(resolveEntries(view.favorites.filter((e) => e.level === 1), view.groups, smb));
   const recentRows = $derived(resolveEntries(view.recent, view.groups, smb));
+
+  // »⋯« der Detailansicht: »Aus Verlauf entfernen«, falls das Ziel im Verlauf steht.
+  const recentExtra = (target) => recentMenuExtra(view.recent, entryFromAlias(target.alias, target.path), { api, onRefresh, onError });
 
   // target: ein Ziel aus mountTarget oder { alias, path, server } (Server-Knopf der Detailansicht).
   function select(target) {
@@ -167,6 +170,7 @@
         host={picked.host}
         path={picked.path}
         onSelect={select}
+        {recentExtra}
         {disabled}
         {actions}
         {api}

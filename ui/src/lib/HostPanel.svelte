@@ -11,10 +11,12 @@
   import MountBar from './parts/MountBar.svelte';
 
   // path: Ordner eines SSH-Hosts (eigene Detailansicht); onSelect: Auswahl ändern (Rücksprung, Pfad einer Zeile).
+  // recentExtra(target): weitere Einträge für das »⋯« des Kopfs (»Aus Verlauf entfernen«, falls im Verlauf).
   let {
     host,
     path,
     onSelect,
+    recentExtra,
     disabled = false,
     actions,
     api,
@@ -28,6 +30,7 @@
   const target = $derived(mountTarget(host, path));
   // Favoriten und eingehängte Ordner ohne Stern (#3): jeder Pfad in genau einer Karte.
   const sections = $derived(hostPanelSections(host));
+  const headExtra = $derived(recentExtra?.(target) ?? []);
 </script>
 
 {#if target.kind === KIND.SMB_SERVER}
@@ -54,6 +57,7 @@
         {target}
         {actions}
         {disabled}
+        extra={headExtra}
         back={target.parent?.label ?? ''}
         onBack={() => onSelect?.({ alias: target.parent.alias, server: target.server })}
       />

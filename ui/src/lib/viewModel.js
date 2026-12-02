@@ -509,6 +509,37 @@ export function entryFromAlias(alias, path) {
   return path ? { kind: 'ssh', alias, path } : { kind: 'ssh', alias };
 }
 
+// Führt eine Zustandsänderung aus und lädt danach neu. Bei einem Fehler erst neu laden, dann melden: ein gelungenes
+// Neuladen leert die Fehlermeldung in App. Ein fehlgeschlagenes Neuladen meldet App selbst.
+export async function mutateAndRefresh(task, message, { onRefresh, onError }) {
+  let failure = null;
+  try {
+    await task();
+  } catch (err) {
+    failure = err?.message || message;
+  }
+  try {
+    await onRefresh();
+  } catch {
+    // siehe oben
+  }
+  if (failure !== null) onError(failure);
+}
+
+// »Aus Verlauf entfernen« für `entry`, falls er im Verlauf `recent` steht (Abgleich über entryKey), sonst [].
+// Gemeinsam für die Reiter-Zeile »Zuletzt« und das »⋯« der Detailansicht.
+export function recentMenuExtra(recent, entry, { api, onRefresh, onError }) {
+  const key = entryKey(entry);
+  const found = (recent ?? []).find((e) => entryKey(e) === key);
+  if (!found) return [];
+  return [
+    {
+      label: 'Aus Verlauf entfernen',
+      onSelect: () => mutateAndRefresh(() => api.deleteRecent(found), 'Der Eintrag konnte nicht entfernt werden.', { onRefresh, onError })
+    }
+  ];
+}
+
 // Ergänzt je SMB-Server `favorites` (Freigaben ab Stufe 1, alphabetisch), `pinnedShares` (Stufe 1) und
 // `persistentShares` (dauerhaft einzuhängende SMB-Einträge).
 export function withFavorites(smbServers, favorites, persistent = []) {
