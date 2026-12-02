@@ -472,6 +472,26 @@ describe('bin/hostdock baut eine veraltete Oberfläche neu (#12)', () => {
     }
   });
 
+  // Das Favicon (#13) liegt in ui/public und verweist auf desktop/hostdock.svg; find folgt dem Symlink nicht.
+  for (const rel of ['ui/public/favicon.svg', 'desktop/hostdock.svg']) {
+    it(`baut, wenn ${rel} neuer ist als der Build`, async () => {
+      const { home, cleanup } = makeTempHome();
+      try {
+        const { proj, start, readLog } = makeFakeProject(home);
+        fs.mkdirSync(path.dirname(path.join(proj, rel)), { recursive: true });
+        fs.writeFileSync(path.join(proj, rel), '<svg/>\n');
+        fs.writeFileSync(path.join(proj, 'ui/dist/index.html'), 'alt\n');
+        for (const f of ['package.json', 'ui/index.html', 'ui/src/App.svelte', 'ui/src']) setAge(path.join(proj, f), 600);
+        setAge(path.join(proj, 'ui/dist/index.html'), 300);
+        const res = await start();
+        assert.equal(res.code, 0, res.stderr);
+        assert.deepEqual(readLog(), [`npm run build in ${proj}`, 'client ensure', 'client window']);
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
   it('baut nicht, wenn der Build aktuell ist', async () => {
     const { home, cleanup } = makeTempHome();
     try {

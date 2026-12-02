@@ -47,6 +47,7 @@ ui_is_stale() {
   local newer
   newer="$(find "$ROOT_DIR/ui/src" "$ROOT_DIR/ui/index.html" "$ROOT_DIR/vite.config.js" \
     "$ROOT_DIR/package.json" "$ROOT_DIR/package-lock.json" \
+    "$ROOT_DIR/ui/public" "$ROOT_DIR/desktop/hostdock.svg" \
     -newer "$UI_STAMP" -print -quit 2>/dev/null || true)"
   [[ -n "$newer" ]]
 }
