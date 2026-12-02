@@ -215,6 +215,9 @@ describe('bin/hostdock & bin/install-desktop', () => {
       const content = fs.readFileSync(desktopFile, 'utf8');
       assert.ok(content.includes(`Exec="${path.join(projDir, 'bin/hostdock')}"`));
       assert.ok(content.includes(`Icon=${path.join(projDir, 'desktop/hostdock.svg')}`));
+      // Die Attrappe kennt keine Fensterkennung: keine StartupWMClass-Zeile, aber ein Hinweis.
+      assert.equal(content.includes('StartupWMClass'), false);
+      assert.match(res.stderr, /Fensterkennung unbekannt/);
 
       try {
         execFileSync('desktop-file-validate', [desktopFile]);
@@ -266,7 +269,11 @@ function makeInstallProject(home, { enabled = "@as []" } = {}) {
   for (const d of ['bin', 'desktop', 'gnome-extension/hostdock@patric']) fs.mkdirSync(path.join(projDir, d), { recursive: true });
   fs.copyFileSync(INSTALL_DESKTOP_PATH, path.join(projDir, 'bin/install-desktop'));
   fs.chmodSync(path.join(projDir, 'bin/install-desktop'), 0o755);
-  fs.writeFileSync(path.join(projDir, 'bin/hostdock'), `#!/bin/sh\necho "hostdock $*" >> '${log}'\n`, { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(projDir, 'bin/hostdock'),
+    `#!/bin/sh\necho "hostdock $*" >> '${log}'\nif [ "$1" = --window-class ]; then echo msedge-test-Default; fi\n`,
+    { mode: 0o755 }
+  );
   fs.writeFileSync(path.join(projDir, 'desktop/hostdock.svg'), '<svg/>', 'utf8');
   const current = path.join(home, 'enabled.txt');
   fs.writeFileSync(current, `${enabled}\n`);
@@ -284,6 +291,21 @@ function makeInstallProject(home, { enabled = "@as []" } = {}) {
   const readLog = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
   return { projDir, install, readLog };
 }
+
+describe('bin/install-desktop: Fensterkennung (#13)', () => {
+  it('trägt die Fensterkennung als StartupWMClass ein', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const p = makeInstallProject(home);
+      const res = await p.install();
+      assert.equal(res.code, 0, res.stderr);
+      const content = fs.readFileSync(path.join(p.projDir, 'desktop/hostdock.desktop'), 'utf8');
+      assert.ok(content.split('\n').includes('StartupWMClass=msedge-test-Default'), content);
+    } finally {
+      cleanup();
+    }
+  });
+});
 
 describe('bin/install-desktop: Umstieg von ssh-mounter', () => {
   it('ersetzt die alte Erweiterungs-UUID', async () => {

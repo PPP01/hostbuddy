@@ -4,6 +4,7 @@
 #   --background    nur den Server sicherstellen (startet ihn bzw. startet ihn bei neuem Code neu); für die Erweiterung
 #   --automount     dauerhafte Einträge einhängen (systemd-Benutzerdienst)
 #   --migrate       Daten aus ssh-mounter (früherer Name) übernehmen; für bin/install-desktop
+#   --window-class  Fensterkennung des App-Fensters ausgeben (StartupWMClass); für bin/install-desktop
 set -euo pipefail
 umask 077
 
@@ -29,6 +30,9 @@ if [[ "$MODE" == "--automount" ]]; then
 fi
 if [[ "$MODE" == "--migrate" ]]; then
   exec node "$ROOT_DIR/server/legacy.js"
+fi
+if [[ "$MODE" == "--window-class" ]]; then
+  exec node "$ROOT_DIR/server/windowClass.js"
 fi
 
 # Mit der GNOME-Erweiterung zeigt diese das Fenster (sie kann es unter Wayland auch nach vorn holen).

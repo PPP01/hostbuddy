@@ -20,6 +20,8 @@ bin/hostdock
 
 Über `HOSTDOCK_BROWSER` lässt sich ein bestimmter Chromium-Browser wählen; Standard ist `microsoft-edge`, ersatzweise `brave-browser`.
 
+Das App-Fenster öffnet über die feste Startdatei `~/.cache/hostdock/start.html` (Rechte 0600, Einmal-Token) und hat dadurch eine feste Fensterkennung, etwa `msedge-__home_<name>_.cache_hostdock_start.html-Default`. `bin/install-desktop` trägt sie als `StartupWMClass` in den Starter ein (`bin/hostdock --window-class` gibt sie aus); nur so ordnet das Dock unter Wayland das Fenster dem Starter zu und zeigt das HostDock-Icon statt eines Zahnrads. Nach einem Wechsel von `HOSTDOCK_BROWSER` `bin/install-desktop` erneut ausführen. Für andere Browser als Edge und Brave kennt die App die Kennung nicht und lässt die Zeile weg. Öffnet sich ein zweites Fenster, solange `start.html` noch nicht eingelöst ist, bekommt es eine eigene Zufallsdatei und im Dock kein Icon. Das Fenster-Icon in der Titelleiste ist das Favicon `ui/public/favicon.svg`, ein Symlink auf `desktop/hostdock.svg`.
+
 Das Startskript startet den Server abgekoppelt im Hintergrund (Ausgaben in `~/.cache/hostdock/server.log`) und bittet ihn um ein Fenster; es wartet nicht auf das Fenster. `bin/hostdock --background` stellt nur den Server sicher, ohne Fenster. Ist der laufende Server älter als der Code (Dateien unter `server/` oder `ui/dist/index.html` neuer als sein Start, etwa nach einem Pull oder Branch-Wechsel), beendet das Skript ihn und startet ihn neu.
 
 ### Umstieg von ssh-mounter

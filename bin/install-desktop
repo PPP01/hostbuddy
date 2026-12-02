@@ -44,6 +44,14 @@ Terminal=false
 Categories=Network;Utility;
 EOF
 
+# Unter Wayland ordnet das Dock das App-Fenster nur über seine Kennung dem Starter zu (sonst Zahnrad statt Icon).
+WM_CLASS="$("$EXEC_PATH" --window-class 2>/dev/null || true)"
+if [[ -n "$WM_CLASS" ]]; then
+  echo "StartupWMClass=$WM_CLASS" >>"$DESKTOP_FILE"
+else
+  echo "Hinweis: Fensterkennung unbekannt – das Dock zeigt für HostDock evtl. kein Icon." >&2
+fi
+
 ln -sfn "$DESKTOP_FILE" "$APPS_DIR/hostdock.desktop"
 
 # GNOME-Erweiterung (Tray-Menü): Symlink auf diesen Checkout und in die Liste der aktiven Erweiterungen eintragen.
