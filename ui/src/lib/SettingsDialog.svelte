@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
+  import Switch from './parts/Switch.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS, mountResultText } from './viewModel.js';
 
@@ -115,6 +116,24 @@
     }
   }
 
+  // Tray-Menü: ausblendbare Abschnitte (»Alle Server« bleibt immer sichtbar und wird nicht angeboten).
+  const TRAY_SWITCHES = [
+    { id: 'mounted', label: 'Eingehängt anzeigen' },
+    { id: 'pinned', label: 'Pinned anzeigen' }
+  ];
+
+  const trayVisible = (id) => shown.tray?.find((e) => e.kind === 'section' && e.id === id)?.visible !== false;
+
+  // Schreibt die ganze Liste zurück (unbekannte Einträge bleiben erhalten), nur `visible` des Abschnitts ändert sich.
+  function toggleTray(id) {
+    const visible = !trayVisible(id);
+    const list = shown.tray ?? [];
+    const next = list.some((e) => e.kind === 'section' && e.id === id)
+      ? list.map((e) => (e.kind === 'section' && e.id === id ? { ...e, visible } : e))
+      : [...list, { kind: 'section', id, visible }];
+    change('tray', next);
+  }
+
   // Segment-Schalter: Pfeiltasten wählen und verschieben den Fokus (Roving-Tabindex).
   function onSegKey(e, g) {
     const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
@@ -174,6 +193,16 @@
       {/if}
     </div>
   {/each}
+
+  <div class="sec">
+    <div class="lbl">Tray-Menü</div>
+    <div class="tray" class:busy aria-busy={busy}>
+      {#each TRAY_SWITCHES as t (t.id)}
+        <Switch checked={trayVisible(t.id)} label={t.label} disabled={busy} onToggle={() => toggleTray(t.id)} />
+      {/each}
+      <p class="note">»Alle Server« ist immer da. Gilt beim nächsten Öffnen des Menüs.</p>
+    </div>
+  </div>
 
   <div class="sec">
     <div class="lbl">
@@ -319,6 +348,17 @@
   .radios input {
     accent-color: var(--akzent);
     margin: 0;
+  }
+
+  .tray {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .tray.busy {
+    opacity: 0.6;
   }
 
   .base {

@@ -5,7 +5,7 @@ import { buildSmbHosts, buildSmbView } from '../server/smb.js';
 import { buildTrayMenu } from '../server/trayMenu.js';
 
 // Zwei Gruppen (Docker, Samba), »Ohne Gruppe« mit web1; SMB-Server nas mit Filme (eingehängt) und Musik.
-function fixture({ codeOpen = 'replace' } = {}) {
+function fixture({ codeOpen = 'replace', tray } = {}) {
   const hosts = [{ alias: 'docker1' }, { alias: 'docker2' }, { alias: 'web1' }];
   const state = normalizeState({
     seeded: true,
@@ -34,7 +34,8 @@ function fixture({ codeOpen = 'replace' } = {}) {
     favorites: state.favorites,
     persistent: state.persistent,
     smbServers: smbView.servers,
-    codeOpen: view.settings.codeOpen
+    codeOpen: view.settings.codeOpen,
+    tray
   });
 }
 
@@ -42,6 +43,17 @@ const keys = (row) => row.actions.map((a) => a.key);
 const action = (row, key) => row.actions.find((a) => a.key === key);
 
 describe('buildTrayMenu', () => {
+  it('liefert ausgeblendete Abschnitte als leere Liste, groups bleibt', () => {
+    const sec = (id, visible) => ({ kind: 'section', id, visible });
+    const noPinned = fixture({ tray: [sec('mounted', true), sec('pinned', false), sec('all', true)] });
+    assert.deepEqual(noPinned.pinned, []);
+    assert.equal(noPinned.mounted.length, 3);
+    assert.ok(noPinned.groups.length > 0);
+    const noMounted = fixture({ tray: [sec('mounted', false), { kind: 'separator' }] });
+    assert.deepEqual(noMounted.mounted, []);
+    assert.ok(noMounted.pinned.length > 0);
+  });
+
   it('listet Eingehängtes mit Code, Dateien und Aushängen', () => {
     const menu = fixture();
     assert.deepEqual(menu.mounted.map((r) => r.label), ['docker1', 'docker1: /opt', 'nas: /Filme']);

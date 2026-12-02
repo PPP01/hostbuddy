@@ -22,6 +22,8 @@ import {
   DEFAULT_SETTINGS,
   setSettings,
   normalizeSettings,
+  normalizeTray,
+  DEFAULT_TRAY,
   setGroupCollapsed,
   normalizeOrder,
   applyLayout,
@@ -87,7 +89,7 @@ describe('loadState & saveState', () => {
         persistent: [{ kind: 'ssh', alias: 'docker1' }],
         targets: [{ kind: 'ssh', alias: 'docker1', path: '/docker-data', target: '~/projekte/d1', shared: true }],
         recent: [],
-        settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', recentLimit: 10 },
+        settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'new', recentLimit: 10, tray: DEFAULT_TRAY },
         collapsed: ['Home'],
         order: { Home: ['wrt'], '': ['x'] },
         smb: [{ host: 'nas', user: 'max', domain: '' }],
@@ -221,7 +223,7 @@ describe('Einstellungen und Zuklappen', () => {
       settings: { view: 'list', theme: 'blau', extra: 1 }, collapsed: [1, 'Home', 'Home']
     }, (p) => {
       const s = loadState(p);
-      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 });
+      assert.deepEqual(s.settings, { view: 'list', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY });
       assert.deepEqual(s.collapsed, ['Home']);
       assert.deepEqual(s.hostGroup, { ha: 'Home' });
     });
@@ -233,7 +235,7 @@ describe('Einstellungen und Zuklappen', () => {
 
   it('seedFromHints und pruneState behalten settings und collapsed', () => {
     const s0 = { seeded: false, groups: [], hostGroup: {}, favorites: [{ kind: 'ssh', alias: 'a', path: '/x', level: 2 }],
-      settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'add', recentLimit: 10 }, collapsed: [''] };
+      settings: { view: 'list', buttons: 'icon', theme: 'dark', codeOpen: 'add', recentLimit: 10, tray: DEFAULT_TRAY }, collapsed: [''] };
     const s1 = pruneState(seedFromHints(s0, { a: 'G' }, ['a']), ['a']);
     assert.deepEqual(s1.settings, s0.settings);
     assert.deepEqual(s1.collapsed, ['']);
@@ -249,6 +251,43 @@ describe('Einstellungen und Zuklappen', () => {
     for (const bad of [null, [], 5, 'dark']) {
       assert.throws(() => setSettings(base, bad), { code: 'INVALID' });
     }
+  });
+
+  it('normalizeTray: Standard, Duplikate, Unbekanntes, fehlende Abschnitte, ungültiges visible', () => {
+    assert.deepEqual(normalizeTray(undefined), DEFAULT_TRAY);
+    assert.deepEqual(normalizeTray('x'), DEFAULT_TRAY);
+    const dup = normalizeTray([
+      { kind: 'section', id: 'mounted', visible: false },
+      { kind: 'section', id: 'mounted', visible: true },
+      { kind: 'separator' },
+      { kind: 'section', id: 'all', visible: 'nein' },
+      5,
+      null
+    ]);
+    assert.deepEqual(dup, [
+      { kind: 'section', id: 'mounted', visible: false },
+      { kind: 'separator' },
+      { kind: 'section', id: 'all', visible: true },
+      { kind: 'section', id: 'pinned', visible: true }
+    ]);
+    const unknown = normalizeTray([{ kind: 'section', id: 'neu', x: 1 }, { kind: 'zukunft', foo: [1] }]);
+    assert.deepEqual(unknown.slice(0, 2), [{ kind: 'section', id: 'neu', x: 1 }, { kind: 'zukunft', foo: [1] }]);
+    assert.equal(unknown.length, 5);
+  });
+
+  it('setSettings: tray bleibt bei anderen Schlüsseln erhalten und wird normalisiert gespeichert', () => {
+    const tray = [{ kind: 'separator', note: 'a' }, { kind: 'section', id: 'mounted', visible: true }];
+    const s0 = { ...base, settings: { ...base.settings, tray } };
+    const s1 = setSettings(s0, { theme: 'dark' });
+    assert.equal(s1.settings.tray[0].kind, 'separator');
+    assert.equal(s1.settings.tray[0].note, 'a');
+    const s2 = setSettings(s0, { tray: [{ kind: 'section', id: 'pinned', visible: false }] });
+    assert.deepEqual(s2.settings.tray, [
+      { kind: 'section', id: 'pinned', visible: false },
+      { kind: 'section', id: 'mounted', visible: true },
+      { kind: 'section', id: 'all', visible: true }
+    ]);
+    assert.throws(() => setSettings(s0, { tray: 'x' }), { code: 'INVALID' });
   });
 
   it('lädt ungültige Typen einzeln und behält den Rest', () => {

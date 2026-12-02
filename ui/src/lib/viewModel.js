@@ -4,7 +4,9 @@ import { KIND, SMB_SERVER_PREFIX, aliasKey, endpointLabel, isFavoritePath, kindO
 
 export { aliasKey, endpointLabel, isFavoritePath };
 
-export const DEFAULT_SETTINGS = { theme: 'system', codeOpen: 'replace', recentLimit: 10 };
+const TRAY_STANDARD = ['mounted', 'pinned', 'all'].map((id) => ({ kind: 'section', id, visible: true }));
+
+export const DEFAULT_SETTINGS = { theme: 'system', codeOpen: 'replace', recentLimit: 10, tray: TRAY_STANDARD };
 
 export const RECENT_LIMITS = [5, 10, 15, 20];
 

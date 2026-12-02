@@ -118,8 +118,9 @@ describe('viewModel', () => {
     assert.equal(ACTIONS.password.label, 'Passwort …');
   });
 
-  it('DEFAULT_SETTINGS hat genau die drei Schlüssel', () => {
-    assert.deepEqual(DEFAULT_SETTINGS, { theme: 'system', codeOpen: 'replace', recentLimit: 10 });
+  it('DEFAULT_SETTINGS hat genau die vier Schlüssel', () => {
+    assert.deepEqual(Object.keys(DEFAULT_SETTINGS), ['theme', 'codeOpen', 'recentLimit', 'tray']);
+    assert.deepEqual(DEFAULT_SETTINGS.tray.map((e) => e.id), ['mounted', 'pinned', 'all']);
     assert.deepEqual(RECENT_LIMITS, [5, 10, 15, 20]);
   });
 

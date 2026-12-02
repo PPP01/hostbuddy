@@ -49,11 +49,13 @@ function makeRow(section, host, path, codeOpen, { mountedSection = false } = {})
  * Baut das Menümodell aus der Ansicht (`buildView(...).groups`), den Zustandslisten und der SMB-Ansicht
  * (`buildSmbView(...).servers`).
  */
-export function buildTrayMenu({ groups, favorites, persistent, smbServers, codeOpen }) {
+export function buildTrayMenu({ groups, favorites, persistent, smbServers, codeOpen, tray }) {
+  // Ausgeblendete Abschnitte liefern eine leere Liste; die Erweiterung lässt leere Abschnitte weg.
+  const hidden = (id) => (tray ?? []).some((e) => e?.kind === 'section' && e.id === id && e.visible === false);
   const smbData = withFavorites((smbServers ?? []).map((s) => ({ ...s, shares: s.shares ?? [] })), favorites, persistent);
-  const mounted = mountedItems(groups, smbData).map((r) => makeRow('mounted', r.host, r.path, codeOpen, { mountedSection: true }));
+  const mounted = hidden('mounted') ? [] : mountedItems(groups, smbData).map((r) => makeRow('mounted', r.host, r.path, codeOpen, { mountedSection: true }));
   const pinnedEntries = (favorites ?? []).filter((e) => e.level === 1);
-  const pinned = resolveEntries(pinnedEntries, groups, smbData).map((r) => makeRow('pinned', r.host, r.path, codeOpen));
+  const pinned = hidden('pinned') ? [] : resolveEntries(pinnedEntries, groups, smbData).map((r) => makeRow('pinned', r.host, r.path, codeOpen));
   const sshGroups = groups
     .map((g) => ({
       name: g.name,

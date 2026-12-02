@@ -13,7 +13,11 @@ export function smbKey(host) {
   return `smb:${host.toLowerCase()}`;
 }
 
-export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 });
+const TRAY_SECTION_IDS = ['mounted', 'pinned', 'all'];
+
+export const DEFAULT_TRAY = Object.freeze(TRAY_SECTION_IDS.map((id) => Object.freeze({ kind: 'section', id, visible: true })));
+
+export const DEFAULT_SETTINGS = Object.freeze({ view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY });
 
 const SETTING_VALUES = {
   view: ['columns', 'list'],
@@ -28,6 +32,31 @@ function isPlainObject(v) {
 }
 
 /**
+ * Normalisiert die Tray-Menü-Liste (geordnet). Vorwärtsverträglich für einen späteren Editor: Einträge mit
+ * unbekannter `kind` oder ID bleiben samt allen Feldern an ihrer Stelle erhalten. Bekannte Abschnitte: `visible`
+ * ist ein Boolean (Standard `true`), Duplikate entfallen, fehlende werden sichtbar angehängt.
+ */
+export function normalizeTray(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_TRAY.map((e) => ({ ...e }));
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    if (!isPlainObject(entry)) continue;
+    if (entry.kind === 'section' && TRAY_SECTION_IDS.includes(entry.id)) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      out.push({ ...entry, visible: typeof entry.visible === 'boolean' ? entry.visible : true });
+    } else {
+      out.push({ ...entry });
+    }
+  }
+  for (const id of TRAY_SECTION_IDS) {
+    if (!seen.has(id)) out.push({ kind: 'section', id, visible: true });
+  }
+  return out;
+}
+
+/**
  * Normalisiert Einstellungen: jeder Schlüssel einzeln, ungültig oder fehlend ergibt die Voreinstellung.
  */
 export function normalizeSettings(raw) {
@@ -36,6 +65,7 @@ export function normalizeSettings(raw) {
   for (const [key, allowed] of Object.entries(SETTING_VALUES)) {
     out[key] = allowed.includes(src[key]) ? src[key] : DEFAULT_SETTINGS[key];
   }
+  out.tray = normalizeTray(src.tray);
   return out;
 }
 
@@ -744,6 +774,11 @@ export function setSettings(state, patch) {
   }
   const settings = normalizeSettings(state.settings);
   for (const [key, value] of Object.entries(patch)) {
+    if (key === 'tray') {
+      if (!Array.isArray(value)) throw makeCodedError('INVALID', 'Ungültige Einstellung "tray".');
+      settings.tray = normalizeTray(value);
+      continue;
+    }
     if (!Object.hasOwn(SETTING_VALUES, key) || !SETTING_VALUES[key].includes(value)) {
       throw makeCodedError('INVALID', `Ungültige Einstellung "${key}".`);
     }

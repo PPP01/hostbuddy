@@ -540,7 +540,8 @@ export function createApp(deps) {
         favorites: normalizeFavorites(state.favorites),
         persistent: normalizePinned(state.persistent),
         smbServers,
-        codeOpen: view.settings.codeOpen
+        codeOpen: view.settings.codeOpen,
+        tray: view.settings.tray
       }));
     }],
 

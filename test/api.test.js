@@ -9,6 +9,7 @@ import { createApp } from '../server/api.js';
 import { createSmb } from '../server/smb.js';
 import { createMounts } from '../server/mounts.js';
 import { normalizeRemotePath } from '../server/paths.js';
+import { DEFAULT_TRAY } from '../server/state.js';
 
 const TRAY_KEY = 'k'.repeat(64);
 
@@ -979,7 +980,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10 }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], persistent: [], targets: [], recent: [] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY.map((e) => ({ ...e })) }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], persistent: [], targets: [], recent: [] };
       expected.favorites = [];
       assert.deepEqual(h.getState(), expected);
     } finally {
@@ -2575,6 +2576,34 @@ describe('Tray-Schnittstelle', () => {
 
       const r3 = await fetch(`${baseUrl}/api/tray`, { headers: { 'X-SSM-Key': 'falsch' } });
       assert.equal(r3.status, 401);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/settings mit tray blendet Pinned im Tray-Menü aus', async () => {
+    const h = makeHarness({
+      initialState: {
+        seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' },
+        favorites: [{ kind: 'ssh', alias: 'docker1', level: 1 }]
+      },
+      hostsResult: { hosts: [{ alias: 'docker1', sourceFile: 'c' }], groupHints: {}, complete: true }
+    });
+    const baseUrl = await h.start();
+    try {
+      const before = await (await fetch(`${baseUrl}/api/tray`, { headers: trayHeaders })).json();
+      assert.equal(before.pinned.length, 1);
+      const cookie = await authCookie(baseUrl);
+      const r = await fetch(`${baseUrl}/api/settings`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tray: [{ kind: 'section', id: 'pinned', visible: false }] })
+      });
+      assert.equal(r.status, 200);
+      const after = await (await fetch(`${baseUrl}/api/tray`, { headers: trayHeaders })).json();
+      assert.deepEqual(after.pinned, []);
+      assert.equal(after.groups.length, 1);
+      assert.equal(h.getState().settings.tray.find((e) => e.id === 'pinned').visible, false);
     } finally {
       await h.stop();
     }
