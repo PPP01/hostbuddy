@@ -16,11 +16,13 @@
   import MountedSection from './MountedSection.svelte';
   import SortableLayout from './SortableLayout.svelte';
   import PinIcon from './parts/PinIcon.svelte';
+  import Button from './parts/Button.svelte';
+  import Icon from './parts/Icon.svelte';
   import EntryList from './EntryList.svelte';
 
   // row(host, handle, menuExtra, path) zeichnet eine Zeile im Reiterinhalt, mountedRow(host, target) eine im Bereich
   // »Eingehängt« (host: der echte Eintrag, target: sein Ziel, bei Teilmounts der Ordner).
-  let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, row, mountedRow } = $props();
+  let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, onToggleEdit, row, mountedRow } = $props();
 
   const uid = $props.id();
 
@@ -56,6 +58,32 @@
       wasEditing = editing;
     });
   });
+
+  // Eingabe für »Gruppe anlegen« in der Bearbeiten-Leiste; endet der Modus, verschwindet sie samt Eingabe.
+  let showGroupInput = $state(false);
+  let newGroupName = $state('');
+
+  function closeGroupInput() {
+    showGroupInput = false;
+    newGroupName = '';
+  }
+
+  $effect(() => {
+    if (!editMode) untrack(closeGroupInput);
+  });
+
+  async function createGroup(e) {
+    e?.preventDefault();
+    const name = newGroupName.trim();
+    if (!name) return;
+    try {
+      await api.createGroup(name);
+      closeGroupInput();
+      await refreshQuietly();
+    } catch (err) {
+      onError(err.message);
+    }
+  }
 
   const filtering = $derived(query.trim() !== '');
   const mounted = $derived(mountedItems(view.groups, smb));
@@ -166,6 +194,7 @@
     onkeydown={onQueryKeydown}
   />
 
+  <div class="tabrow">
   <div class="tabs" role="tablist" aria-label="Serverlisten">
     {#each TABS as t, i (t.id)}
       <button
@@ -185,6 +214,36 @@
       </button>
     {/each}
   </div>
+  </div>
+
+  {#if tab === 'all' && !editMode}
+    <div class="sort-btn"><Button size="sm" icon="drag" label="Sortieren" {disabled} onclick={onToggleEdit} /></div>
+  {/if}
+
+  {#if editMode}
+    <div class="editbar">
+      <span class="editlabel"><Icon name="drag" size={14} />Gruppen sortieren</span>
+      {#if showGroupInput}
+        <form class="new-group" onsubmit={createGroup}>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            type="text"
+            bind:value={newGroupName}
+            placeholder="Name der Gruppe"
+            aria-label="Name der neuen Gruppe"
+            maxlength="40"
+            autofocus
+            onkeydown={(e) => e.key === 'Escape' && closeGroupInput()}
+          />
+          <Button size="sm" variant="primary" label="Anlegen" onclick={createGroup} />
+          <Button size="sm" variant="ghost" label="Abbrechen" onclick={closeGroupInput} />
+        </form>
+      {:else}
+        <Button size="sm" icon="add" label="Gruppe anlegen" {disabled} onclick={() => (showGroupInput = true)} />
+      {/if}
+      <div class="editend"><Button size="sm" variant="primary" label="Fertig" onclick={onToggleEdit} /></div>
+    </div>
+  {/if}
 
   <div class="panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${tab}`}>
     {#if tab === 'pinned'}
@@ -242,11 +301,65 @@
     outline-offset: 1px;
   }
 
+  .tabrow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: -0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+
   .tabs {
     display: flex;
     gap: 0.25rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sort-btn {
+    align-self: flex-end;
     margin-top: -0.5rem;
-    border-bottom: 1px solid var(--line);
+  }
+
+  .editbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--akzentflaeche);
+  }
+
+  .editlabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--akzenttext);
+  }
+
+  .editend {
+    margin-left: auto;
+  }
+
+  .new-group {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .new-group input {
+    height: 28px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border: 1px solid var(--linie);
+    border-radius: 7px;
+    background: var(--flaeche);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
   }
 
   .tabs button {

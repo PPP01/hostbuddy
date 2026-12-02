@@ -11,9 +11,7 @@ import {
   CODE_MODES,
   DEFAULT_SETTINGS,
   GENERIC_AUTH_MESSAGE,
-  NARROW_QUERY,
   aliasKey,
-  effectiveView,
   endpointLabel,
   findHostInGroups,
   isFavoritePath,
@@ -248,13 +246,6 @@ describe('viewModel', () => {
     assert.equal(resolveTheme('system', false), 'light');
     assert.equal(resolveTheme('light', true), 'light');
     assert.equal(resolveTheme('dark', false), 'dark');
-  });
-
-  it('effectiveView', () => {
-    assert.equal(effectiveView('columns', true), 'list');
-    assert.equal(effectiveView('columns', false), 'columns');
-    assert.equal(effectiveView('list', false), 'list');
-    assert.equal(NARROW_QUERY, '(max-width: 799px)');
   });
 });
 

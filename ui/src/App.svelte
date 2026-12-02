@@ -1,7 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, effectiveView, findEntry, resolveSelection, smbEntries, withFavorites, targetInfo, needsLogin, loginErrorText, NARROW_QUERY } from './lib/viewModel.js';
-  import ListView from './lib/ListView.svelte';
+  import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, smbEntries, withFavorites, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
   import NewServerDialog from './lib/NewServerDialog.svelte';
@@ -9,6 +8,9 @@
   import LoginDialog from './lib/LoginDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import PopupMenu from './lib/PopupMenu.svelte';
+  import Button from './lib/parts/Button.svelte';
+  import ErrorCard from './lib/parts/ErrorCard.svelte';
+  import Icon from './lib/parts/Icon.svelte';
   import CodeOpenDialog from './lib/CodeOpenDialog.svelte';
   import MountTargetDialog from './lib/MountTargetDialog.svelte';
   import ContextMenu from './lib/ContextMenu.svelte';
@@ -20,17 +22,14 @@
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
-  let newGroupName = $state('');
   let showNewServer = $state(false);
   let showSettings = $state(false);
   let showSmbServer = $state(false);
   let smb = $state([]);
   let login = $state(null);
-  let showGroupInput = $state(false);
   let editMode = $state(false);
   // Auswahl der Spaltenansicht: { alias, path?, server } oder null (siehe resolveSelection/selectionMark).
   let selection = $state(null);
-  let narrow = $state(false);
   let serverCodeOpened = false;
 
   // `codeOpened` gilt nur aufwärts: ein spätes, älteres Neuladen setzt es nicht zurück.
@@ -265,19 +264,8 @@
     await refresh();
   }
 
-  async function setTheme(theme) {
-    try {
-      await api.setSettings({ theme });
-      await refresh();
-    } catch (err) {
-      globalError = err.message || 'Farbschema konnte nicht gespeichert werden.';
-    }
-  }
-
   function endEditMode() {
     editMode = false;
-    showGroupInput = false;
-    newGroupName = '';
   }
 
   function toggleEditMode() {
@@ -290,33 +278,11 @@
     if (!view.complete) endEditMode();
   });
 
-  async function handleCreateGroup(e) {
-    e.preventDefault();
-    const name = newGroupName.trim();
-    if (!name) return;
-    try {
-      await api.createGroup(name);
-      newGroupName = '';
-      showGroupInput = false;
-      await refresh();
-    } catch (err) {
-      globalError = err.message;
-    }
-  }
-
   $effect(() => {
     const mql = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       document.documentElement.dataset.theme = resolveTheme(view.settings.theme, mql.matches);
     };
-    apply();
-    mql.addEventListener('change', apply);
-    return () => mql.removeEventListener('change', apply);
-  });
-
-  $effect(() => {
-    const mql = window.matchMedia(NARROW_QUERY);
-    const apply = () => (narrow = mql.matches);
     apply();
     mql.addEventListener('change', apply);
     return () => mql.removeEventListener('change', apply);
@@ -349,59 +315,35 @@
   }}
 />
 
-<main class:wide={effectiveView(view.settings.view, narrow) === 'columns'}>
-  <header class="topbar">
-    <h1>HostDock</h1>
-    <div class="topbar-actions">
-      {#if showGroupInput}
-        <form class="new-group" onsubmit={handleCreateGroup}>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input
-            type="text"
-            bind:value={newGroupName}
-            placeholder="Name der Gruppe"
-            aria-label="Name der neuen Gruppe"
-            maxlength="40"
-            autofocus
-            onkeydown={(e) => e.key === 'Escape' && ((showGroupInput = false), (newGroupName = ''))}
-          />
-          <button type="submit">Anlegen</button>
-          <button type="button" onclick={() => ((showGroupInput = false), (newGroupName = ''))}>Abbrechen</button>
-        </form>
-      {/if}
+<main>
+  <header class="hdr">
+    <div class="brand">
+      <span class="logo"><Icon name="host" size={16} /></span>HostDock
+    </div>
+    <div class="hdr-actions">
       <PopupMenu
-        label="☰"
-        title="Menü"
+        icon="add"
+        label="Server"
+        named
+        title="Server hinzufügen"
         items={[
-          {
-            type: 'row',
-            label: 'Farbschema',
-            buttons: [
-              { label: '☀', title: 'Hell', active: view.settings.theme === 'light', onSelect: () => setTheme('light') },
-              { label: '☾', title: 'Dunkel', active: view.settings.theme === 'dark', onSelect: () => setTheme('dark') },
-              { label: '◐', title: 'Wie das System', active: view.settings.theme === 'system', onSelect: () => setTheme('system') }
-            ]
-          },
-          { label: '✎ Bearbeiten', checked: editMode, disabled: !view.complete, onSelect: toggleEditMode },
-          { label: '＋ Neuer Server', disabled: !view.complete, onSelect: () => (showNewServer = true) },
-          { label: '＋ SMB-Server', onSelect: () => (showSmbServer = true) },
-          ...(editMode
-            ? [{ label: 'Gruppe anlegen', disabled: !view.complete, onSelect: () => (showGroupInput = true) }]
-            : []),
-          { label: '⚙ Einstellungen', onSelect: () => (showSettings = true) }
+          { label: 'SSH-Server …', icon: 'host', disabled: !view.complete, onSelect: () => (showNewServer = true) },
+          { label: 'SMB-Server …', icon: 'smb', onSelect: () => (showSmbServer = true) }
         ]}
       />
+      <Button iconOnly icon="settings" label="Einstellungen" title="Einstellungen" onclick={() => (showSettings = true)} />
     </div>
   </header>
 
   {#if !view.complete}
-    <div class="warning" role="alert">
-      Die SSH-Konfiguration konnte nicht vollständig gelesen werden. Änderungen sind gesperrt.
+    <div class="notice" role="alert">
+      <Icon name="error" size={16} />
+      <span>Die SSH-Konfiguration konnte nicht vollständig gelesen werden. Änderungen sind gesperrt.</span>
     </div>
   {/if}
 
   {#if globalError}
-    <div class="error" role="alert">{globalError}</div>
+    <ErrorCard error={{ text: globalError, code: '' }} onDismiss={() => (globalError = '')} />
   {/if}
 
   {#if loading}
@@ -409,36 +351,21 @@
   {:else if view.groups.length === 0 && smb.length === 0 && !editMode}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
-    {#if effectiveView(view.settings.view, narrow) === 'columns'}
-      <ColumnsView
-        {view}
-        {actions}
-        disabled={!view.complete}
-        {editMode}
-        {api}
-        onRefresh={refresh}
-        onError={(msg) => (globalError = msg)}
-        smb={smbServers}
-        {onSmbLoad}
-        {onSmbRemove}
-        {onSmbAutoLoad}
-        bind:selection
-      />
-    {:else}
-      <ListView
-        {view}
-        {actions}
-        disabled={!view.complete}
-        {editMode}
-        {api}
-        onRefresh={refresh}
-        onError={(msg) => (globalError = msg)}
-        smb={smbServers}
-        {onSmbLoad}
-        {onSmbRemove}
-        {onSmbAutoLoad}
-      />
-    {/if}
+    <ColumnsView
+      {view}
+      {actions}
+      disabled={!view.complete}
+      {editMode}
+      {api}
+      onRefresh={refresh}
+      onError={(msg) => (globalError = msg)}
+      onToggleEdit={toggleEditMode}
+      smb={smbServers}
+      {onSmbLoad}
+      {onSmbRemove}
+      {onSmbAutoLoad}
+      bind:selection
+    />
   {/if}
 
   <SettingsDialog
@@ -491,7 +418,7 @@
   }
 
   main {
-    max-width: 1100px;
+    max-width: 1600px;
     margin: 0 auto;
     padding: 1rem;
     box-sizing: border-box;
@@ -504,70 +431,51 @@
     gap: 1rem;
   }
 
-  main.wide {
-    max-width: 1600px;
-  }
-
-  .topbar {
+  .hdr {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
     align-items: center;
-    gap: 0.75rem;
+    gap: 12px;
   }
 
-  h1 {
-    margin: 0;
-    font-size: 1.4rem;
-  }
-
-  .topbar-actions {
+  .brand {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+  }
+
+  .logo {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--akzent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+  }
+
+  .hdr-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
     align-items: center;
   }
 
-  .new-group {
+  .notice {
     display: flex;
-    gap: 0.4rem;
-  }
-
-  .new-group input {
-    padding: 0.35rem 0.55rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--card);
-    color: var(--fg);
-  }
-
-  button {
-    padding: 0.4rem 0.75rem;
-    border: 1px solid var(--btn-line);
-    border-radius: 4px;
-    background: var(--btn);
-    color: var(--fg);
-    cursor: pointer;
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .warning {
-    padding: 0.7rem 0.9rem;
-    border-radius: 6px;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
     background: var(--warn-bg);
     color: var(--warn-fg);
     border: 1px solid var(--warn-line);
   }
 
-  .error {
-    padding: 0.7rem 0.9rem;
-    border-radius: 6px;
-    background: var(--err-bg);
-    color: var(--err-fg);
+  .notice > :global(.icon) {
+    margin-top: 2px;
   }
 
   .status {

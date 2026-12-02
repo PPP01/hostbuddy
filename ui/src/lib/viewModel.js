@@ -4,8 +4,6 @@ import { KIND, SMB_SERVER_PREFIX, aliasKey, endpointLabel, isFavoritePath, kindO
 
 export { aliasKey, endpointLabel, isFavoritePath };
 
-export const NARROW_QUERY = '(max-width: 799px)';
-
 export const DEFAULT_SETTINGS = { view: 'columns', buttons: 'both', theme: 'system', codeOpen: 'replace', recentLimit: 10 };
 
 export const RECENT_LIMITS = [5, 10, 15, 20];
@@ -209,10 +207,6 @@ export function findHostInGroups(groups, alias) {
 export function resolveTheme(setting, prefersDark) {
   if (setting === 'light' || setting === 'dark') return setting;
   return prefersDark ? 'dark' : 'light';
-}
-
-export function effectiveView(setting, narrow) {
-  return narrow ? 'list' : setting;
 }
 
 // Stammt ein `contextmenu`-/`click`-Ereignis von der Tastatur (Menütaste, Umschalt+F10, Enter auf »⋯«)?

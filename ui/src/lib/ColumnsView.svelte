@@ -14,6 +14,7 @@
     api,
     onRefresh,
     onError,
+    onToggleEdit,
     smb = [],
     onSmbLoad,
     onSmbRemove,
@@ -107,7 +108,7 @@
 
 <div class="columns" class:dragging bind:this={containerEl}>
   <div class="left" bind:this={leftEl} style:flex-basis={leftWidth === null ? null : `min(${leftWidth}px, 60%)`}>
-    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError}>
+    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit}>
       {#snippet mountedRow(_host, target)}
         {@render item(target)}
       {/snippet}
