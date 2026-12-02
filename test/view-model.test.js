@@ -115,7 +115,7 @@ describe('viewModel', () => {
     assert.equal(ACTIONS.unmount.icon, 'unmount');
     assert.equal(ACTIONS.mount.title, 'Einhängen');
     assert.deepEqual(ACTIONS.terminal, { icon: 'terminal', label: 'Terminal', title: 'Terminal öffnen' });
-    assert.equal(ACTIONS.password.label, 'Passwort…');
+    assert.equal(ACTIONS.password.label, 'Passwort …');
   });
 
   it('DEFAULT_SETTINGS hat genau die drei Schlüssel', () => {

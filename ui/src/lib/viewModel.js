@@ -21,7 +21,7 @@ export const ACTIONS = {
   terminal: { icon: 'terminal', label: 'Terminal', title: 'Terminal öffnen' },
   unmount: { icon: 'unmount', label: 'Aushängen', title: 'Aushängen' },
   mount: { icon: 'mount', label: 'Einhängen', title: 'Einhängen' },
-  password: { icon: 'password', label: 'Passwort…', title: 'Passwort verwalten' }
+  password: { icon: 'password', label: 'Passwort …', title: 'Passwort verwalten' }
 };
 
 export function sameAlias(a, b) {
@@ -119,6 +119,7 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
         ...(l.icon ? { icon: l.icon } : {}),
         label: l.label,
         checked: level === l.level,
+        exclusive: true,
         ...lock,
         onSelect: () => run(...markAction(target, l.level))
       }))

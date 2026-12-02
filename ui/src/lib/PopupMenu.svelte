@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from 'svelte';
   import MenuList from './MenuList.svelte';
   import Icon from './parts/Icon.svelte';
 
@@ -22,6 +23,31 @@
   let open = $state(false);
   let root = $state();
   let trigger = $state();
+  let menuPos = $state();
+
+  // Lage im Fenster: Standard ist rechts- bzw. (Merken) linksbündig am Auslöser. Passt das Menü so nicht in den
+  // sichtbaren Bereich, wechselt es die Ausrichtung bzw. klappt nach oben. Bis dahin durchsichtig (kein Springen, Fokus bleibt möglich).
+  const MARGIN = 8;
+  let placed = $state(false);
+  let flipX = $state(false);
+  let flipY = $state(false);
+
+  $effect(() => {
+    if (!open) {
+      placed = false;
+      flipX = false;
+      flipY = false;
+      return;
+    }
+    if (!menuPos || untrack(() => placed)) return;
+    const r = menuPos.getBoundingClientRect();
+    const t = trigger.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    flipX = r.right > vw - MARGIN || r.left < MARGIN;
+    flipY = r.bottom > vh - MARGIN && t.top - r.height - 4 >= MARGIN;
+    placed = true;
+  });
 
   // Schließen per Escape, Tab oder Auswahl: Fokus zurück zum Auslöser.
   function closeAndFocus() {
@@ -74,7 +100,7 @@
     {#if icon}<Icon name={icon} size={size === 'sm' ? 14 : 16} {filled} />{/if}{#if !iconOnly}{label}{/if}
   </button>
   {#if open}
-    <div class="menu-pos" class:left={icon && !iconOnly}>
+    <div class="menu-pos" class:left={Boolean(icon && !iconOnly) !== flipX} class:up={flipY} class:placed bind:this={menuPos}>
       <MenuList {items} onPick={pick} onClose={closeAndFocus} />
     </div>
   {/if}
@@ -135,6 +161,11 @@
     padding: 0;
   }
 
+  .trigger:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 2px;
+  }
+
   .trigger[aria-disabled='true'] {
     opacity: 0.45;
     cursor: not-allowed;
@@ -154,5 +185,15 @@
     right: 0;
     top: calc(100% + 4px);
     z-index: 10;
+    opacity: 0;
+  }
+
+  .menu-pos.placed {
+    opacity: 1;
+  }
+
+  .menu-pos.up {
+    top: auto;
+    bottom: calc(100% + 4px);
   }
 </style>
