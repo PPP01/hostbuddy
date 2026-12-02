@@ -1,7 +1,10 @@
 <script>
   import MenuList from './MenuList.svelte';
+  import Icon from './parts/Icon.svelte';
 
-  let { items = [], label = '⋯', title = 'Menü' } = $props();
+  // icon/on: Auslöser im Stil des Merken-Knopfes (Symbol, Akzentfläche bei `on`); `named`: der sichtbare Text ist
+  // der Name (kein aria-label), `title` bleibt als Tooltip. `disabled` setzt aria-disabled, der Fokus bleibt.
+  let { items = [], label = '⋯', title = 'Menü', icon = '', on = false, filled = false, named = false, disabled = false } = $props();
 
   let open = $state(false);
   let root = $state();
@@ -42,17 +45,20 @@
   <button
     type="button"
     class="trigger"
+    class:mark={icon}
+    class:on
+    aria-disabled={disabled ? 'true' : undefined}
     aria-haspopup="menu"
     aria-expanded={open}
     {title}
-    aria-label={title}
+    aria-label={named ? undefined : title}
     bind:this={trigger}
-    onclick={() => (open = !open)}
+    onclick={() => !disabled && (open = !open)}
   >
-    {label}
+    {#if icon}<Icon name={icon} size={16} {filled} />{/if}{label}
   </button>
   {#if open}
-    <div class="menu-pos">
+    <div class="menu-pos" class:left={icon}>
       <MenuList {items} onPick={pick} onClose={closeAndFocus} />
     </div>
   {/if}
@@ -70,6 +76,40 @@
     background: var(--btn);
     color: var(--fg);
     cursor: pointer;
+  }
+
+  .trigger.mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border-color: var(--linie);
+    background: var(--flaeche-2);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .trigger.mark.on {
+    border-color: transparent;
+    background: var(--akzentflaeche);
+    color: var(--akzenttext);
+  }
+
+  .trigger[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Merken-Auswahl: linksbündig unter dem Knopf, breit genug für die Zusatzzeile */
+  .menu-pos.left {
+    right: auto;
+    left: 0;
+    width: max-content;
+    max-width: 22rem;
   }
 
   .menu-pos {

@@ -1,9 +1,13 @@
-<span class="persist-mark" role="img" title="Wird bei der Anmeldung eingehängt" aria-label="dauerhaft">⚓&#xFE0E;</span>
+<script>
+  import Icon from './Icon.svelte';
+</script>
+
+<span class="persist-mark" title="Wird beim Login eingehängt"><Icon name="login" size={16} label="Beim Login" /></span>
 
 <style>
   .persist-mark {
-    color: var(--accent);
-    font-size: 0.9rem;
+    display: inline-flex;
+    color: var(--akzenttext);
     flex-shrink: 0;
   }
 </style>

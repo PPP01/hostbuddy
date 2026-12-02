@@ -70,12 +70,20 @@
       <li role="none">
         <button
           type="button"
-          role={item.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'}
-          aria-checked={item.checked !== undefined ? !!item.checked : undefined}
+          class:radio={item.radio}
+          class:on={item.radio && item.checked}
+          role={item.radio ? 'menuitemradio' : item.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+          aria-checked={item.radio || item.checked !== undefined ? !!item.checked : undefined}
           disabled={item.disabled}
           onclick={() => !item.disabled && onPick?.(item)}
         >
-          <span class="check" aria-hidden="true">{item.checked ? '✓' : ''}</span>{#if item.icon}<Icon name={item.icon} size={15} />{/if}<span>{item.label}</span>
+          {#if item.radio}
+            <!-- Auswahl (Radio): Symbol oder Platzhalter gleicher Breite, damit die Texte fluchten; Stufe mit Zusatzzeile -->
+            <span class="radio-icon" aria-hidden="true">{#if item.icon}<Icon name={item.icon} size={16} filled={item.checked} />{/if}</span>
+            <span class="radio-text">{item.label}{#if item.hint}<span class="hint">{item.hint}</span>{/if}</span>
+          {:else}
+            <span class="check" aria-hidden="true">{item.checked ? '✓' : ''}</span>{#if item.icon}<Icon name={item.icon} size={15} />{/if}<span>{item.label}</span>
+          {/if}
         </button>
       </li>
     {/if}
@@ -134,6 +142,40 @@
     display: inline-block;
     flex-shrink: 0;
     width: 1.1rem;
+  }
+
+  /* Auswahl mit Zusatzzeile (Merken) */
+  .menu button.radio {
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 8px;
+  }
+
+  .menu button.radio.on {
+    background: var(--akzentflaeche);
+  }
+
+  .radio-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+  }
+
+  .menu button.radio.on .radio-icon {
+    color: var(--akzenttext);
+  }
+
+  .radio-text {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hint {
+    font-size: 12.5px;
+    color: var(--muted);
   }
 
   /* Schnellwahl: Knöpfe nebeneinander, das Menü bleibt offen */

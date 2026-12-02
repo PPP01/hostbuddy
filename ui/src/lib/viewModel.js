@@ -303,6 +303,24 @@ export function loginErrorText(err) {
   return err.message;
 }
 
+/**
+ * Verständliche Fehlerzeile für die Fehlerkarte: Titel und Hinweis aus dem Rohtext (Muster) bzw. dem Code.
+ * Der Rohtext selbst bleibt in der »Technischen Meldung« sichtbar.
+ */
+export function friendlyError({ text, code } = {}) {
+  const raw = String(text ?? '');
+  if (code === 'BUSY') return { title: 'Ordner ist noch belegt', hint: 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).' };
+  if (/Connection refused/i.test(raw)) return { title: 'Server lehnt die Verbindung ab', hint: 'Läuft der SSH-Dienst?' };
+  if (/timed out|No route to host|mount error\(113\)/i.test(raw)) {
+    return { title: 'Server nicht erreichbar', hint: 'Ist er eingeschaltet und im Netz?' };
+  }
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i.test(raw)) {
+    return { title: 'Host-Schlüssel hat sich geändert', hint: 'Eintrag in ~/.ssh/known_hosts prüfen.' };
+  }
+  if (/Permission denied|authentication/i.test(raw)) return { title: 'Anmeldung fehlgeschlagen', hint: 'Benutzer und Passwort prüfen.' };
+  return { title: 'Aktion fehlgeschlagen', hint: '' };
+}
+
 // SMB-Freigaben als Pseudo-Hosts: Alias »host/share« (SSH-Aliase enthalten nie einen Schrägstrich).
 export function smbAlias(host, share) {
   return `${host}/${share}`;

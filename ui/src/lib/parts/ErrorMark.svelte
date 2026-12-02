@@ -1,19 +1,22 @@
 <script>
-  // Fehlermarke »!« einer Zeile; ohne Text nichts.
+  // Abzeichen »Fehler« einer Zeile; ohne Text nichts.
   let { text } = $props();
 </script>
 
 {#if text}
-  <span class="err-mark" title={text} role="img" aria-label={`Fehler: ${text}`}>!</span>
+  <span class="badge" title={text} role="img" aria-label={`Fehler: ${text}`}>Fehler</span>
 {/if}
 
 <style>
-  .err-mark {
-    padding: 0 0.4rem;
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
     border-radius: 999px;
-    background: var(--err-bg);
-    color: var(--err-fg);
-    font-weight: 700;
-    font-size: 0.8rem;
+    background: var(--fehlerflaeche);
+    color: var(--fehler);
+    font-size: 11.5px;
+    font-weight: 600;
   }
 </style>

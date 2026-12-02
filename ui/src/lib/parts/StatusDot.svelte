@@ -1,37 +1,32 @@
 <script>
-  // Statuspunkt: sm 8 px (Baum), md 10 px (Zeilen), lg 12 px (Panelkopf).
-  // partial (halb grün/grau): nicht selbst, aber etwas darunter eingehängt; hat Vorrang vor mounted.
-  let { mounted, partial = false, size = 'md' } = $props();
+  // Statuspunkt nach Spec: 8 px, Ring; eingehängt gefüllt, teilweise halb gefüllt, sonst leer.
+  // partial (nicht selbst, aber etwas darunter eingehängt) hat Vorrang vor mounted.
+  // `size` bleibt für die bisherigen Aufrufer ohne Wirkung (die Spec kennt nur 8 px).
+  let { mounted, partial = false } = $props();
 
   const text = $derived(partial ? 'Teilweise eingehängt' : mounted ? 'Eingehängt' : 'Nicht eingehängt');
 </script>
 
-<span class="dot {size}" class:mounted={mounted && !partial} class:partial role="img" title={text} aria-label={text}></span>
+<span class="dot" class:mounted={mounted && !partial} class:partial role="img" title={text} aria-label={text}></span>
 
 <style>
   .dot {
-    width: 10px;
-    height: 10px;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: var(--muted);
+    border: 1.5px solid var(--gedaempft);
+    background: transparent;
     flex-shrink: 0;
   }
 
-  .dot.sm {
-    width: 8px;
-    height: 8px;
-  }
-
-  .dot.lg {
-    width: 12px;
-    height: 12px;
-  }
-
   .dot.mounted {
-    background: var(--ok);
+    background: var(--status-ok);
+    border-color: var(--status-ok);
   }
 
   .dot.partial {
-    background: linear-gradient(90deg, var(--ok) 50%, var(--muted) 50%);
+    background: linear-gradient(90deg, var(--status-ok) 50%, transparent 50%);
+    border-color: var(--status-ok);
   }
 </style>

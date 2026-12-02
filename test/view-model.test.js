@@ -18,6 +18,7 @@ import {
   findHostInGroups,
   isFavoritePath,
   isKeyboardTriggered,
+  friendlyError,
   loginErrorText,
   needsLogin,
   orderedCodeModes,
@@ -1037,5 +1038,27 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
     assert.equal(mountResultText({ status: 'remount_failed', message: 'weg' }), 'Wiedereinhängen fehlgeschlagen: weg');
     assert.equal(mountResultText({ status: 'skipped', message: 'Host nicht in der SSH-Konfiguration' }), 'übersprungen: Host nicht in der SSH-Konfiguration');
     assert.equal(mountResultText({ status: 'link_blocked' }), 'Link im neuen Verzeichnis belegt – Freigabe bleibt über /run/ssm-cifs erreichbar');
+  });
+});
+
+describe('friendlyError', () => {
+  const cases = [
+    ['ssh: connect to host x port 22: Connection refused', undefined, 'Server lehnt die Verbindung ab', 'Läuft der SSH-Dienst?'],
+    ['ssh: connect to host x port 22: Connection timed out', undefined, 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
+    ['ssh: connect to host x port 22: No route to host', undefined, 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
+    ['mount error(113): could not connect to 10.0.0.1', undefined, 'Server nicht erreichbar', 'Ist er eingeschaltet und im Netz?'],
+    ['WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!', undefined, 'Host-Schlüssel hat sich geändert', 'Eintrag in ~/.ssh/known_hosts prüfen.'],
+    ['Host key verification failed.', undefined, 'Host-Schlüssel hat sich geändert', 'Eintrag in ~/.ssh/known_hosts prüfen.'],
+    ['x@y: Permission denied (publickey).', undefined, 'Anmeldung fehlgeschlagen', 'Benutzer und Passwort prüfen.'],
+    ['authentication failure', undefined, 'Anmeldung fehlgeschlagen', 'Benutzer und Passwort prüfen.'],
+    ['umount: target is busy', 'BUSY', 'Ordner ist noch belegt', 'Der Ordner ist noch belegt (z. B. in VS Code geöffnet).'],
+    ['irgendetwas Unbekanntes', undefined, 'Aktion fehlgeschlagen', ''],
+    [undefined, undefined, 'Aktion fehlgeschlagen', '']
+  ];
+  for (const [text, code, title, hint] of cases) {
+    it(`${code ?? text}`, () => assert.deepEqual(friendlyError({ text, code }), { title, hint }));
+  }
+  it('BUSY hat Vorrang vor dem Rohtext', () => {
+    assert.equal(friendlyError({ text: 'Connection refused', code: 'BUSY' }).title, 'Ordner ist noch belegt');
   });
 });
