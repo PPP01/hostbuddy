@@ -67,6 +67,9 @@
     }
   }
 
+  // Brotkrumen des Wurzelpfads (nur zur Orientierung): »/« bzw. »/ › opt › fhem«.
+  const crumbs = $derived(['/', ...root.split('/').filter(Boolean)]);
+
   const menu = (event, folder) => openContextMenu(event, actions.menuFor(folder));
 </script>
 
@@ -153,7 +156,15 @@
     </button>
   {/if}
   {#if expanded}
-    <div class="card" aria-label="Unterordner">{@render level(root)}</div>
+    <div class="card" role="group" aria-label={startOpen ? 'Unterordner' : 'Ordner'}>
+      <div class="crumbs">
+        {#each crumbs as crumb, i (i)}
+          {#if i > 0}<span class="sep" aria-hidden="true">›</span>{/if}
+          <span>{crumb}</span>
+        {/each}
+      </div>
+      {@render level(root)}
+    </div>
   {/if}
 </div>
 
@@ -172,6 +183,20 @@
     background: var(--flaeche);
     border: 1px solid var(--linie);
     border-radius: 12px;
+  }
+
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--linie);
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
+  .sep {
+    color: var(--gedaempft);
   }
 
   ul {
@@ -193,7 +218,7 @@
     border-top: 1px solid var(--linie);
   }
 
-  .card > ul > li:first-child > .row {
+    .crumbs + ul > li:first-child > .row {
     border-top: 0;
   }
 
@@ -248,7 +273,8 @@
   }
 
   .row:hover .hov,
-  .row:focus-within .hov {
+  .row:focus-within .hov,
+  .row:has([aria-expanded='true']) .hov {
     opacity: 1;
   }
 
