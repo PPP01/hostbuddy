@@ -14,7 +14,8 @@ function writeFakeBrowser(dir) {
   return file;
 }
 
-const startFiles = (cacheDir) => fs.readdirSync(cacheDir).filter((f) => /^start-[0-9a-f]{16}\.html$/.test(f));
+// Feste Startdatei start.html; nur ein zweites gleichzeitiges Fenster bekommt start-<hex>.html.
+const startFiles = (cacheDir) => fs.readdirSync(cacheDir).filter((f) => /^start(-[0-9a-f]{16})?\.html$/.test(f));
 
 function startServer(home, extraEnv = {}) {
   const child = spawn('node', [path.resolve('server/index.js')], {
@@ -107,6 +108,9 @@ describe('server/index.js', () => {
       assert.equal((await openWindow()).status, 200);
       const files = startFiles(cacheDir);
       assert.equal(files.length, 2);
+      // Das erste Fenster nutzt die feste Datei (stabile Fensterkennung fürs Dock), das zweite eine Zufallsdatei.
+      assert.ok(files.includes('start.html'), files.join(', '));
+      assert.equal(files.filter((f) => /^start-[0-9a-f]{16}\.html$/.test(f)).length, 1);
       // Der Ersatz-Browser schreibt asynchron nach dem Start; kurz auf beide Aufrufe warten.
       const appLines = () => (fs.existsSync(browserLog) ? fs.readFileSync(browserLog, 'utf8') : '').split('\n').filter((l) => l.startsWith('--app='));
       for (let i = 0; i < 100 && appLines().length < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
@@ -161,6 +165,30 @@ describe('server/index.js', () => {
       ]);
       assert.equal(exitResult.code, 0);
       assert.equal(fs.existsSync(match[1]), false);
+    } finally {
+      try {
+        srv.child.kill('SIGKILL');
+      } catch {}
+      cleanup();
+    }
+  });
+
+  it('legt eine übrig gebliebene start.html mit 0600 neu an', async () => {
+    const { home, cleanup } = makeTempHome();
+    const cacheDir = path.join(home, '.cache/hostdock');
+    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const stale = path.join(cacheDir, 'start.html');
+    fs.writeFileSync(stale, 'alt', { mode: 0o644 });
+    fs.chmodSync(stale, 0o644);
+    const srv = startServer(home, { HOSTDOCK_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: path.join(home, 'b.log') });
+    try {
+      await srv.ready;
+      const ep = JSON.parse(fs.readFileSync(path.join(cacheDir, 'endpoint.json'), 'utf8'));
+      const headers = { 'X-SSM-Key': ep.key, 'X-SSM': '1', 'Content-Type': 'application/json' };
+      const r = await fetch(`http://127.0.0.1:${ep.port}/api/window`, { method: 'POST', headers, body: '{"force":true}' });
+      assert.equal(r.status, 200);
+      assert.equal(fs.statSync(stale).mode & 0o777, 0o600);
+      assert.match(fs.readFileSync(stale, 'utf8'), /name="t"\s+value="[0-9a-f]{64}"/);
     } finally {
       try {
         srv.child.kill('SIGKILL');

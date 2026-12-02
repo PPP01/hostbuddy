@@ -21,7 +21,7 @@ import { expandTarget } from './targets.js';
 import { procMountsReader, readSystemProcMounts } from './procmounts.js';
 import { createWorkspace } from './workspace.js';
 import { migrateLegacy } from './legacy.js';
-import { APP_ID, APP_NAME, cacheDir as appCacheDir, statePath as appStatePath } from './appId.js';
+import { APP_ID, APP_NAME, cacheDir as appCacheDir, startFilePath, statePath as appStatePath } from './appId.js';
 
 // Gültigkeit eines Einmal-Tokens (und seiner Startdatei) für ein neues Fenster.
 const TOKEN_TTL_MS = 60000;
@@ -167,11 +167,17 @@ export async function main() {
       onExchanged: removeStartFile
     });
 
-    // Neues Fenster: eigenes Einmal-Token in eigener Startdatei, damit sich parallele Aufrufe nicht überschreiben.
+    // Neues Fenster: eigenes Einmal-Token in eigener Startdatei. Die feste start.html ergibt eine stabile
+    // Fensterkennung, über die das Dock das Fenster dem Starter zuordnet (#13). Ist sie noch nicht eingelöst,
+    // bekommt ein zweites Fenster eine Zufallsdatei, damit kein Token überschrieben wird.
     async function openWindow() {
       const token = guard.issueToken();
-      const file = path.join(cacheDir, `start-${crypto.randomBytes(8).toString('hex')}.html`);
-      fs.writeFileSync(file, buildStartHtml(port, token), { encoding: 'utf8', mode: 0o600 });
+      const fixed = startFilePath(home);
+      const fixedBusy = [...startFiles.values()].some((entry) => entry.file === fixed);
+      const file = fixedBusy ? path.join(cacheDir, `start-${crypto.randomBytes(8).toString('hex')}.html`) : fixed;
+      // Neu anlegen statt überschreiben: Rechte einer übrig gebliebenen Datei werden nie übernommen.
+      fs.rmSync(file, { force: true });
+      fs.writeFileSync(file, buildStartHtml(port, token), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       const timer = setTimeout(() => removeStartFile(token), TOKEN_TTL_MS);
       timer.unref();
       startFiles.set(token, { file, timer });

@@ -27,6 +27,24 @@ export function pickBrowser(env, exists) {
   return CANDIDATES.find((c) => exists(c)) ?? null;
 }
 
+// Präfix der Fensterkennung je Browserprogramm (Brave ungemessen).
+const WINDOW_CLASS_PREFIX = {
+  'microsoft-edge': 'msedge',
+  'microsoft-edge-stable': 'msedge',
+  'brave-browser': 'brave'
+};
+
+/**
+ * Fensterkennung (Wayland-app_id bzw. WM_CLASS) des App-Fensters, das Chromium für `--app=file://<startFile>`
+ * vergibt: Host (leer) + »_« + Pfad mit »/« → »_«, dazu Präfix und Profilname. Gemessen am 02.12.2026 mit Edge:
+ * `msedge-__home_patric_.cache_hostdock_start-<hex>.html-Default`. null für unbekannte Browser.
+ */
+export function windowClass(browserCmd, startFile) {
+  const prefix = browserCmd ? WINDOW_CLASS_PREFIX[path.basename(browserCmd)] : undefined;
+  if (!prefix) return null;
+  return `${prefix}-_${startFile.replaceAll('/', '_')}-Default`;
+}
+
 export function browserArgs(url, profileDir) {
   return [`--app=${url}`, `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--disable-background-mode'];
 }

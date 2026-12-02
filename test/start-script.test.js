@@ -53,7 +53,7 @@ describe('bin/hostdock & bin/install-desktop', () => {
 
       const argsText = fs.readFileSync(argsFile, 'utf8');
       const cacheDir = path.join(home, '.cache/hostdock');
-      assert.match(argsText, new RegExp(`--app=file://${cacheDir}/start-[0-9a-f]{16}\\.html`));
+      assert.ok(argsText.includes(`--app=file://${cacheDir}/start.html`), argsText);
       assert.ok(argsText.includes(`--user-data-dir=${cacheDir}/profile`));
       assert.ok(argsText.includes('--no-first-run'));
       assert.ok(argsText.includes('--no-default-browser-check'));

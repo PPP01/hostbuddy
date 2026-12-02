@@ -14,7 +14,7 @@ describe('scripts/dev-fixture.js', () => {
       let match = null;
       const deadline = Date.now() + 15000;
       while (!match && Date.now() < deadline) {
-        match = /Start-URL[^\n]*?(file:\/\/\S+\/start-[0-9a-f]{16}\.html)/.exec(out);
+        match = /Start-URL[^\n]*?(file:\/\/\S+\/start\.html)/.exec(out);
         if (!match) await new Promise((r) => setTimeout(r, 50));
       }
       assert.ok(match, `Keine Start-URL:\n${out}`);

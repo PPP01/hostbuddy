@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { APP_ID, APP_NAME, LEGACY_ID, configDir, cacheDir, statePath, unitPrefix } from '../server/appId.js';
+import { APP_ID, APP_NAME, LEGACY_ID, configDir, cacheDir, startFilePath, statePath, unitPrefix } from '../server/appId.js';
 import { endpointPath } from '../server/endpoint.js';
 
 describe('server/appId.js', () => {
@@ -15,6 +15,7 @@ describe('server/appId.js', () => {
     assert.equal(cacheDir('/h'), '/h/.cache/hostdock');
     assert.equal(cacheDir('/h', LEGACY_ID), '/h/.cache/ssh-mounter');
     assert.equal(statePath('/h'), '/h/.config/hostdock/state.json');
+    assert.equal(startFilePath('/h'), '/h/.cache/hostdock/start.html');
     assert.equal(unitPrefix(), 'hostdock-automount');
     assert.equal(unitPrefix(LEGACY_ID), 'ssh-mounter-automount');
   });

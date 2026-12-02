@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { makeTempHome } from './helpers.js';
-import { browserArgs, createBrowser, pickBrowser } from '../server/browser.js';
+import { browserArgs, createBrowser, pickBrowser, windowClass } from '../server/browser.js';
 
 describe('pickBrowser', () => {
   it('nimmt HOSTDOCK_BROWSER, wenn vorhanden, sonst nichts', () => {
@@ -28,6 +28,30 @@ describe('browserArgs', () => {
       '--no-default-browser-check',
       '--disable-background-mode'
     ]);
+  });
+});
+
+// Gemessen am 02.12.2026 (Edge, Wayland): msedge-__home_patric_.cache_hostdock_start-d710629b9eadcb32.html-Default
+describe('windowClass', () => {
+  it('bildet die Fensterkennung von Edge aus dem Pfad der Startdatei', () => {
+    assert.equal(
+      windowClass('microsoft-edge', '/home/patric/.cache/hostdock/start.html'),
+      'msedge-__home_patric_.cache_hostdock_start.html-Default'
+    );
+    assert.equal(windowClass('microsoft-edge-stable', '/h/s.html'), 'msedge-__h_s.html-Default');
+  });
+
+  it('nutzt für Brave das Präfix brave', () => {
+    assert.equal(windowClass('brave-browser', '/h/s.html'), 'brave-__h_s.html-Default');
+  });
+
+  it('richtet sich nach dem Programmnamen, auch bei absolutem Pfad', () => {
+    assert.equal(windowClass('/opt/x/microsoft-edge', '/h/s.html'), 'msedge-__h_s.html-Default');
+  });
+
+  it('kennt andere Browser nicht', () => {
+    assert.equal(windowClass('firefox', '/h/s.html'), null);
+    assert.equal(windowClass(null, '/h/s.html'), null);
   });
 });
 
