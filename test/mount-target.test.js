@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { KIND, KIND_TABLE, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
+import { KIND, KIND_TABLE, kindOf, mountTarget, openSlots } from '../ui/src/lib/mountTarget.js';
 import { mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
 import { buildSmbHosts } from '../server/smb.js';
 
@@ -271,5 +271,64 @@ describe('partial, server, parent', () => {
     assert.equal(share.label, `${share.parent.label}: ${share.subPath}`);
     assert.equal(mountTarget({ alias: 'fhem' }).parent, undefined);
     assert.equal(mountTarget(nasServer).parent, undefined);
+  });
+});
+
+describe('openSlots: feste Aktionsplätze je Ziel', () => {
+  it('SSH-Host nicht eingehängt: code und files gesperrt, remote und terminal offen', () => {
+    assert.deepEqual(openSlots(mountTarget({ alias: 'web', mounted: false })), [
+      { key: 'code', disabled: true },
+      { key: 'files', disabled: true },
+      { key: 'remote', disabled: false },
+      { key: 'terminal', disabled: false }
+    ]);
+  });
+
+  it('SSH-Host eingehängt: alle vier offen', () => {
+    assert.deepEqual(openSlots(mountTarget({ alias: 'web', mounted: true })), [
+      { key: 'code', disabled: false },
+      { key: 'files', disabled: false },
+      { key: 'remote', disabled: false },
+      { key: 'terminal', disabled: false }
+    ]);
+  });
+
+  it('SSH-Ordner: code und files offen, wenn der Host ihn abdeckt', () => {
+    const covered = mountTarget({ alias: 'fhem', mounted: true }, '/opt/fhem');
+    assert.deepEqual(openSlots(covered).map((s) => s.disabled), [false, false, false, false]);
+  });
+
+  it('SSH-Ordner: code und files gesperrt ohne eigenen Mount und ohne Abdeckung', () => {
+    const idle = mountTarget({ alias: 'fhem', mounted: false, mounts: [{ path: '/opt/fhem', mountpoint: '/m/x' }] }, '/etc');
+    assert.deepEqual(openSlots(idle).map((s) => [s.key, s.disabled]), [
+      ['code', true],
+      ['files', true],
+      ['remote', false],
+      ['terminal', false]
+    ]);
+  });
+
+  it('SMB-Freigabe nicht eingehängt: nur code und files, gesperrt', () => {
+    assert.deepEqual(openSlots(mountTarget(smbShareHost(nasData, 'Zeug'))), [
+      { key: 'code', disabled: true },
+      { key: 'files', disabled: true }
+    ]);
+  });
+
+  it('SMB-Freigabe eingehängt: code und files offen', () => {
+    assert.deepEqual(openSlots(mountTarget(smbShareHost(nasData, 'Filme'))), [
+      { key: 'code', disabled: false },
+      { key: 'files', disabled: false }
+    ]);
+  });
+
+  it('SMB-Server: keine Plätze', () => {
+    assert.deepEqual(openSlots(mountTarget(nasServer)), []);
+  });
+
+  it('ändert target.actions nicht', () => {
+    const target = mountTarget({ alias: 'web', mounted: false });
+    openSlots(target);
+    assert.deepEqual(target.actions, ['remote', 'terminal', 'mount', 'password']);
   });
 });

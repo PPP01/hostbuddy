@@ -157,3 +157,17 @@ export function mountTarget(host, path) {
   // toggle: Ein- oder Aushängen, wo die Art es kennt (der SMB-Server nicht).
   return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
 }
+
+// Feste Aktionsplätze eines Ziels (Zeile der Oberfläche); anders als target.actions immer in derselben Reihenfolge.
+// code und files brauchen einen eingehängten Stand (eigener Mount oder Abdeckung); remote und terminal nicht.
+// SMB-Freigaben haben nur code und files, der SMB-Server keine Plätze.
+export function openSlots(target) {
+  const kind = kindOf(target);
+  if (kind === KIND.SMB_SERVER) return [];
+  const reachable = Boolean(target.mounted || target.covered);
+  const files = [
+    { key: 'code', disabled: !reachable },
+    { key: 'files', disabled: !reachable }
+  ];
+  return kind === KIND.SMB_SHARE ? files : [...files, { key: 'remote', disabled: false }, { key: 'terminal', disabled: false }];
+}
