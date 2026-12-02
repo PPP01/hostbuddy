@@ -21,7 +21,6 @@
     onSelect,
     disabled = false,
     actions,
-    buttonStyle = 'both',
     api,
     smb = [],
     editMode = false,
@@ -42,7 +41,6 @@
       {host}
       {target}
       {smb}
-      {buttonStyle}
       {disabled}
       {editMode}
       {actions}
@@ -83,25 +81,25 @@
     <MountLocation {target} />
     <MountTargetLine {target} {actions} disabled={locked} />
     <div class="actions">
-      <HostActions {target} {actions} {buttonStyle} panelHead />
+      <HostActions {target} {actions} panelHead />
     </div>
     {#if target.kind === KIND.SSH}
       <section class="part">
         <h3>Favoriten</h3>
-        <FavoriteList {host} {actions} {buttonStyle} {disabled} />
+        <FavoriteList {host} {actions} {disabled} />
       </section>
       {#if mountedPaths.length > 0}
         <section class="part">
           <h3>Eingehängt</h3>
           <ul class="rows">
             {#each mountedPaths as mountedPath (mountedPath)}
-              <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {buttonStyle} {disabled} />
+              <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {disabled} />
             {/each}
           </ul>
         </section>
       {/if}
       {#key host.alias}
-        <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} />
+        <FolderBrowser {host} {api} {actions} {disabled} />
       {/key}
     {/if}
   </div>

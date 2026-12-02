@@ -2,12 +2,12 @@
   import ActionButton from '../ActionButton.svelte';
 
   // Knopfleiste aus Aktionsschlüsseln (target.actions oder eine Auswahl davon).
-  let { keys, busy = false, detail = '', buttonStyle = 'both', onRun } = $props();
+  let { keys, busy = false, detail = '', onRun } = $props();
 </script>
 
 <div class="action-bar">
   {#each keys as key (key)}
-    <ActionButton action={key} {buttonStyle} {detail} primary={key === 'mount'} disabled={busy} onclick={() => onRun(key)} />
+    <ActionButton action={key} {detail} primary={key === 'mount'} disabled={busy} onclick={() => onRun(key)} />
   {/each}
 </div>
 

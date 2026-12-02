@@ -17,13 +17,13 @@ export const CODE_MODES = [
 ];
 
 export const ACTIONS = {
-  code: { icon: '⌨', label: 'Code', title: 'In VS Code öffnen' },
-  files: { icon: '📁', label: 'Dateien', title: 'Im Dateimanager öffnen' },
-  remote: { icon: '⇄', label: 'Remote', title: 'Per Remote-SSH öffnen' },
-  terminal: { icon: '>_', label: 'Terminal', title: 'Terminal öffnen' },
-  unmount: { icon: '⏏', label: 'Aushängen', title: 'Aushängen' },
-  mount: { icon: '⏻', label: 'Einhängen', title: 'Einhängen' },
-  password: { icon: '🔑', label: 'Passwort…', title: 'Passwort verwalten' }
+  code: { icon: 'code', label: 'Code', title: 'In VS Code öffnen' },
+  files: { icon: 'files', label: 'Dateien', title: 'Im Dateimanager öffnen' },
+  remote: { icon: 'remote', label: 'Remote', title: 'Per Remote-SSH öffnen' },
+  terminal: { icon: 'terminal', label: 'Terminal', title: 'Terminal öffnen' },
+  unmount: { icon: 'unmount', label: 'Aushängen', title: 'Aushängen' },
+  mount: { icon: 'mount', label: 'Einhängen', title: 'Einhängen' },
+  password: { icon: 'password', label: 'Passwort…', title: 'Passwort verwalten' }
 };
 
 export function sameAlias(a, b) {

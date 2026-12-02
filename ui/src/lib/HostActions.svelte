@@ -5,7 +5,7 @@
   // Knöpfe, Hinweis und Fehler eines Ziels (Eintrag oder Ordner, auch »/«).
   // hostLine: Host-Zeile der Listenansicht – ohne Ordnerfehler (der steht an der Teilmount-Zeile).
   // panelHead: Kopf der rechten Ansicht – zeigt wie der Host-Kopf Hinweis und Fehler, auch für einen Ordner.
-  let { target, actions, buttonStyle = 'both', detail = '', hostLine = false, panelHead = false } = $props();
+  let { target, actions, detail = '', hostLine = false, panelHead = false } = $props();
 
   const st = $derived(actions.stateFor(target.alias));
   const error = $derived(hostLine && hostLineHidesError(target, st) ? null : actions.visibleError(target, { panelHead }));
@@ -27,7 +27,7 @@
 </script>
 
 <div class="host-actions" bind:this={root} tabindex="-1">
-  <ActionBar keys={target.actions} busy={st.busy} {detail} {buttonStyle} onRun={(key) => actions.runAt(target, key)} />
+  <ActionBar keys={target.actions} busy={st.busy} {detail} onRun={(key) => actions.runAt(target, key)} />
 
   <!-- Der Hinweis gehört dem Kopf, nicht den Ordnerzeilen darunter. -->
   {#if note}

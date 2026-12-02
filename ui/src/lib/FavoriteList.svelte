@@ -2,7 +2,7 @@
   import { mountTarget } from './mountTarget.js';
   import MountRow from './MountRow.svelte';
 
-  let { host, actions, buttonStyle = 'both', disabled = false } = $props();
+  let { host, actions, disabled = false } = $props();
 
   const favorites = $derived(host.favorites ?? []);
 </script>
@@ -14,7 +14,7 @@
     {#each favorites as path (path)}
       {@const folder = mountTarget(host, path)}
       <!-- Jeder Pfad steht in favorites: der Stern entfernt den Favoriten. -->
-      <MountRow target={folder} {actions} label={path} mono {buttonStyle} {disabled} removeOnly />
+      <MountRow target={folder} {actions} label={path} mono {disabled} removeOnly />
     {/each}
   </ul>
 {/if}

@@ -6,7 +6,6 @@
   let {
     view,
     actions,
-    buttonStyle = 'both',
     disabled = false,
     editMode = false,
     api,
@@ -20,7 +19,7 @@
 </script>
 
 {#snippet line(host, target, handle, menuExtra)}
-  <ListRow {host} {target} {handle} {menuExtra} {disabled} {actions} {buttonStyle} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
+  <ListRow {host} {target} {handle} {menuExtra} {disabled} {actions} {api} {smb} {editMode} {onSmbLoad} {onSmbRemove} {onSmbAutoLoad} />
 {/snippet}
 
 <div class="list">

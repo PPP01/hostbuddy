@@ -14,7 +14,6 @@
     host,
     target,
     smb = [],
-    buttonStyle = 'both',
     disabled = false,
     editMode = false,
     actions,
@@ -80,7 +79,7 @@
 
 {#snippet shareRow(row)}
   {@const share = mountTarget(row.host)}
-  <MountRow target={share} {actions} label={row.name} {buttonStyle} {disabled} />
+  <MountRow target={share} {actions} label={row.name} {disabled} />
 {/snippet}
 
 {#snippet shareList(list)}
@@ -100,7 +99,7 @@
     {#if target.canPin}
       <PinToggle on={target.pinned} label={target.label} onToggle={() => actions.runAt(target, ...pinAction(target))} />
     {/if}
-    <span class="server-actions"><HostActions {target} {actions} {buttonStyle} /></span>
+    <span class="server-actions"><HostActions {target} {actions} /></span>
   </h2>
   <p class="endpoint">{target.endpoint}</p>
   {#if editMode}

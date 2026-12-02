@@ -8,7 +8,7 @@
   import PinToggle from './parts/PinToggle.svelte';
   import StatusDot from './parts/StatusDot.svelte';
 
-  let { host, api, actions, buttonStyle = 'both', disabled = false, startOpen = false } = $props();
+  let { host, api, actions, disabled = false, startOpen = false } = $props();
 
   // Je Pfad: { open, loading, error, dirs, truncated, loaded }. Der Baum gehört zu einem Server
   // (der Elternteil setzt {#key host.alias}); Laden passiert erst auf Klick.
@@ -102,7 +102,6 @@
                 keys={[folder.toggle]}
                 busy={actions.stateFor(folder.alias).busy}
                 detail={dir.path}
-                {buttonStyle}
                 onRun={(key) => actions.runAt(folder, key)}
               />
               {#if folder.canFavorite}

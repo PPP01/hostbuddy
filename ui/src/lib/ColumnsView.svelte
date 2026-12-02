@@ -9,7 +9,6 @@
   let {
     view,
     actions,
-    buttonStyle = 'both',
     disabled = false,
     editMode = false,
     api,
@@ -144,7 +143,6 @@
         onSelect={select}
         {disabled}
         {actions}
-        {buttonStyle}
         {api}
         {smb}
         {editMode}

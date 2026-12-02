@@ -8,7 +8,7 @@
   // Zeile der Listenansicht für alle Arten; Aktionen laufen am target (eine Teilmount-Zeile mit target.path).
   // handle: Ziehgriff der sortierbaren Zone; menuExtra: weitere Menüpunkte.
   // expandButton steht am Ende des Kopfs, expand darunter (aufklappbarer Bereich der Art).
-  let { target, actions, buttonStyle = 'both', handle, menuExtra = [], expandButton, expand } = $props();
+  let { target, actions, handle, menuExtra = [], expandButton, expand } = $props();
 </script>
 
 <div class="line">
@@ -21,7 +21,7 @@
     <strong class="alias">{target.label}</strong>
     {#if target.persistent}<PersistMark />{/if}
     <span class="endpoint">{target.endpoint}</span>
-    <HostActions {target} {actions} {buttonStyle} hostLine />
+    <HostActions {target} {actions} hostLine />
     {@render expandButton?.()}
   </div>
   {@render expand?.()}

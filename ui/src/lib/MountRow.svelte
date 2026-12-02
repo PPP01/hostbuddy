@@ -15,7 +15,6 @@
     target,
     actions,
     label = target.label,
-    buttonStyle = 'both',
     disabled = false,
     removeOnly = false,
     mono = false
@@ -47,7 +46,7 @@
   />
   <StatusDot mounted={target.mounted} />
   {#if mono}<code class="name">{label}</code>{:else}<span class="name">{label}</span>{/if}
-  <HostActions {target} {actions} {buttonStyle} detail={label} />
+  <HostActions {target} {actions} detail={label} />
   <MountLocation {target} />
 </li>
 

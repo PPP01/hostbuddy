@@ -413,7 +413,6 @@
       <ColumnsView
         {view}
         {actions}
-        buttonStyle={view.settings.buttons}
         disabled={!view.complete}
         {editMode}
         {api}
@@ -429,7 +428,6 @@
       <ListView
         {view}
         {actions}
-        buttonStyle={view.settings.buttons}
         disabled={!view.complete}
         {editMode}
         {api}

@@ -108,9 +108,9 @@ describe('viewModel', () => {
 
   it('ACTIONS', () => {
     assert.deepEqual(Object.keys(ACTIONS), ['code', 'files', 'remote', 'terminal', 'unmount', 'mount', 'password']);
-    assert.equal(ACTIONS.unmount.icon, '⏏');
+    assert.equal(ACTIONS.unmount.icon, 'unmount');
     assert.equal(ACTIONS.mount.title, 'Einhängen');
-    assert.deepEqual(ACTIONS.terminal, { icon: '>_', label: 'Terminal', title: 'Terminal öffnen' });
+    assert.deepEqual(ACTIONS.terminal, { icon: 'terminal', label: 'Terminal', title: 'Terminal öffnen' });
     assert.equal(ACTIONS.password.label, 'Passwort…');
   });
 

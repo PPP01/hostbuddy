@@ -13,7 +13,6 @@
     target,
     disabled = false,
     actions,
-    buttonStyle = 'both',
     api,
     handle,
     smb = [],
@@ -28,7 +27,7 @@
   let browserOpen = $state(false);
   let sharesOpen = $state(false);
 
-  const line = $derived({ target, actions, buttonStyle, handle, menuExtra });
+  const line = $derived({ target, actions, handle, menuExtra });
   const favoriteCount = $derived(host.favorites?.length ?? 0);
 </script>
 
@@ -51,14 +50,14 @@
         {favoritesOpen ? '▾' : '▸'} {favoriteCount} {favoriteCount === 1 ? 'Favorit' : 'Favoriten'}
       </button>
       {#if favoritesOpen}
-        <FavoriteList {host} {actions} {buttonStyle} {disabled} />
+        <FavoriteList {host} {actions} {disabled} />
       {/if}
     </div>
   {/if}
   {#if browserOpen}
     <div class="browser-area">
       {#key host.alias}
-        <FolderBrowser {host} {api} {actions} {buttonStyle} {disabled} startOpen />
+        <FolderBrowser {host} {api} {actions} {disabled} startOpen />
       {/key}
     </div>
   {/if}
@@ -78,7 +77,6 @@
           {host}
           {target}
           {smb}
-          {buttonStyle}
           {disabled}
           {editMode}
           {actions}

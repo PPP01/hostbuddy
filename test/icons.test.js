@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ICONS } from '../ui/src/lib/icons.js';
+import { ACTIONS } from '../ui/src/lib/viewModel.js';
 
 const NAMEN = [
   'host', 'smb', 'folder', 'favorite', 'pinned', 'mount', 'unmount', 'login', 'code', 'files',
@@ -25,5 +26,9 @@ describe('Symbolsatz (#13)', () => {
     }
   });
 
-  it.todo('jede Aktion in ACTIONS hat ein Symbol in ICONS (wird in Aufgabe 4 scharf geschaltet)');
+  it('jede Aktion in ACTIONS hat ein Symbol in ICONS', () => {
+    for (const [key, def] of Object.entries(ACTIONS)) {
+      assert.ok(Array.isArray(ICONS[def.icon]), `Aktion ${key}: Symbol »${def.icon}« fehlt in ICONS`);
+    }
+  });
 });
