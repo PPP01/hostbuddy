@@ -188,7 +188,8 @@
           aria-label="Basisverzeichnis für Mounts"
           spellcheck="false"
           autocomplete="off"
-          disabled={moving}
+          readonly={moving}
+          aria-busy={moving}
         />
         <Button type="submit" label="Umziehen …" disabled={moving} />
       </form>
