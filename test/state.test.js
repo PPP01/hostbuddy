@@ -58,7 +58,8 @@ import {
   setMountBaseMigration,
   targetsView,
   DEFAULT_MOUNT_BASE,
-  renameSshAlias
+  renameSshAlias,
+  editSmbServer
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -1615,4 +1616,63 @@ describe('renameSshAlias', () => {
   function findKey(obj, k) {
     return Object.keys(obj).find((x) => x === k);
   }
+});
+
+describe('editSmbServer', () => {
+  function build() {
+    let s = createGroup(emptyState(), 'H');
+    s = addSmbServer(s, { host: 'nas', user: 'u', domain: 'D', group: 'H' });
+    s = addSmbServer(s, { host: 'andere' });
+    s = setHostGroup(s, 'nas', 'H');
+    s = applyLayout(s, [{ name: 'H', hosts: [smbKey('nas'), 'nas'] }], [smbKey('nas'), 'nas']);
+    s = setFavoriteLevel(s, { kind: 'smb', host: 'nas', share: 'daten' }, 1);
+    s = setFavoriteLevel(s, { kind: 'ssh', alias: 'nas' }, 1);
+    s = setPersistent(s, { kind: 'smb', host: 'nas', share: 'daten' }, true);
+    s = recordRecent(s, { kind: 'smb', host: 'nas', share: 'daten' }, '2026-12-01T10:00:00.000Z');
+    s = setTarget(s, { kind: 'smb', host: 'nas', share: 'daten' }, '~/mnt/daten', { shared: false });
+    s = setPasswordFlag(s, passwordKey('smb', 'nas'), true);
+    s = setPasswordFlag(s, passwordKey('ssh', 'nas'), true);
+    return s;
+  }
+
+  it('benennt den Host überall um und lässt den SSH-Alias gleichen Namens unberührt', () => {
+    const s = editSmbServer(build(), 'NAS', { host: 'nas2', user: 'neu', domain: '' });
+    assert.deepEqual(s.smb, [{ host: 'nas2', user: 'neu', domain: '' }, { host: 'andere', user: '', domain: '' }]);
+    assert.equal(s.hostGroup[smbKey('nas2')], 'H');
+    assert.equal(s.hostGroup[smbKey('nas')], undefined);
+    assert.equal(s.hostGroup.nas, 'H');
+    assert.deepEqual(s.order.H, [smbKey('nas2'), 'nas']);
+    assert.deepEqual(s.favorites.map((f) => [f.kind, f.alias ?? f.host, f.share]), [
+      ['smb', 'nas2', 'daten'],
+      ['ssh', 'nas', undefined]
+    ]);
+    assert.deepEqual(s.persistent, [{ kind: 'smb', host: 'nas2', share: 'daten' }]);
+    assert.deepEqual(s.recent.map((r) => [r.kind, r.host, r.share]), [['smb', 'nas2', 'daten']]);
+    assert.deepEqual(s.targets.map((x) => [x.kind, x.host, x.share, x.target]), [['smb', 'nas2', 'daten', '~/mnt/daten']]);
+    assert.equal(hasPasswordFlag(s, passwordKey('smb', 'nas2')), true);
+    assert.equal(hasPasswordFlag(s, passwordKey('smb', 'nas')), false);
+    assert.equal(hasPasswordFlag(s, passwordKey('ssh', 'nas')), true);
+  });
+
+  it('ändert nur Benutzer und Domain bei gleichem Host', () => {
+    const s = editSmbServer(build(), 'nas', { host: 'nas', user: 'x', domain: 'Y' });
+    assert.deepEqual(s.smb[0], { host: 'nas', user: 'x', domain: 'Y' });
+    assert.equal(s.hostGroup[smbKey('nas')], 'H');
+    assert.equal(hasPasswordFlag(s, passwordKey('smb', 'nas')), true);
+  });
+
+  it('nimmt eine reine Änderung der Schreibweise an', () => {
+    const s = editSmbServer(build(), 'nas', { host: 'NAS', user: 'u', domain: 'D' });
+    assert.equal(s.smb[0].host, 'NAS');
+    assert.equal(s.hostGroup[smbKey('nas')], 'H');
+    assert.equal(s.favorites[0].host, 'NAS');
+  });
+
+  it('meldet UNKNOWN_SERVER, INVALID und DUPLICATE', () => {
+    const s = build();
+    assert.throws(() => editSmbServer(s, 'fehlt', { host: 'x' }), { code: 'UNKNOWN_SERVER' });
+    assert.throws(() => editSmbServer(s, 'nas', { host: 'bad host' }), { code: 'INVALID' });
+    assert.throws(() => editSmbServer(s, 'nas', { host: 'nas', user: 'a\nb' }), { code: 'INVALID' });
+    assert.throws(() => editSmbServer(s, 'nas', { host: 'ANDERE' }), { code: 'DUPLICATE' });
+  });
 });

@@ -25,6 +25,7 @@ import {
   setGroupCollapsed,
   buildView,
   addSmbServer,
+  editSmbServer,
   updateSmbServer,
   removeSmbServer,
   setPersistent,
@@ -583,24 +584,25 @@ export function createApp(deps) {
   }
 
   /**
-   * Zieht ein gemerktes Passwort im Schlüsselbund auf den neuen Alias um; liefert bei Fehler einen Hinweis. Liegt das
-   * Passwort danach nicht am neuen Alias, fällt dessen Merkzeichen weg, damit Zustand und Schlüsselbund übereinstimmen.
+   * Zieht ein gemerktes Passwort im Schlüsselbund auf den neuen Alias bzw. Host um (`kind`: SSH oder SMB); liefert bei
+   * Fehler einen Hinweis. Liegt das Passwort danach nicht am neuen Schlüssel, fällt dessen Merkzeichen weg, damit
+   * Zustand und Schlüsselbund übereinstimmen.
    */
-  async function movePassword(oldAlias, newAlias) {
+  async function movePassword(oldAlias, newAlias, kind = KIND.SSH) {
     try {
-      const password = await secrets.get({ kind: KIND.SSH, host: oldAlias });
+      const password = await secrets.get({ kind, host: oldAlias });
       if (typeof password !== 'string' || password === '') throw new Error('Kein Passwort im Schlüsselbund gefunden.');
-      await secrets.set({ kind: KIND.SSH, host: newAlias, password });
+      await secrets.set({ kind, host: newAlias, password });
     } catch (err) {
       try {
-        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, newAlias), false));
+        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey(kind, newAlias), false));
       } catch {
         // Zustand nicht beschreibbar: Das Einhängen fragt dann ohnehin nach dem Passwort.
       }
       return `Passwort konnte nicht übernommen werden: ${err.message} Bitte neu eingeben.`;
     }
     try {
-      await secrets.remove({ kind: KIND.SSH, host: oldAlias });
+      await secrets.remove({ kind, host: oldAlias });
     } catch (err) {
       return `Passwort übernommen, der alte Eintrag im Schlüsselbund konnte aber nicht entfernt werden: ${err.message}`;
     }
@@ -930,6 +932,35 @@ export function createApp(deps) {
         const choice = parseGroupChoice(body, s);
         if (!choice.ok) throw makeCodedError('INVALID', choice.error);
         return addSmbServer(s, { host: body.host, user: body.user, domain: body.domain, group: choice.group });
+      });
+    }],
+
+    ['POST /api/smb/servers/update', async (_req, res, body) => {
+      const server = requireTarget(res, { kind: KIND.SMB, host: body.host });
+      if (!server) return;
+      if (smb.list().some((m) => m.host.toLowerCase() === server.host.toLowerCase())) {
+        sendJson(res, 409, { error: 'Erst aushängen.', code: 'MOUNTED' });
+        return;
+      }
+      const newHost = body.newHost ?? server.host;
+      // Ohne `group` und `newGroup` behält der Server seine Gruppe (beim Umbenennen unter dem neuen Schlüssel).
+      const keepGroup = body.group === undefined && body.newGroup === undefined;
+      const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SMB, server.host));
+      await mutateStateLocal(res, (s) => {
+        let next = editSmbServer(s, server.host, { host: newHost, user: body.user, domain: body.domain });
+        if (!keepGroup) {
+          const choice = parseGroupChoice(body, s);
+          if (!choice.ok) throw makeCodedError('INVALID', choice.error);
+          if (choice.group !== '') next = ensureGroup(next, choice.group);
+          next = setHostGroup(next, smbKey(newHost), choice.group);
+        }
+        return next;
+      }, async () => {
+        // Der Schlüssel (kleingeschrieben) ändert sich nur bei einem anderen Host, nicht bei anderer Schreibweise.
+        if (smbKey(newHost) === smbKey(server.host)) return {};
+        const note = hadPassword ? await movePassword(server.host, newHost, KIND.SMB) : undefined;
+        smb.forget(server.host);
+        return note ? { note } : {};
       });
     }],
 

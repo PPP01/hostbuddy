@@ -917,6 +917,33 @@ export function renameSshAlias(state, oldAlias, newAlias) {
   });
 }
 
+/**
+ * Ändert Host, Benutzer und Domain eines SMB-Servers (`host` ohne Beachtung der Schreibweise). Ein neuer Host zieht
+ * Gruppe, Reihenfolge, Favoriten, Dauerhaft-, Verlaufs- und Zieleinträge sowie das Passwort-Merkzeichen mit.
+ */
+export function editSmbServer(state, host, { host: newHost, user = '', domain = '' } = {}) {
+  const smb = normalizeSmbServers(state.smb);
+  const current = findSmbServer(smb, host);
+  if (!current) {
+    throw makeCodedError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
+  }
+  if (!isValidHost(newHost) || !isValidCredField(user) || !isValidCredField(domain)) {
+    throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
+  }
+  const clash = findSmbServer(smb, newHost);
+  if (clash && clash !== current) {
+    throw makeCodedError('DUPLICATE', `SMB-Server "${newHost}" existiert bereits.`);
+  }
+  const oldKey = smbKey(current.host);
+  const moved = rekey(state, {
+    isOld: (e) => e.kind === 'smb' && smbKey(e.host) === oldKey,
+    renamed: (e) => ({ ...e, host: newHost }),
+    oldKey,
+    newKey: smbKey(newHost)
+  });
+  return { ...moved, smb: smb.map((s) => (s === current ? { host: newHost, user, domain } : s)) };
+}
+
 /** Markiert einen Eintrag als dauerhaft (beim Login automatisch eingehängt) oder hebt das auf; neu ans Ende, Gleichheit nach entryKey. */
 export function setPersistent(state, entry, persistent) {
   const normalized = normalizeEntry(entry);

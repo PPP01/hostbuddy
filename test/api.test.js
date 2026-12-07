@@ -1216,6 +1216,72 @@ describe('SMB-Routen', () => {
     });
   });
 
+  it('POST /api/smb/servers/update ändert Host, Benutzer und Gruppe in einem Schritt', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'], favorites: [{ kind: 'smb', host: 'nas', share: 'daten', level: 1 }] });
+    await withHarness({ initialState, secretStore: new Map([['smb:nas', 'geheim']]) }, async ({ h, post }) => {
+      const res = await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas2', user: 'neu', domain: 'D', newGroup: 'Speicher' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true });
+      const st = h.getState();
+      assert.deepEqual(st.smb, [{ host: 'nas2', user: 'neu', domain: 'D' }]);
+      assert.equal(st.hostGroup['smb:nas2'], 'Speicher');
+      assert.equal(st.hostGroup['smb:nas'], undefined);
+      assert.ok(st.groups.includes('Speicher'));
+      assert.equal(st.favorites[0].host, 'nas2');
+      assert.deepEqual(st.passwords, ['smb:nas2']);
+      assert.ok(h.smbCalls.some((c) => c.fn === 'forget' && c.host === 'nas'));
+      assert.equal(h.secretStore.get('smb:nas2'), 'geheim');
+      assert.equal(h.secretStore.has('smb:nas'), false);
+    });
+  });
+
+  it('POST /api/smb/servers/update ohne Hostwechsel lässt Gruppe, Passwort und Cache unberührt', async () => {
+    await withHarness({ initialState: SMB_STATE({ groups: ['Samba'], hostGroup: { 'smb:nas': 'Samba' }, passwords: ['smb:nas'] }) }, async ({ h, post }) => {
+      const group = 'Samba';
+      const res = await post('/api/smb/servers/update', { host: 'nas', newHost: 'NAS', user: 'x', domain: '' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().smb, [{ host: 'NAS', user: 'x', domain: '' }]);
+      assert.equal(h.getState().hostGroup['smb:nas'], group);
+      assert.deepEqual(h.getState().passwords, ['smb:nas']);
+      assert.equal(h.smbCalls.filter((c) => c.fn === 'forget').length, 0);
+      assert.equal(h.secretCalls.length, 0);
+    });
+  });
+
+  it('POST /api/smb/servers/update meldet Fehler beim Passwort-Umzug als note und entfernt das Merkzeichen', async () => {
+    const initialState = SMB_STATE({ passwords: ['smb:nas'] });
+    await withHarness({ initialState }, async ({ h, post }) => {
+      const res = await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas2', user: '', domain: '' });
+      assert.equal(res.status, 200);
+      const json = await res.json();
+      assert.equal(json.note, 'Passwort konnte nicht übernommen werden: Kein Passwort im Schlüsselbund gefunden. Bitte neu eingeben.');
+      assert.deepEqual(h.getState().passwords, []);
+    });
+  });
+
+  it('POST /api/smb/servers/update lehnt eingehängte, unbekannte, doppelte und ungültige Angaben ab', async () => {
+    const initialState = SMB_STATE({ smb: [{ host: 'nas', user: '', domain: '' }, { host: 'zwei', user: '', domain: '' }] });
+    const mounted = { smb: { list: () => [{ host: 'NAS', share: 'daten', mountpoint: '/r/nas/daten', linkPath: '/m/x' }] } };
+    await withHarness({ initialState, ...mounted }, async ({ h, post }) => {
+      const res = await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas2', user: '', domain: '' });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'MOUNTED');
+      assert.equal(h.getState().smb[0].host, 'nas');
+    });
+    await withHarness({ initialState }, async ({ h, post }) => {
+      assert.equal((await post('/api/smb/servers/update', { host: 'fehlt', newHost: 'x', user: '', domain: '' })).status, 404);
+      const dup = await post('/api/smb/servers/update', { host: 'nas', newHost: 'ZWEI', user: '', domain: '' });
+      assert.equal(dup.status, 400);
+      assert.equal((await dup.json()).code, 'DUPLICATE');
+      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'bad host', user: '', domain: '' })).status, 400);
+      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas', user: '', domain: '', newGroup: '   ' })).status, 400);
+      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas', user: '', domain: '', group: 'Fehlt' })).status, 400);
+      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'x', user: '', domain: '' }, {})).status, 403);
+      assert.equal(h.getState().smb[0].host, 'nas');
+      assert.equal(h.smbCalls.filter((c) => c.fn === 'forget').length, 0);
+    });
+  });
+
   it('Löschen eines SMB-Servers vergisst seine Freigaben', async () => {
     const loaded = new Set();
     const smb = {
