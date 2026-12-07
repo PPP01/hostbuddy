@@ -100,7 +100,8 @@ function makeHarness(overrides = {}) {
       forget: (host) => { smbCalls.push({ fn: 'forget', host }); },
       ...overrides.smb
     },
-    loadHosts: () => overrides.hostsResult ?? {
+    // hostsResult darf eine Funktion sein, damit sich die Konfiguration während eines Tests ändern kann.
+    loadHosts: () => (typeof overrides.hostsResult === 'function' ? overrides.hostsResult() : overrides.hostsResult) ?? {
       hosts: [{ alias: 'docker1', hostName: '10.0.0.1', sourceFile: 'c' }],
       groupHints: {},
       complete: true
@@ -111,6 +112,8 @@ function makeHarness(overrides = {}) {
       upsert: async (input) => {
         hostFileCalls.push({ fn: 'upsert', ...input });
         if (overrides.hostFileError) throw overrides.hostFileError;
+        // Hook für Tests, die während des Schreibens etwas tun (z. B. die Ansicht laden).
+        if (overrides.onUpsert) await overrides.onUpsert(input);
         return { backupPath: null };
       },
       remove: async (alias) => {
@@ -2992,6 +2995,326 @@ describe('Basisverzeichnis wechseln (#8)', () => {
     try {
       assert.equal((await post('/api/mount-base', { mountBase: '~/netz' })).status, 409);
       assert.equal((await post('/api/mount-base/retry', {})).status, 409);
+    } finally {
+      await h.stop();
+    }
+  });
+});
+
+describe('Hosts bearbeiten und löschen', () => {
+  const hn = (value) => [{ key: 'HostName', value }];
+  const managedHost = (alias, extra = {}) => ({
+    alias,
+    sourceFile: '/h/.ssh/hostdock.config',
+    options: hn('10.0.0.1'),
+    block: { file: '/h/.ssh/hostdock.config', start: 2, end: 4 },
+    sharedBlock: false,
+    managed: true,
+    ...extra
+  });
+  const hostsOf = (...hosts) => ({ hosts, groupHints: {}, complete: true });
+
+  async function setup(overrides = {}) {
+    const h = makeHarness({ hostsResult: hostsOf(managedHost('docker1')), ...overrides });
+    const baseUrl = await h.start();
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body) => fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-SSM': '1' },
+      body: JSON.stringify(body)
+    });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    return { h, post, get };
+  }
+
+  it('Update ohne Umbenennen schreibt mit previousAlias und behält die Gruppe', async () => {
+    const { h, post } = await setup();
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', options: hn(' 10.0.0.5 ') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, backupPath: null });
+      assert.deepEqual(h.hostFileCalls, [{
+        fn: 'upsert', previousAlias: 'docker1', alias: 'docker1', options: hn('10.0.0.5'), group: undefined
+      }]);
+      assert.equal(h.getState().hostGroup.docker1, 'Docker');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Update setzt eine gewählte oder neue Gruppe und lehnt Ungültiges ab', async () => {
+    const { h, post } = await setup();
+    try {
+      let res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), group: '' });
+      assert.equal(res.status, 200);
+      assert.equal(h.hostFileCalls.at(-1).group, '');
+      assert.equal(h.getState().hostGroup.docker1, undefined);
+
+      res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), newGroup: 'Labor' });
+      assert.equal(res.status, 200);
+      assert.equal(h.hostFileCalls.at(-1).group, 'Labor');
+      assert.ok(h.getState().groups.includes('Labor'));
+      assert.equal(h.getState().hostGroup.docker1, 'Labor');
+
+      const calls = h.hostFileCalls.length;
+      assert.equal((await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), group: 'Fehlt' })).status, 400);
+      assert.equal((await post('/api/hosts/update', { alias: 'docker1', options: [{ key: 'Include', value: 'x' }] })).status, 400);
+      assert.equal((await post('/api/hosts/update', { alias: 'docker1', newAlias: '-x', options: [] })).status, 400);
+      assert.equal(h.hostFileCalls.length, calls);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Umbenennen zieht Favorit und Gruppe mit, auch wenn die Ansicht währenddessen geladen wird', async () => {
+    let current = hostsOf(managedHost('docker1'));
+    let midView = null;
+    let get;
+    const { h, post, get: g } = await setup({
+      hostsResult: () => current,
+      initialState: {
+        seeded: true,
+        groups: ['Docker'],
+        hostGroup: { docker1: 'Docker' },
+        favorites: [{ kind: 'ssh', alias: 'docker1', level: 1 }]
+      },
+      // Die Konfiguration nennt den Host schon neu, der Zustand ist noch nicht umgeschrieben.
+      onUpsert: async () => {
+        current = hostsOf(managedHost('docker9'));
+        midView = await (await get('/api/hosts')).json();
+      }
+    });
+    get = g;
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+      assert.ok(midView, 'Ansicht wurde während des Schreibens geladen');
+      assert.equal(h.hostFileCalls[0].previousAlias, 'docker1');
+      assert.equal(h.hostFileCalls[0].alias, 'docker9');
+      const state = h.getState();
+      assert.equal(state.hostGroup.docker9, 'Docker');
+      assert.equal(state.hostGroup.docker1, undefined);
+      assert.deepEqual(state.favorites, [{ kind: 'ssh', alias: 'docker9', level: 1 }]);
+
+      // Nach dem Schreiben räumt das nächste Laden nichts Gültiges weg.
+      const view = await (await get('/api/hosts')).json();
+      assert.equal(view.groups.find((gr) => gr.name === 'Docker').hosts[0].alias, 'docker9');
+      assert.deepEqual(h.getState().favorites, [{ kind: 'ssh', alias: 'docker9', level: 1 }]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Umbenennen zieht ein gemerktes Passwort im Schlüsselbund um', async () => {
+    const secretStore = new Map([['ssh:docker1', 'geheim']]);
+    const { h, post } = await setup({
+      secretStore,
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] }
+    });
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, backupPath: null });
+      assert.deepEqual(h.secretCalls, [
+        { fn: 'get', kind: 'ssh', host: 'docker1' },
+        { fn: 'set', kind: 'ssh', host: 'docker9', password: 'geheim' },
+        { fn: 'remove', kind: 'ssh', host: 'docker1' }
+      ]);
+      assert.deepEqual([...secretStore], [['ssh:docker9', 'geheim']]);
+      assert.deepEqual(h.getState().passwords, ['docker9']);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('nur andere Schreibweise: Passwort bleibt, wo es ist', async () => {
+    const secretStore = new Map([['ssh:docker1', 'geheim']]);
+    const { h, post } = await setup({
+      secretStore,
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] }
+    });
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'Docker1', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.secretCalls, []);
+      assert.deepEqual([...secretStore], [['ssh:docker1', 'geheim']]);
+      assert.equal(h.getState().hostGroup.Docker1, 'Docker');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('ein Fehler beim Umziehen des Passworts wird zum Hinweis', async () => {
+    const { h, post } = await setup({
+      secretStore: new Map([['ssh:docker1', 'geheim']]),
+      secretsSetError: Object.assign(new Error('Schlüsselbund gesperrt.'), { code: 'KEYRING_FAILED' }),
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] }
+    });
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {
+        ok: true,
+        backupPath: null,
+        note: 'Passwort konnte nicht übernommen werden: Schlüsselbund gesperrt.'
+      });
+      // Das alte Passwort bleibt, solange das neue nicht gespeichert ist.
+      assert.equal(h.secretCalls.some((c) => c.fn === 'remove'), false);
+      assert.equal(h.getState().hostGroup.docker9, 'Docker');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Update lehnt Unbekanntes, Fremdes, Eingehängtes und doppelte Aliase ab', async () => {
+    const { h, post } = await setup({
+      hostsResult: hostsOf(managedHost('docker1'), managedHost('fremd', { managed: false, sourceFile: '/h/.ssh/config' }), managedHost('docker2')),
+      mounted: [{ alias: 'docker1', partial: true, remotePath: '/x', mountpoint: '/m' }]
+    });
+    try {
+      let res = await post('/api/hosts/update', { alias: 'fehlt', options: [] });
+      assert.equal(res.status, 404);
+      assert.equal((await res.json()).code, 'UNKNOWN_HOST');
+
+      res = await post('/api/hosts/update', { alias: 'fremd', options: [] });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'NOT_MANAGED');
+
+      res = await post('/api/hosts/update', { alias: 'docker1', options: [] });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Erst aushängen.', code: 'MOUNTED' });
+
+      res = await post('/api/hosts/update', { alias: 'docker2', newAlias: 'DOCKER1', options: [] });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error, 'Alias existiert bereits.');
+
+      assert.deepEqual(h.hostFileCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Update reicht Fehler der Host-Datei mit Status durch', async () => {
+    const { h, post } = await setup({
+      hostFileError: Object.assign(new Error('Geändert.'), { code: 'CONFIG_CHANGED' })
+    });
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: [] });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'CONFIG_CHANGED');
+      assert.equal(h.getState().hostGroup.docker1, 'Docker');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Update und Delete verlangen eine vollständige Konfiguration', async () => {
+    const { h, post } = await setup({ hostsResult: { ...hostsOf(managedHost('docker1')), complete: false } });
+    try {
+      assert.equal((await post('/api/hosts/update', { alias: 'docker1', options: [] })).status, 409);
+      assert.equal((await post('/api/hosts/delete', { alias: 'docker1' })).status, 409);
+      assert.deepEqual(h.hostFileCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Delete entfernt Host und Passwort', async () => {
+    const secretStore = new Map([['ssh:docker1', 'geheim']]);
+    const { h, post } = await setup({
+      secretStore,
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] }
+    });
+    try {
+      const res = await post('/api/hosts/delete', { alias: 'Docker1' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, backupPath: null });
+      assert.deepEqual(h.hostFileCalls, [{ fn: 'remove', alias: 'docker1' }]);
+      assert.deepEqual(h.secretCalls, [{ fn: 'remove', kind: 'ssh', host: 'docker1' }]);
+      assert.equal(secretStore.size, 0);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Delete: Schlüsselbund-Fehler wird zum Hinweis, wenn ein Passwort gemerkt war', async () => {
+    const { h, post } = await setup({
+      secretsRemoveError: Object.assign(new Error('Schlüsselbund gesperrt.'), { code: 'KEYRING_FAILED' }),
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] }
+    });
+    try {
+      const res = await post('/api/hosts/delete', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {
+        ok: true,
+        backupPath: null,
+        note: 'Passwort konnte nicht entfernt werden: Schlüsselbund gesperrt.'
+      });
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Delete: ohne gemerktes Passwort bleibt ein Schlüsselbund-Fehler still', async () => {
+    const { h, post } = await setup({
+      secretsRemoveError: Object.assign(new Error('secret-tool fehlt.'), { code: 'NOT_INSTALLED' })
+    });
+    try {
+      const res = await post('/api/hosts/delete', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, backupPath: null });
+      assert.deepEqual(h.secretCalls, [{ fn: 'remove', kind: 'ssh', host: 'docker1' }]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Delete lehnt Unbekanntes, Eingehängtes und Fremdes ab', async () => {
+    const { h, post } = await setup({
+      hostsResult: hostsOf(managedHost('docker1'), managedHost('fremd', { managed: false, sourceFile: '/h/.ssh/config' })),
+      mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }]
+    });
+    try {
+      assert.equal((await post('/api/hosts/delete', { alias: 'fehlt' })).status, 404);
+      const mounted = await post('/api/hosts/delete', { alias: 'docker1' });
+      assert.equal(mounted.status, 409);
+      assert.equal((await mounted.json()).code, 'MOUNTED');
+      const foreign = await post('/api/hosts/delete', { alias: 'fremd' });
+      assert.equal(foreign.status, 409);
+      assert.equal((await foreign.json()).code, 'NOT_MANAGED');
+      assert.deepEqual(h.hostFileCalls, []);
+      assert.deepEqual(h.secretCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('GET /api/hosts sendet options, managed und sharedBlock, aber keinen block', async () => {
+    const { h, get } = await setup();
+    try {
+      const data = await (await get('/api/hosts')).json();
+      const host = data.groups.find((gr) => gr.name === 'Docker').hosts[0];
+      assert.deepEqual(host.options, hn('10.0.0.1'));
+      assert.equal(host.managed, true);
+      assert.equal(host.sharedBlock, false);
+      assert.equal('block' in host, false);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('parseGroupChoice lehnt einen leeren newGroup ab', async () => {
+    const { h, post } = await setup();
+    try {
+      for (const newGroup of ['', '   ']) {
+        const created = await post('/api/hosts', { alias: 'neu1', options: hn('10.0.0.9'), newGroup });
+        assert.equal(created.status, 400, `POST /api/hosts mit newGroup ${JSON.stringify(newGroup)}`);
+        const updated = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), newGroup });
+        assert.equal(updated.status, 400, `update mit newGroup ${JSON.stringify(newGroup)}`);
+        const smbRes = await post('/api/smb/servers', { host: 'nas9', newGroup });
+        assert.equal(smbRes.status, 400, `SMB mit newGroup ${JSON.stringify(newGroup)}`);
+      }
+      assert.deepEqual(h.hostFileCalls, []);
     } finally {
       await h.stop();
     }

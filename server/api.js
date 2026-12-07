@@ -18,6 +18,7 @@ import {
   deleteGroup,
   applyLayout,
   setHostGroup,
+  renameSshAlias,
   setFavoriteLevel,
   setFavoritesOrder,
   setSettings,
@@ -153,22 +154,29 @@ function sendStateError(res, err) {
   sendJson(res, status, { error: err.message, code: err.code });
 }
 
-// Gruppenwahl beim Anlegen: `newGroup` (nicht leer) hat Vorrang und wird bei Bedarf angelegt,
-// `group` muss '' oder eine bestehende Gruppe sein.
+// Gruppenwahl beim Anlegen und Bearbeiten: `newGroup` hat Vorrang und wird vom Aufrufer bei Bedarf angelegt
+// (leer → Fehler statt still »ohne Gruppe«), `group` muss '' oder eine bestehende Gruppe sein.
 function parseGroupChoice(body, state) {
-  if (typeof body.newGroup === 'string' && body.newGroup !== '') {
+  if (typeof body.newGroup === 'string') {
+    if (body.newGroup.trim() === '') return { ok: false, error: 'Name der neuen Gruppe fehlt.' };
     try {
       ensureGroup(state, body.newGroup);
     } catch (err) {
       return { ok: false, error: err.message };
     }
-    return { ok: true, group: body.newGroup, create: !state.groups.includes(body.newGroup) };
+    return { ok: true, group: body.newGroup };
   }
   const group = body.group ?? '';
   if (typeof group !== 'string' || (group !== '' && !state.groups.includes(group))) {
     return { ok: false, error: 'Unbekannte Gruppe.' };
   }
-  return { ok: true, group, create: false };
+  return { ok: true, group };
+}
+
+// Eingehängt ist ein Host auch dann, wenn nur ein Ordner von ihm eingehängt ist.
+function isAliasMounted(mounted, alias) {
+  const lower = alias.toLowerCase();
+  return mounted.some((m) => m.alias.toLowerCase() === lower);
 }
 
 /**
@@ -514,7 +522,8 @@ export function createApp(deps) {
     if (complete) {
       const aliases = hosts.map((h) => h.alias);
       state = seedFromHints(state, groupHints, aliases);
-      state = pruneState(state, aliases);
+      // Während eines Host-Schreibvorgangs passen Konfiguration und Zustand kurz nicht zusammen (Umbenennen).
+      if (hostWrites === 0) state = pruneState(state, aliases);
     }
     if (JSON.stringify(state) !== before) {
       // Ein nicht beschreibbarer Zustandsordner darf die Liste nicht blockieren; alles wird pro Request neu berechnet.
@@ -530,8 +539,60 @@ export function createApp(deps) {
     } catch {
       smbMounted = [];
     }
-    const view = buildView(hosts, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
+    // Die Blockgrenzen (`block`) braucht nur der Server.
+    const sent = hosts.map(({ block: _block, ...host }) => host);
+    const view = buildView(sent, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
     return { state, complete, smbMounted, view };
+  }
+
+  // Zahl laufender Host-Schreibvorgänge (Konfiguration und Zustand); solange > 0, räumt loadView nicht auf.
+  let hostWrites = 0;
+
+  async function withHostWrite(fn) {
+    hostWrites += 1;
+    try {
+      return await fn();
+    } finally {
+      hostWrites -= 1;
+    }
+  }
+
+  // Bearbeiten und Löschen: vollständige Konfiguration und bekannter Host (sonst 409 bzw. 404 senden, null liefern).
+  function requireKnownHost(res, alias) {
+    const data = requireComplete(res);
+    if (!data) return null;
+    const host = findHost(data.hosts, alias);
+    if (!host) {
+      sendJson(res, 404, { error: 'Unbekannter Host.', code: 'UNKNOWN_HOST' });
+      return null;
+    }
+    return { data, host };
+  }
+
+  // Fremde Hosts (außerhalb der eigenen Datei) und eingehängte Hosts sind nicht änderbar: 409 senden, true liefern.
+  function rejectNotManaged(res, host) {
+    if (host.managed) return false;
+    sendJson(res, 409, { error: 'Host wird nicht von HostDock verwaltet.', code: 'NOT_MANAGED' });
+    return true;
+  }
+
+  function rejectMounted(res, host) {
+    if (!isAliasMounted(mounts.list(), host.alias)) return false;
+    sendJson(res, 409, { error: 'Erst aushängen.', code: 'MOUNTED' });
+    return true;
+  }
+
+  // Zieht ein gemerktes Passwort im Schlüsselbund auf den neuen Alias um; liefert bei Fehler einen Hinweis.
+  async function movePassword(oldAlias, newAlias) {
+    try {
+      const password = await secrets.get({ kind: KIND.SSH, host: oldAlias });
+      if (typeof password !== 'string' || password === '') throw new Error('Kein Passwort im Schlüsselbund gefunden.');
+      await secrets.set({ kind: KIND.SSH, host: newAlias, password });
+      await secrets.remove({ kind: KIND.SSH, host: oldAlias });
+    } catch (err) {
+      return `Passwort konnte nicht übernommen werden: ${err.message}`;
+    }
+    return undefined;
   }
 
   // SMB-Ansicht (Server mit Freigaben) aus Zustand und eingehängten Freigaben.
@@ -680,6 +741,93 @@ export function createApp(deps) {
       }
 
       sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null });
+    }],
+
+    ['POST /api/hosts/update', async (_req, res, body) => {
+      const known = requireKnownHost(res, body.alias);
+      if (!known) return;
+      const { data, host } = known;
+      if (rejectNotManaged(res, host) || rejectMounted(res, host)) return;
+
+      // Ohne `group` und `newGroup` behält der Host seine Gruppe (beim Umbenennen unter dem neuen Alias).
+      const keepGroup = body.group === undefined && body.newGroup === undefined;
+      let group;
+      if (!keepGroup) {
+        const choice = parseGroupChoice(body, stateStore.load());
+        if (!choice.ok) {
+          sendJson(res, 400, { error: choice.error });
+          return;
+        }
+        group = choice.group;
+      }
+
+      const validated = validateHostInput(
+        { alias: body.newAlias ?? host.alias, options: body.options },
+        { existingAliases: data.hosts.map((h) => h.alias), previousAlias: host.alias }
+      );
+      if (!validated.ok) {
+        sendJson(res, 400, { error: validated.error });
+        return;
+      }
+      const { alias, options } = validated.value;
+
+      // Konfiguration und Zustand als ein Schreibvorgang: dazwischen darf loadView den alten Alias nicht wegräumen.
+      const outcome = await withHostWrite(async () => {
+        let result;
+        try {
+          result = await hostFile.upsert({ previousAlias: host.alias, alias, options, group });
+        } catch (err) {
+          sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+          return null;
+        }
+        // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
+        const loaded = stateStore.load();
+        try {
+          let state = alias === host.alias ? loaded : renameSshAlias(loaded, host.alias, alias);
+          if (!keepGroup) {
+            if (group !== '') state = ensureGroup(state, group);
+            state = setHostGroup(state, alias, group);
+          }
+          stateStore.save(state);
+        } catch {
+          sendJson(res, 500, { error: 'Host geändert, Zustand konnte nicht gespeichert werden', code: 'STATE_FAILED' });
+          return null;
+        }
+        return { result, hadPassword: hasPasswordFlag(loaded, passwordKey(KIND.SSH, host.alias)) };
+      });
+      if (!outcome) return;
+
+      // Der Schlüsselbund unterscheidet keine Groß- und Kleinschreibung: nur bei neuem Schlüssel umziehen.
+      const keyChanged = alias.toLowerCase() !== host.alias.toLowerCase();
+      const note = keyChanged && outcome.hadPassword ? await movePassword(host.alias, alias) : undefined;
+      sendJson(res, 200, { ok: true, backupPath: outcome.result?.backupPath ?? null, ...(note ? { note } : {}) });
+    }],
+
+    ['POST /api/hosts/delete', async (_req, res, body) => {
+      const known = requireKnownHost(res, body.alias);
+      if (!known) return;
+      const { host } = known;
+      if (rejectMounted(res, host) || rejectNotManaged(res, host)) return;
+      // Vor dem Entfernen lesen: Danach darf loadView das Merkzeichen jederzeit wegräumen.
+      const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, host.alias));
+
+      let result;
+      try {
+        result = await hostFile.remove(host.alias);
+      } catch (err) {
+        sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+        return;
+      }
+
+      // Den Zustand räumt pruneState beim nächsten Laden auf. Den Schlüsselbund-Eintrag immer entfernen; ein Fehler
+      // ist nur dann einen Hinweis wert, wenn ein Passwort gemerkt war.
+      let note;
+      try {
+        await secrets.remove({ kind: KIND.SSH, host: host.alias });
+      } catch (err) {
+        if (hadPassword) note = `Passwort konnte nicht entfernt werden: ${err.message}`;
+      }
+      sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null, ...(note ? { note } : {}) });
     }],
 
     ['POST /api/groups', async (_req, res, body) => {
