@@ -145,7 +145,7 @@
 <ConfirmDialog
   open={confirmDelete}
   title={`${host.alias} entfernen?`}
-  text={`Der Eintrag wird aus ${sourceLabel} gelöscht (eine Sicherung bleibt), samt gespeichertem Passwort. Favoriten, Pins und Gruppenzuordnung verschwinden mit.`}
+  text={`Der Eintrag wird aus ${sourceLabel} gelöscht (eine Sicherung bleibt)${host.hasPassword ? ', samt dem im Schlüsselbund gemerkten Passwort' : ''}. Favoriten, Pins und Gruppenzuordnung verschwinden mit.`}
   confirmLabel="Entfernen"
   danger
   onConfirm={() => {
