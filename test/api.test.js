@@ -344,6 +344,23 @@ describe('HTTP-Schnittstelle', () => {
       assert.equal(h.addCalls.length, 1);
       assert.equal(h.getState().hostGroup.docker2, 'Docker');
       assert.equal('defaultPath' in h.getState(), false);
+
+      // newGroup legt die Gruppe gleich mit an
+      const withNew = await post('/api/hosts', { alias: 'neu1', hostName: '10.0.0.9', newGroup: 'Labor' });
+      assert.equal(withNew.status, 200);
+      assert.ok(h.getState().groups.includes('Labor'));
+      assert.equal(h.getState().hostGroup.neu1, 'Labor');
+
+      // newGroup mit bestehender Gruppe erzeugt kein Doppel
+      const withOld = await post('/api/hosts', { alias: 'neu2', hostName: '10.0.0.10', newGroup: 'Docker' });
+      assert.equal(withOld.status, 200);
+      assert.equal(h.getState().groups.filter((g) => g === 'Docker').length, 1);
+      assert.equal(h.getState().hostGroup.neu2, 'Docker');
+
+      // Ungültiger newGroup -> 400, Host wird nicht angelegt
+      const calls = h.addCalls.length;
+      assert.equal((await post('/api/hosts', { alias: 'neu3', hostName: '10.0.0.11', newGroup: 'x'.repeat(41) })).status, 400);
+      assert.equal(h.addCalls.length, calls);
     } finally {
       await h.stop();
     }
@@ -1137,6 +1154,18 @@ describe('SMB-Routen', () => {
       assert.equal((await dup.json()).code, 'DUPLICATE');
       assert.equal((await post('/api/smb/servers', { host: 'bad host' })).status, 400);
       assert.equal((await post('/api/smb/servers', { host: 'x' }, {})).status, 403);
+    });
+  });
+
+  it('POST /api/smb/servers nimmt group/newGroup an, sonst Samba', async () => {
+    await withHarness({ initialState: SMB_STATE({ smb: [] }) }, async ({ h, post }) => {
+      assert.equal((await post('/api/smb/servers', { host: 'nas2', newGroup: 'Speicher' })).status, 200);
+      assert.equal(h.getState().hostGroup['smb:nas2'], 'Speicher');
+      assert.ok(h.getState().groups.includes('Speicher'));
+      assert.equal((await post('/api/smb/servers', { host: 'nas3' })).status, 200);
+      assert.equal(h.getState().hostGroup['smb:nas3'], 'Samba');
+      assert.equal((await post('/api/smb/servers', { host: 'nas4', group: 'Fehlt' })).status, 400);
+      assert.equal(h.getState().hostGroup['smb:nas4'], undefined);
     });
   });
 

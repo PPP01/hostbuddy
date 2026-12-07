@@ -558,6 +558,12 @@ export function createGroup(state, name) {
   };
 }
 
+// Wie createGroup, aber eine vorhandene Gruppe ist kein Fehler.
+export function ensureGroup(state, name) {
+  validateGroupName(name);
+  return state.groups.includes(name) ? state : createGroup(state, name);
+}
+
 export function renameGroup(state, oldName, newName) {
   if (!state.groups.includes(oldName)) {
     throw makeCodedError('UNKNOWN_GROUP', `Unbekannte Gruppe "${oldName}".`);
@@ -814,7 +820,7 @@ export function setGroupCollapsed(state, name, collapsed) {
   };
 }
 
-export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
+export function addSmbServer(state, { host, user = '', domain = '', group = '' } = {}) {
   if (!isValidHost(host) || !isValidCredField(user) || !isValidCredField(domain)) {
     throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
   }
@@ -823,6 +829,10 @@ export function addSmbServer(state, { host, user = '', domain = '' } = {}) {
     throw makeCodedError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
   }
   const key = smbKey(host);
+  if (group !== '') {
+    const grouped = setHostGroup(ensureGroup(state, group), key, group);
+    return { ...grouped, smb: [...smb, { host, user, domain }] };
+  }
   const groups = [...state.groups];
   const hostGroup = { ...state.hostGroup };
   if (findKeyInsensitive(hostGroup, key) === undefined) {

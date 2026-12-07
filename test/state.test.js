@@ -10,6 +10,7 @@ import {
   seedFromHints,
   pruneState,
   createGroup,
+  ensureGroup,
   renameGroup,
   deleteGroup,
   setHostGroup,
@@ -902,6 +903,23 @@ describe('smb als Server', () => {
     assert.equal(loadState(p).smbGrouped, false);
     fs.writeFileSync(p, JSON.stringify({ smbGrouped: true }));
     assert.equal(loadState(p).smbGrouped, true);
+  });
+
+  it('ensureGroup legt fehlende Gruppe an und lässt vorhandene unverändert', () => {
+    const s = normalizeState({ groups: ['A'] });
+    assert.deepEqual(ensureGroup(s, 'B').groups, ['A', 'B']);
+    assert.deepEqual(ensureGroup(s, 'A').groups, ['A']);
+    assert.throws(() => ensureGroup(s, ''), { code: 'INVALID' });
+  });
+
+  it('addSmbServer mit group nutzt diese Gruppe statt Samba und legt sie an', () => {
+    const s = addSmbServer(base({ groups: ['X'] }), { host: 'a', group: 'Neu' });
+    assert.deepEqual(s.groups, ['X', 'Neu']);
+    assert.equal(s.hostGroup['smb:a'], 'Neu');
+    const t = addSmbServer(base({ groups: ['X'] }), { host: 'b', group: 'X' });
+    assert.deepEqual(t.groups, ['X']);
+    assert.equal(t.hostGroup['smb:b'], 'X');
+    assert.equal(codeOf(() => addSmbServer(base(), { host: 'c', group: 'x'.repeat(41) })), 'INVALID');
   });
 
   it('addSmbServer ordnet der Gruppe Samba zu', () => {

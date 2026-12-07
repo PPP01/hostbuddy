@@ -7,10 +7,12 @@ import { ALIAS_RE, findHost, validateNewHost } from './sshconfig.js';
 import { checkMountBase, migrateFrom } from './mountBase.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
+import { makeCodedError } from './errors.js';
 import {
   seedFromHints,
   pruneState,
   createGroup,
+  ensureGroup,
   renameGroup,
   deleteGroup,
   applyLayout,
@@ -146,6 +148,24 @@ function mapStateErrorStatus(code) {
 function sendStateError(res, err) {
   const status = STATE_ERROR_CODES.has(err.code) ? mapStateErrorStatus(err.code) : 500;
   sendJson(res, status, { error: err.message, code: err.code });
+}
+
+// Gruppenwahl beim Anlegen: `newGroup` (nicht leer) hat Vorrang und wird bei Bedarf angelegt,
+// `group` muss '' oder eine bestehende Gruppe sein.
+function parseGroupChoice(body, state) {
+  if (typeof body.newGroup === 'string' && body.newGroup !== '') {
+    try {
+      ensureGroup(state, body.newGroup);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    return { ok: true, group: body.newGroup, create: !state.groups.includes(body.newGroup) };
+  }
+  const group = body.group ?? '';
+  if (typeof group !== 'string' || (group !== '' && !state.groups.includes(group))) {
+    return { ok: false, error: 'Unbekannte Gruppe.' };
+  }
+  return { ok: true, group, create: false };
 }
 
 /**
@@ -627,11 +647,12 @@ export function createApp(deps) {
       }
 
       let state = stateStore.load();
-      const group = body.group ?? '';
-      if (group !== '' && !state.groups.includes(group)) {
-        sendJson(res, 400, { error: 'Unbekannte Gruppe.' });
+      const choice = parseGroupChoice(body, state);
+      if (!choice.ok) {
+        sendJson(res, 400, { error: choice.error });
         return;
       }
+      const group = choice.group;
 
       let result;
       try {
@@ -643,7 +664,7 @@ export function createApp(deps) {
 
       try {
         if (group !== '') {
-          state = setHostGroup(state, validated.value.alias, group);
+          state = setHostGroup(ensureGroup(state, group), validated.value.alias, group);
           stateStore.save(state);
         }
       } catch {
@@ -721,7 +742,11 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/servers', async (_req, res, body) => {
-      await mutateStateLocal(res, (s) => addSmbServer(s, { host: body.host, user: body.user, domain: body.domain }));
+      await mutateStateLocal(res, (s) => {
+        const choice = parseGroupChoice(body, s);
+        if (!choice.ok) throw makeCodedError('INVALID', choice.error);
+        return addSmbServer(s, { host: body.host, user: body.user, domain: body.domain, group: choice.group });
+      });
     }],
 
     ['POST /api/persistent', async (_req, res, body) => {
