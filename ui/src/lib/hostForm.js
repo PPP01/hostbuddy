@@ -28,3 +28,40 @@ export function optionsFromForm(form) {
   for (const o of extra) options.push({ key: text(o.key), value: o.value });
   return options;
 }
+
+// Gängige SSH-Optionen für die Datalist »Weitere Optionen«; freie Eingabe bleibt möglich.
+export const SSH_OPTIONS = [
+  'AddKeysToAgent', 'Compression', 'ConnectTimeout', 'ControlMaster', 'ControlPath', 'ControlPersist',
+  'DynamicForward', 'ForwardAgent', 'IdentitiesOnly', 'LocalForward', 'LogLevel', 'PreferredAuthentications',
+  'ProxyCommand', 'ProxyJump', 'PubkeyAuthentication', 'RemoteCommand', 'RemoteForward', 'RequestTTY',
+  'ServerAliveCountMax', 'ServerAliveInterval', 'SetEnv', 'StrictHostKeyChecking', 'UserKnownHostsFile'
+];
+
+/**
+ * Gegenstück zu optionsFromForm: füllt das Formular aus einem Host (null = leeres Formular). HostName, User
+ * und Port kommen aus der jeweils ersten Zeile; IdentityFile nur, wenn er `~/.ssh/<name>` mit bekanntem
+ * Schlüssel `<name>` ist. Alles Übrige bleibt in Dateireihenfolge in `extra`.
+ */
+export function formFromHost(host, keys) {
+  const form = { alias: host?.alias ?? '', hostName: '', user: '', port: '', identityFile: '', extra: [] };
+  const basics = { hostname: 'hostName', user: 'user', port: 'port' };
+  const seen = new Set();
+  let identityTaken = false;
+  for (const { key, value } of host?.options ?? []) {
+    const lower = key.toLowerCase();
+    const field = basics[lower];
+    if (field && !seen.has(lower)) {
+      seen.add(lower);
+      form[field] = value;
+      continue;
+    }
+    const name = value.startsWith('~/.ssh/') ? value.slice('~/.ssh/'.length) : '';
+    if (lower === 'identityfile' && !identityTaken && name !== '' && keys.includes(name)) {
+      identityTaken = true;
+      form.identityFile = name;
+      continue;
+    }
+    form.extra.push({ key, value });
+  }
+  return form;
+}

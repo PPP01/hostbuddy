@@ -91,6 +91,7 @@
       role={item.radio || item.exclusive ? 'menuitemradio' : item.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'}
       aria-checked={item.radio || item.exclusive || item.checked !== undefined ? !!item.checked : undefined}
       disabled={item.disabled}
+      title={item.title}
       onclick={() => !item.disabled && onPick?.(item)}
     >
       {#if item.radio}

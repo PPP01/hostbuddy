@@ -238,6 +238,18 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[2].body), { host: 'nas', share: 'Filme' });
   });
 
+  it('updateHost und deleteHost treffen die richtigen Routen mit dem erwarteten Body', async () => {
+    const { calls, api } = recorder();
+    await api.updateHost({ alias: 'a', newAlias: 'b', options: [{ key: 'Port', value: '22' }], group: 'G' });
+    await api.deleteHost('b');
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [
+      ['POST', '/api/hosts/update'],
+      ['POST', '/api/hosts/delete']
+    ]);
+    assert.deepEqual(JSON.parse(calls[0].body), { alias: 'a', newAlias: 'b', options: [{ key: 'Port', value: '22' }], group: 'G' });
+    assert.deepEqual(JSON.parse(calls[1].body), { alias: 'b' });
+  });
+
   it('setSmbPassword, deleteSmbPassword, setHostPassword, deleteHostPassword treffen die richtigen Routen', async () => {
     const { calls, api } = recorder();
     await api.setSmbPassword({ host: 'nas', password: 'x', user: 'max', domain: 'WORK' });

@@ -5,6 +5,7 @@
   import FavoriteList from './FavoriteList.svelte';
   import FolderBrowser from './FolderBrowser.svelte';
   import MountRow from './MountRow.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import SmbServerPanel from './SmbServerPanel.svelte';
   import ActionRow from './parts/ActionRow.svelte';
   import DetailHead from './parts/DetailHead.svelte';
@@ -23,13 +24,30 @@
     smb = [],
     onSmbLoad,
     onSmbRemove,
-    onSmbAutoLoad
+    onSmbAutoLoad,
+    onEditHost,
+    onDeleteHost
   } = $props();
 
   const target = $derived(mountTarget(host, path));
   // Favoriten und eingehängte Ordner ohne Stern (#3): jeder Pfad in genau einer Karte.
   const sections = $derived(hostPanelSections(host));
-  const headExtra = $derived(recentExtra?.(target) ?? []);
+  // Bearbeiten und Entfernen nur für Einträge der eigenen Datei und nur ausgehängt (die Wirkung steht beim Server).
+  let confirmDelete = $state(false);
+  const hostItems = $derived.by(() => {
+    if (target.kind !== KIND.SSH) return [];
+    const reason = host.managed === false
+      ? 'Nur Einträge aus ~/.ssh/hostdock.config lassen sich hier ändern.'
+      : host.mounted || host.mounts.length > 0
+        ? 'Erst aushängen.'
+        : undefined;
+    const locked = disabled || reason !== undefined;
+    return [
+      { label: 'Bearbeiten …', disabled: locked, title: reason, onSelect: () => onEditHost?.(host) },
+      { label: 'Server entfernen …', disabled: locked, title: reason, onSelect: () => (confirmDelete = true) }
+    ];
+  });
+  const headExtra = $derived([...(recentExtra?.(target) ?? []), ...hostItems]);
   const isFolder = $derived(target.kind === KIND.SSH_FOLDER);
 </script>
 
@@ -104,6 +122,19 @@
     {/if}
   </div>
 {/if}
+
+<ConfirmDialog
+  open={confirmDelete}
+  title={`${host.alias} entfernen?`}
+  text="Der Eintrag wird aus ~/.ssh/hostdock.config gelöscht (eine Sicherung bleibt), samt gespeichertem Passwort. Favoriten, Pins und Gruppenzuordnung verschwinden mit."
+  confirmLabel="Entfernen"
+  danger
+  onConfirm={() => {
+    confirmDelete = false;
+    onDeleteHost?.(host);
+  }}
+  onCancel={() => (confirmDelete = false)}
+/>
 
 <style>
   /* Innenabstand setzt die Spalte (ColumnsView .right). */

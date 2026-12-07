@@ -20,7 +20,7 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
   fs.writeFileSync(path.join(sshDir, 'id_ed25519.pub'), 'ssh-ed25519 AAAA fixture\n', { mode: 0o644 });
 
   fs.writeFileSync(
-    path.join(sshDir, 'winscp.config'),
+    path.join(sshDir, 'hostdock.config'),
     [
       '# ── Home ──',
       'Host ha',
@@ -52,7 +52,7 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
 
   fs.writeFileSync(
     path.join(sshDir, 'config'),
-    ['Include ~/.ssh/winscp.config', 'Host *', '    ServerAliveInterval 15'].join('\n') + '\n',
+    ['Include ~/.ssh/hostdock.config', 'Host *', '    ServerAliveInterval 15'].join('\n') + '\n',
     { mode: 0o600 }
   );
 

@@ -21,6 +21,8 @@
     onSmbLoad,
     onSmbRemove,
     onSmbAutoLoad,
+    onEditHost,
+    onDeleteHost,
     selection = $bindable(null)
   } = $props();
 
@@ -179,6 +181,8 @@
         {onSmbLoad}
         {onSmbRemove}
         {onSmbAutoLoad}
+        {onEditHost}
+        {onDeleteHost}
       />
     {:else}
       <Overview {mountedRows} {pinnedRows} {recentRows} {smb} {actions} onSelect={select} />

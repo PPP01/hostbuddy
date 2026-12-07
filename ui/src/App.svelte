@@ -4,7 +4,7 @@
   import MountStrip from './lib/MountStrip.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
-  import NewServerDialog from './lib/NewServerDialog.svelte';
+  import HostDialog from './lib/HostDialog.svelte';
   import SmbServerDialog from './lib/SmbServerDialog.svelte';
   import LoginDialog from './lib/LoginDialog.svelte';
   import SettingsDialog from './lib/SettingsDialog.svelte';
@@ -25,7 +25,9 @@
   let globalError = $state('');
   // Hinweis des Servers nach einer Anmeldung (z. B. Ordner nicht gefunden) – kein Fehler, bleibt bis »Schließen«.
   let globalNote = $state('');
-  let showNewServer = $state(false);
+  // Dialog für SSH-Hosts: editHost = null legt neu an, sonst wird dieser Host bearbeitet.
+  let showHostDialog = $state(false);
+  let editHost = $state(null);
   let showSettings = $state(false);
   let showSmbServer = $state(false);
   let smb = $state([]);
@@ -207,6 +209,30 @@
     });
   }
 
+  function openHostDialog(host) {
+    editHost = host;
+    showHostDialog = true;
+  }
+
+  // Nach dem Umbenennen zeigt die Auswahl auf den neuen Alias, sonst spränge die Ansicht weg.
+  async function handleHostSaved({ oldAlias, newAlias, note }) {
+    if (oldAlias && oldAlias !== newAlias && selection?.alias === oldAlias) selection = { ...selection, alias: newAlias };
+    globalNote = note;
+    await refresh();
+  }
+
+  function onDeleteHost(host) {
+    return guarded(`delete:${host.alias}`, async () => {
+      try {
+        const result = await api.deleteHost(host.alias);
+        globalNote = result?.note ?? '';
+        await refresh();
+      } catch (err) {
+        globalError = err.message || 'Server konnte nicht entfernt werden.';
+      }
+    });
+  }
+
   // Neuer SMB-Server: Freigaben laden, mit dem eingegebenen Passwort (falls vorhanden).
   async function handleSmbServerCreated(host, creds) {
     await refresh();
@@ -331,7 +357,7 @@
         named
         title="Server hinzufügen"
         items={[
-          { label: 'SSH-Server …', icon: 'host', disabled: !view.complete, onSelect: () => (showNewServer = true) },
+          { label: 'SSH-Server …', icon: 'host', disabled: !view.complete, onSelect: () => openHostDialog(null) },
           { label: 'SMB-Server …', icon: 'smb', onSelect: () => (showSmbServer = true) }
         ]}
       />
@@ -389,6 +415,8 @@
       {onSmbLoad}
       {onSmbRemove}
       {onSmbAutoLoad}
+      onEditHost={openHostDialog}
+      {onDeleteHost}
       bind:selection
     />
   {/if}
@@ -403,13 +431,14 @@
     onChanged={refresh}
   />
 
-  <NewServerDialog
-    open={showNewServer}
+  <HostDialog
+    open={showHostDialog}
+    host={editHost}
     groups={namedGroups}
     {keys}
     {api}
-    onClose={() => (showNewServer = false)}
-    onCreated={refresh}
+    onClose={() => (showHostDialog = false)}
+    onSaved={handleHostSaved}
   />
 
   <SmbServerDialog

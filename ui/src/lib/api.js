@@ -47,6 +47,8 @@ export function createApi(fetchImpl = fetch) {
     mount: (alias, creds, path) => request('/api/mount', 'POST', { alias, ...credsBody(creds), ...(path ? { path } : {}) }),
     unmount: (alias, lazy = false, path) => request('/api/unmount', 'POST', { ...withLazy({ alias }, lazy), ...(path ? { path } : {}) }),
     addHost: (input) => request('/api/hosts', 'POST', input),
+    updateHost: (input) => request('/api/hosts/update', 'POST', input),
+    deleteHost: (alias) => request('/api/hosts/delete', 'POST', { alias }),
     createGroup: (name) => request('/api/groups', 'POST', { name }),
     renameGroup: (name, newName) => request('/api/groups/rename', 'POST', { name, newName }),
     deleteGroup: (name) => request('/api/groups/delete', 'POST', { name }),
