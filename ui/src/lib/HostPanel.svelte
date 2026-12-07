@@ -1,5 +1,5 @@
 <script>
-  import { hostPanelSections } from './viewModel.js';
+  import { hostPanelSections, tildePath } from './viewModel.js';
   import { KIND, mountTarget } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import FavoriteList from './FavoriteList.svelte';
@@ -26,27 +26,42 @@
     onSmbRemove,
     onSmbAutoLoad,
     onEditHost,
-    onDeleteHost
+    onDeleteHost,
+    onAdoptHost,
+    home = null
   } = $props();
 
   const target = $derived(mountTarget(host, path));
   // Favoriten und eingehängte Ordner ohne Stern (#3): jeder Pfad in genau einer Karte.
   const sections = $derived(hostPanelSections(host));
-  // Bearbeiten und Entfernen nur für Einträge der eigenen Datei und nur ausgehängt (die Wirkung steht beim Server).
+  // Eigene Einträge bearbeitet man direkt; fremde (andere Dateien) erst nach dem Übernehmen (Rückfrage).
+  // Gesperrt: unvollständige Konfiguration, Block mit mehreren Aliasen; eingehängt nur dort, wo es etwas ändert.
   let confirmDelete = $state(false);
+  let confirmAdopt = $state(false);
+  const foreign = $derived(host.managed === false);
   const hostItems = $derived.by(() => {
     if (target.kind !== KIND.SSH) return [];
-    const reason = host.managed === false
-      ? 'Nur Einträge aus ~/.ssh/hostdock.config lassen sich hier ändern.'
-      : host.mounted || host.mounts.length > 0
-        ? 'Erst aushängen.'
-        : undefined;
-    const locked = disabled || reason !== undefined;
+    const busy = host.mounted || host.mounts.length > 0;
+    const shared = host.sharedBlock === true;
+    const sharedReason = 'Teilt sich den Eintrag mit anderen Aliasen.';
+    const editReason = shared ? sharedReason : busy && !foreign ? 'Erst aushängen.' : undefined;
+    const removeReason = shared ? sharedReason : busy ? 'Erst aushängen.' : undefined;
     return [
-      { label: 'Bearbeiten …', disabled: locked, title: reason, onSelect: () => onEditHost?.(host) },
-      { label: 'Server entfernen …', disabled: locked, title: reason, onSelect: () => (confirmDelete = true) }
+      {
+        label: 'Bearbeiten …',
+        disabled: disabled || editReason !== undefined,
+        title: editReason,
+        onSelect: () => (foreign ? (confirmAdopt = true) : onEditHost?.(host))
+      },
+      {
+        label: 'Server entfernen …',
+        disabled: disabled || removeReason !== undefined,
+        title: removeReason,
+        onSelect: () => (confirmDelete = true)
+      }
     ];
   });
+  const sourceLabel = $derived(foreign ? tildePath(host.sourceFile, home) : '~/.ssh/hostdock.config');
   const headExtra = $derived([...(recentExtra?.(target) ?? []), ...hostItems]);
   const isFolder = $derived(target.kind === KIND.SSH_FOLDER);
 </script>
@@ -126,7 +141,7 @@
 <ConfirmDialog
   open={confirmDelete}
   title={`${host.alias} entfernen?`}
-  text="Der Eintrag wird aus ~/.ssh/hostdock.config gelöscht (eine Sicherung bleibt), samt gespeichertem Passwort. Favoriten, Pins und Gruppenzuordnung verschwinden mit."
+  text={`Der Eintrag wird aus ${sourceLabel} gelöscht (eine Sicherung bleibt), samt gespeichertem Passwort. Favoriten, Pins und Gruppenzuordnung verschwinden mit.`}
   confirmLabel="Entfernen"
   danger
   onConfirm={() => {
@@ -134,6 +149,18 @@
     onDeleteHost?.(host);
   }}
   onCancel={() => (confirmDelete = false)}
+/>
+
+<ConfirmDialog
+  open={confirmAdopt}
+  title={`${host.alias} in HostDock übernehmen?`}
+  text={`Der Eintrag zieht aus ${sourceLabel} nach ~/.ssh/hostdock.config um (beide Dateien werden vorher gesichert). Er steht dann vor allen Einträgen in ~/.ssh/config, auch vor Host *: Seine Werte haben damit Vorrang vor allgemeinen Vorgaben.`}
+  confirmLabel="Übernehmen"
+  onConfirm={() => {
+    confirmAdopt = false;
+    onAdoptHost?.(host);
+  }}
+  onCancel={() => (confirmAdopt = false)}
 />
 
 <style>

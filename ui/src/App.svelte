@@ -1,6 +1,6 @@
 <script>
   import { createApi } from './lib/api.js';
-  import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, smbEntries, withFavorites, mountedItems, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
+  import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, findHostInGroups, smbEntries, withFavorites, mountedItems, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
   import MountStrip from './lib/MountStrip.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -221,6 +221,21 @@
     await refresh();
   }
 
+  // Fremden Host in die eigene Datei holen, dann den Bearbeiten-Dialog öffnen. Fehler landen in globalError.
+  function onAdoptHost(host) {
+    return guarded(`adopt:${host.alias}`, async () => {
+      try {
+        await api.adoptHost(host.alias);
+      } catch (err) {
+        globalError = err.message || 'Server konnte nicht übernommen werden.';
+        return;
+      }
+      await refresh();
+      const adopted = findHostInGroups(view.groups, host.alias);
+      if (adopted) openHostDialog(adopted);
+    });
+  }
+
   function onDeleteHost(host) {
     return guarded(`delete:${host.alias}`, async () => {
       try {
@@ -417,6 +432,7 @@
       {onSmbAutoLoad}
       onEditHost={openHostDialog}
       {onDeleteHost}
+      {onAdoptHost}
       bind:selection
     />
   {/if}

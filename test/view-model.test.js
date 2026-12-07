@@ -14,6 +14,8 @@ import {
   aliasKey,
   endpointLabel,
   findHostInGroups,
+  homeDir,
+  tildePath,
   isFavoritePath,
   isKeyboardTriggered,
   friendlyError,
@@ -1243,5 +1245,33 @@ describe('Verlauf im Detailkopf', () => {
     const [item] = recentMenuExtra(recent, entryFromAlias('ha'), deps(failed, { fail: true }));
     await item.onSelect();
     assert.deepEqual(failed, [['delete', recent[0]], ['refresh'], ['error', 'kaputt']]);
+  });
+});
+
+describe('homeDir und tildePath', () => {
+  const groups = [{ name: '', hosts: [
+    { alias: 'fremd', managed: false, sourceFile: '/home/p/.ssh/config' },
+    { alias: 'eigen', managed: true, sourceFile: '/home/p/.ssh/hostdock.config' }
+  ] }];
+
+  it('homeDir leitet das Home-Verzeichnis aus der eigenen Datei ab', () => {
+    assert.equal(homeDir(groups), '/home/p');
+  });
+
+  it('homeDir liefert null ohne eigenen Host oder bei unerwartetem Pfad', () => {
+    assert.equal(homeDir([{ name: '', hosts: [groups[0].hosts[0]] }]), null);
+    assert.equal(homeDir([{ name: '', hosts: [{ alias: 'x', managed: true, sourceFile: '/etc/x.config' }] }]), null);
+    assert.equal(homeDir([]), null);
+  });
+
+  it('tildePath kürzt Pfade unter dem Home-Verzeichnis', () => {
+    assert.equal(tildePath('/home/p/.ssh/config', '/home/p'), '~/.ssh/config');
+    assert.equal(tildePath('/home/p', '/home/p'), '~');
+  });
+
+  it('tildePath lässt andere Pfade und fehlendes Home unverändert', () => {
+    assert.equal(tildePath('/etc/ssh/ssh_config', '/home/p'), '/etc/ssh/ssh_config');
+    assert.equal(tildePath('/home/pp/.ssh/config', '/home/p'), '/home/pp/.ssh/config');
+    assert.equal(tildePath('/home/p/.ssh/config', null), '/home/p/.ssh/config');
   });
 });

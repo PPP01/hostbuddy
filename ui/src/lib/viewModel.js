@@ -205,6 +205,29 @@ export function findHostInGroups(groups, alias) {
   return undefined;
 }
 
+/**
+ * Home-Verzeichnis, abgeleitet aus dem Pfad der eigenen Host-Datei (…/.ssh/hostdock.config) eines eigenen Hosts.
+ * null, wenn kein eigener Host da ist oder der Pfad anders aussieht: dann zeigt tildePath alles unverändert.
+ */
+export function homeDir(groups) {
+  const suffix = '/.ssh/hostdock.config';
+  for (const group of groups) {
+    for (const host of group.hosts) {
+      if (host.managed && typeof host.sourceFile === 'string' && host.sourceFile.endsWith(suffix)) {
+        return host.sourceFile.slice(0, -suffix.length) || null;
+      }
+    }
+  }
+  return null;
+}
+
+/** Kürzt einen Pfad unter dem Home-Verzeichnis zu ~/…; andere Pfade bleiben unverändert. */
+export function tildePath(file, home) {
+  if (!home) return file;
+  if (file === home) return '~';
+  return file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
+}
+
 export function resolveTheme(setting, prefersDark) {
   if (setting === 'light' || setting === 'dark') return setting;
   return prefersDark ? 'dark' : 'light';

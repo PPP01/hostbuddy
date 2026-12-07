@@ -21,6 +21,8 @@ process.stdout.write('SSH in der Fixture:\n');
 process.stdout.write('  passwort   – erwartet Passwort »geheim« (password_stdin).\n');
 process.stdout.write('  fehler     – Connection refused.\n');
 process.stdout.write('  schluessel – Host-Key-Konflikt.\n');
+process.stdout.write('  gh.test    – fremder Host in ~/.ssh/config (nach Host *), zum Übernehmen.\n');
+process.stdout.write('  zwei1/zwei2 – ein Block mit zwei Aliasen in ~/.ssh/config (gesperrt).\n');
 process.stdout.write(`Schlüsselbund-Verzeichnis (fake-keyring): ${keyringDir}\n`);
 
 // Der Server öffnet Fenster selbst; in der Fixture schreibt ein Ersatz-Browser nur die Start-URL auf, die wir ausgeben.

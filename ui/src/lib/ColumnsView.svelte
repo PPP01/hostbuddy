@@ -1,5 +1,5 @@
 <script>
-  import { entryFromAlias, mountedItems, recentMenuExtra, resolveEntries, resolveSelection, selectionMark, smbEntries } from './viewModel.js';
+  import { entryFromAlias, homeDir, mountedItems, recentMenuExtra, resolveEntries, resolveSelection, selectionMark, smbEntries } from './viewModel.js';
   import { readSetting, writeSetting } from './settings.js';
   import { mountTarget } from './mountTarget.js';
   import TabbedList from './TabbedList.svelte';
@@ -23,6 +23,7 @@
     onSmbAutoLoad,
     onEditHost,
     onDeleteHost,
+    onAdoptHost,
     selection = $bindable(null)
   } = $props();
 
@@ -183,6 +184,8 @@
         {onSmbAutoLoad}
         {onEditHost}
         {onDeleteHost}
+        {onAdoptHost}
+        home={homeDir(view.groups)}
       />
     {:else}
       <Overview {mountedRows} {pinnedRows} {recentRows} {smb} {actions} onSelect={select} />

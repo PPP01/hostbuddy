@@ -250,6 +250,13 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[1].body), { alias: 'b' });
   });
 
+  it('adoptHost schickt den Alias an /api/hosts/adopt', async () => {
+    const { calls, api } = recorder();
+    await api.adoptHost('gh.test');
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [['POST', '/api/hosts/adopt']]);
+    assert.deepEqual(JSON.parse(calls[0].body), { alias: 'gh.test' });
+  });
+
   it('setSmbPassword, deleteSmbPassword, setHostPassword, deleteHostPassword treffen die richtigen Routen', async () => {
     const { calls, api } = recorder();
     await api.setSmbPassword({ host: 'nas', password: 'x', user: 'max', domain: 'WORK' });

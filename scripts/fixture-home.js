@@ -52,7 +52,17 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
 
   fs.writeFileSync(
     path.join(sshDir, 'config'),
-    ['Include ~/.ssh/hostdock.config', 'Host *', '    ServerAliveInterval 15'].join('\n') + '\n',
+    [
+      'Include ~/.ssh/hostdock.config',
+      'Host *',
+      '    ServerAliveInterval 15',
+      'Host gh.test',
+      '    User git',
+      '    IdentityFile ~/.ssh/id_ed25519',
+      '    IdentitiesOnly yes',
+      'Host zwei1 zwei2',
+      '    HostName 192.0.2.9'
+    ].join('\n') + '\n',
     { mode: 0o600 }
   );
 
