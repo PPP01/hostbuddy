@@ -627,7 +627,31 @@ export function createApp(deps) {
     return true;
   }
 
+  // Aliase (klein geschrieben) mit laufendem Einhängen bzw. laufendem Schreiben der Host-Datei, je mit Zähler, weil
+  // mehrere Einhängungen desselben Hosts gleichzeitig laufen können. Prüfen und Eintragen geschehen ohne `await`
+  // dazwischen. Gilt nur im Prozess des Servers; `bin/hostdock --automount` läuft separat und ist nicht abgedeckt.
+  const mountingAliases = new Map();
+  const writingAliases = new Map();
+
+  async function withAliases(map, aliases, fn) {
+    const keys = [...new Set(aliases.map((a) => a.toLowerCase()))];
+    for (const key of keys) map.set(key, (map.get(key) ?? 0) + 1);
+    try {
+      return await fn();
+    } finally {
+      for (const key of keys) {
+        const count = map.get(key) - 1;
+        if (count > 0) map.set(key, count);
+        else map.delete(key);
+      }
+    }
+  }
+
   function rejectMounted(res, host) {
+    if (mountingAliases.has(host.alias.toLowerCase())) {
+      sendJson(res, 409, { error: 'Host wird gerade eingehängt.', code: 'MOUNTED' });
+      return true;
+    }
     if (!isAliasMounted(mounts.list(), host.alias)) return false;
     sendJson(res, 409, { error: 'Erst aushängen.', code: 'MOUNTED' });
     return true;
@@ -745,7 +769,11 @@ export function createApp(deps) {
         invalidPassword(res);
         return;
       }
-      await handleMount(res, host, { kind: KIND.SSH, alias: body.alias, path: folder }, body);
+      if (writingAliases.has(host.alias.toLowerCase())) {
+        sendJson(res, 409, { error: 'Host wird gerade gespeichert. Bitte gleich noch einmal versuchen.', code: 'HOST_BUSY' });
+        return;
+      }
+      await withAliases(mountingAliases, [host.alias], () => handleMount(res, host, { kind: KIND.SSH, alias: body.alias, path: folder }, body));
     }],
 
     ['POST /api/unmount', async (_req, res, body) => {
@@ -836,35 +864,38 @@ export function createApp(deps) {
       if (rejectBadRemote(res, body)) return;
       const { alias, options } = validated.value;
 
-      // Konfiguration und Zustand als ein Schreibvorgang: dazwischen darf loadView den alten Alias nicht wegräumen.
-      const outcome = await withHostWrite(async () => {
-        const written = await runHostFile(res, () => hostFile.upsert({ previousAlias: host.alias, alias, options, group }));
-        if (!written) return null;
-        const result = written.value;
-        // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
-        const loaded = stateStore.load();
-        const renamed = alias !== host.alias;
-        try {
-          let state = renamed ? renameSshAlias(loaded, host.alias, alias) : loaded;
-          if (!keepGroup) state = applyGroupChoice(state, alias, group);
-          if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
-          stateStore.save(state);
-        } catch {
-          // Nach dem Umbenennen steht in der Config schon der neue Alias, im Zustand noch der alte.
-          const error = renamed
-            ? 'Host umbenannt, aber der Zustand konnte nicht gespeichert werden: Favoriten, Pins, Gruppe und ein gemerktes Passwort sind nicht übernommen. Bitte neu setzen.'
-            : 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.';
-          sendJson(res, 500, { error, code: 'STATE_FAILED' });
-          return null;
-        }
-        return { result, hadPassword: hasPasswordFlag(loaded, passwordKey(KIND.SSH, host.alias)) };
-      });
-      if (!outcome) return;
+      // Auch der neue Alias ist für das Einhängen gesperrt, bis Konfiguration, Zustand und Passwort umgezogen sind.
+      await withAliases(writingAliases, [host.alias, alias], async () => {
+        // Konfiguration und Zustand als ein Schreibvorgang: dazwischen darf loadView den alten Alias nicht wegräumen.
+        const outcome = await withHostWrite(async () => {
+          const written = await runHostFile(res, () => hostFile.upsert({ previousAlias: host.alias, alias, options, group }));
+          if (!written) return null;
+          const result = written.value;
+          // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
+          const loaded = stateStore.load();
+          const renamed = alias !== host.alias;
+          try {
+            let state = renamed ? renameSshAlias(loaded, host.alias, alias) : loaded;
+            if (!keepGroup) state = applyGroupChoice(state, alias, group);
+            if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
+            stateStore.save(state);
+          } catch {
+            // Nach dem Umbenennen steht in der Config schon der neue Alias, im Zustand noch der alte.
+            const error = renamed
+              ? 'Host umbenannt, aber der Zustand konnte nicht gespeichert werden: Favoriten, Pins, Gruppe und ein gemerktes Passwort sind nicht übernommen. Bitte neu setzen.'
+              : 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.';
+            sendJson(res, 500, { error, code: 'STATE_FAILED' });
+            return null;
+          }
+          return { result, hadPassword: hasPasswordFlag(loaded, passwordKey(KIND.SSH, host.alias)) };
+        });
+        if (!outcome) return;
 
-      // Der Schlüsselbund unterscheidet keine Groß- und Kleinschreibung: nur bei neuem Schlüssel umziehen.
-      const keyChanged = alias.toLowerCase() !== host.alias.toLowerCase();
-      const note = keyChanged && outcome.hadPassword ? await movePassword(host.alias, alias) : undefined;
-      sendJson(res, 200, { ok: true, backupPath: outcome.result?.backupPath ?? null, ...(note ? { note } : {}) });
+        // Der Schlüsselbund unterscheidet keine Groß- und Kleinschreibung: nur bei neuem Schlüssel umziehen.
+        const keyChanged = alias.toLowerCase() !== host.alias.toLowerCase();
+        const note = keyChanged && outcome.hadPassword ? await movePassword(host.alias, alias) : undefined;
+        sendJson(res, 200, { ok: true, backupPath: outcome.result?.backupPath ?? null, ...(note ? { note } : {}) });
+      });
     }],
 
     ['POST /api/hosts/delete', async (_req, res, body) => {
@@ -872,23 +903,25 @@ export function createApp(deps) {
       if (!known) return;
       const { host } = known;
       if (rejectMounted(res, host)) return;
-      // Vor dem Entfernen lesen: Danach darf loadView das Merkzeichen jederzeit wegräumen.
-      const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, host.alias));
+      await withAliases(writingAliases, [host.alias], async () => {
+        // Vor dem Entfernen lesen: Danach darf loadView das Merkzeichen jederzeit wegräumen.
+        const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, host.alias));
 
-      // Fremde Hosts verlieren nur ihren Block in ihrer Datei; der Rest der Datei bleibt unberührt.
-      const removed = await runHostFile(res, () => (host.managed ? hostFile.remove(host.alias) : hostFile.removeForeign(host)));
-      if (!removed) return;
-      const result = removed.value;
+        // Fremde Hosts verlieren nur ihren Block in ihrer Datei; der Rest der Datei bleibt unberührt.
+        const removed = await runHostFile(res, () => (host.managed ? hostFile.remove(host.alias) : hostFile.removeForeign(host)));
+        if (!removed) return;
+        const result = removed.value;
 
-      // Den Zustand räumt pruneState beim nächsten Laden auf. Den Schlüsselbund-Eintrag immer entfernen; ein Fehler
-      // ist nur dann einen Hinweis wert, wenn ein Passwort gemerkt war.
-      let note;
-      try {
-        await secrets.remove({ kind: KIND.SSH, host: host.alias });
-      } catch (err) {
-        if (hadPassword) note = `Passwort konnte nicht entfernt werden: ${err.message}`;
-      }
-      sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null, ...(note ? { note } : {}) });
+        // Den Zustand räumt pruneState beim nächsten Laden auf. Den Schlüsselbund-Eintrag immer entfernen; ein Fehler
+        // ist nur dann einen Hinweis wert, wenn ein Passwort gemerkt war.
+        let note;
+        try {
+          await secrets.remove({ kind: KIND.SSH, host: host.alias });
+        } catch (err) {
+          if (hadPassword) note = `Passwort konnte nicht entfernt werden: ${err.message}`;
+        }
+        sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null, ...(note ? { note } : {}) });
+      });
     }],
 
     // Übernimmt einen fremden Host in die eigene Datei. Eingehängt ist kein Hindernis: Alias und Werte bleiben gleich.

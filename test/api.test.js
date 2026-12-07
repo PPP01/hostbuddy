@@ -62,6 +62,8 @@ function makeHarness(overrides = {}) {
       mount: async (alias, opts) => {
         mountCalls.push(opts !== undefined ? { mount: alias, ...opts } : alias);
         if (overrides.mountError) throw overrides.mountError;
+        // Hook für Tests, die das Einhängen offen halten.
+        if (overrides.onMount) await overrides.onMount(alias);
         return { alias, remotePath: '/', mountpoint: `/m/${alias}` };
       },
       unmount: async (alias, opts) => {
@@ -119,6 +121,7 @@ function makeHarness(overrides = {}) {
       remove: async (alias) => {
         hostFileCalls.push({ fn: 'remove', alias });
         if (overrides.hostFileError) throw overrides.hostFileError;
+        if (overrides.onRemove) await overrides.onRemove(alias);
         return { backupPath: null };
       },
       // Fremde Hosts: protokolliert Alias und Blockgrenzen des übergebenen Hosts.
@@ -3485,6 +3488,113 @@ describe('Hosts bearbeiten und löschen', () => {
         error: 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.',
         code: 'STATE_FAILED'
       });
+    } finally {
+      await h.stop();
+    }
+  });
+
+  // Hält einen Hook offen, bis `release()` aufgerufen wird; `started` wird beim Eintritt aufgelöst.
+  function gate() {
+    let release;
+    let signal;
+    const started = new Promise((r) => { signal = r; });
+    const wait = new Promise((r) => { release = r; });
+    return { started, release, enter: async () => { signal(); await wait; } };
+  }
+
+  it('Update während laufendem Einhängen: 409 MOUNTED, danach wieder frei (#23)', async () => {
+    const g = gate();
+    const { h, post } = await setup({ onMount: g.enter });
+    try {
+      const mounting = post('/api/mount', { alias: 'docker1' });
+      await g.started;
+      let res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1') });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Host wird gerade eingehängt.', code: 'MOUNTED' });
+      res = await post('/api/hosts/delete', { alias: 'docker1' });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'MOUNTED');
+      assert.deepEqual(h.hostFileCalls, []);
+
+      g.release();
+      assert.equal((await mounting).status, 200);
+      res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+    } finally {
+      g.release();
+      await h.stop();
+    }
+  });
+
+  it('zwei gleichzeitige Einhängungen desselben Hosts sperren, bis beide fertig sind (#23)', async () => {
+    const gates = [gate(), gate()];
+    let n = 0;
+    const { h, post } = await setup({ onMount: () => gates[n++].enter() });
+    try {
+      const first = post('/api/mount', { alias: 'docker1', path: '/a' });
+      await gates[0].started;
+      const second = post('/api/mount', { alias: 'docker1', path: '/b' });
+      await gates[1].started;
+      gates[0].release();
+      await first;
+      let res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1') });
+      assert.equal(res.status, 409);
+      gates[1].release();
+      await second;
+      res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+    } finally {
+      gates.forEach((x) => x.release());
+      await h.stop();
+    }
+  });
+
+  it('Einhängen während laufendem Update: 409 HOST_BUSY, danach wieder frei (#23)', async () => {
+    const g = gate();
+    const { h, post } = await setup({ onUpsert: g.enter });
+    try {
+      const updating = post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+      await g.started;
+      let res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Host wird gerade gespeichert. Bitte gleich noch einmal versuchen.', code: 'HOST_BUSY' });
+      assert.deepEqual(h.mountCalls, []);
+
+      g.release();
+      assert.equal((await updating).status, 200);
+      res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+    } finally {
+      g.release();
+      await h.stop();
+    }
+  });
+
+  it('Einhängen während laufendem Löschen: 409 HOST_BUSY, danach wieder frei (#23)', async () => {
+    const g = gate();
+    const { h, post } = await setup({ onRemove: g.enter });
+    try {
+      const deleting = post('/api/hosts/delete', { alias: 'docker1' });
+      await g.started;
+      let res = await post('/api/mount', { alias: 'DOCKER1' });
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).code, 'HOST_BUSY');
+
+      g.release();
+      assert.equal((await deleting).status, 200);
+      res = await post('/api/mount', { alias: 'docker1' });
+      assert.equal(res.status, 200);
+    } finally {
+      g.release();
+      await h.stop();
+    }
+  });
+
+  it('Validierungsfehler im Update sperrt den Alias nicht dauerhaft (#23)', async () => {
+    const { h, post } = await setup();
+    try {
+      assert.equal((await post('/api/hosts/update', { alias: 'docker1', newAlias: '-x', options: [] })).status, 400);
+      assert.equal((await post('/api/mount', { alias: 'docker1' })).status, 200);
     } finally {
       await h.stop();
     }
