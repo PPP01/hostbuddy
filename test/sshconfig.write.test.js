@@ -479,3 +479,181 @@ describe('createHostFile', () => {
     }
   });
 });
+
+describe('Fremde Hosts übernehmen und entfernen', () => {
+  const GH = 'Host gh\n    User git\n    IdentityFile ~/.ssh/k\n    IdentitiesOnly yes\n';
+  const VORHER = '# Arbeit\nHost vorher\n    HostName 10.0.0.1\n';
+  const NACHHER = 'Host nachher\n    HostName 10.0.0.2\n';
+  const FOREIGN = `${INCLUDE}\n${VORHER}\n# ── Git ──\n\n${GH}\n${NACHHER}`;
+  const gitGroups = () => ({ groups: ['Git'], hostGroup: { gh: 'Git' } });
+  const hostIn = (t, alias) => findHost(parseSshConfig(t.configPath, { home: t.home, managedPath: t.managedPath }).hosts, alias);
+
+  it('übernimmt einen fremden Host mit allen Optionen und lässt den Rest der Fremddatei unverändert', async () => {
+    const t = setup({ config: FOREIGN, managed: `${HOST_FILE_HEADER}\n`, groupsOf: gitGroups });
+    try {
+      const { backupPath } = await t.hostFile.adopt(hostIn(t, 'gh'));
+      assert.equal(
+        fs.readFileSync(t.managedPath, 'utf8'),
+        `${HOST_FILE_HEADER}\n\n# ── Git ──\n\n${GH}`
+      );
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n${VORHER}\n# ── Git ──\n\n${NACHHER}`);
+      assert.deepEqual(backupsOf(t.sshDir, 'config'), [path.basename(backupPath)]);
+      assert.equal(fs.readFileSync(backupPath, 'utf8'), FOREIGN);
+      const gh = hostIn(t, 'gh');
+      assert.equal(gh.managed, true);
+      assert.deepEqual(gh.options, [opt('User', 'git'), opt('IdentityFile', '~/.ssh/k'), opt('IdentitiesOnly', 'yes')]);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('übernimmt auch, wenn das Include erst noch vorangestellt werden muss', async () => {
+    const config = `${VORHER}\n${GH}\n${NACHHER}`;
+    const t = setup({ config });
+    try {
+      await t.hostFile.adopt(hostIn(t, 'gh'));
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n${VORHER}\n${NACHHER}`);
+      assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n\n${GH}`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('entfernt einen Block aus einer eingebundenen Datei über Symlink, byte-genau mit CRLF und Modus', async () => {
+    const t = setup({ config: `${INCLUDE}Include ~/.ssh/extra\n\nHost *\n    User alle\n`, managed: `${HOST_FILE_HEADER}\n` });
+    try {
+      const dotfiles = path.join(t.home, 'dotfiles');
+      fs.mkdirSync(dotfiles);
+      const target = path.join(dotfiles, 'extra');
+      const before = 'Host a\r\n    HostName 1.1.1.1 \r\n\r\n# zu gh\r\nHost gh\r\n    User git\r\n\r\nHost b\r\n  HostName 2.2.2.2\r\n';
+      fs.writeFileSync(target, before, { mode: 0o644 });
+      fs.chmodSync(target, 0o644);
+      const link = path.join(t.sshDir, 'extra');
+      fs.symlinkSync(target, link);
+      const configBefore = fs.readFileSync(t.configPath, 'utf8');
+
+      const host = hostIn(t, 'gh');
+      assert.equal(host.sourceFile, link);
+      const { backupPath } = await t.hostFile.removeForeign(host);
+
+      assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+      assert.equal(
+        fs.readFileSync(target, 'utf8'),
+        'Host a\r\n    HostName 1.1.1.1 \r\n\r\n# zu gh\r\n\r\nHost b\r\n  HostName 2.2.2.2\r\n'
+      );
+      assert.equal(fs.statSync(target).mode & 0o777, 0o644);
+      assert.equal(fs.readFileSync(backupPath, 'utf8'), before);
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), configBefore);
+      assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('entfernt am Dateiende auch die Leerzeile davor', async () => {
+    const t = setup({ config: `${INCLUDE}\n${VORHER}\n${GH}`, managed: `${HOST_FILE_HEADER}\n` });
+    try {
+      await t.hostFile.removeForeign(hostIn(t, 'gh'));
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n${VORHER}`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('lehnt einen geteilten Block ab und ändert nichts', async () => {
+    const config = `${INCLUDE}\nHost a b\n    HostName 10.0.0.5\n`;
+    const t = setup({ config, managed: `${HOST_FILE_HEADER}\n` });
+    try {
+      await assert.rejects(() => t.hostFile.adopt(hostIn(t, 'a')), (err) => {
+        assert.equal(err.code, 'SHARED_BLOCK');
+        assert.equal(err.message, 'Dieser Eintrag teilt sich seinen Block mit anderen Aliasen (Host a b) und lässt sich deshalb nicht übernehmen. Bitte von Hand trennen.');
+        return true;
+      });
+      await assert.rejects(() => t.hostFile.removeForeign(hostIn(t, 'b')), (err) => {
+        assert.equal(err.code, 'SHARED_BLOCK');
+        assert.equal(err.message, 'Dieser Eintrag teilt sich seinen Block mit anderen Aliasen (Host a b) und lässt sich deshalb nicht löschen. Bitte von Hand trennen.');
+        return true;
+      });
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), config);
+      assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n`);
+      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('meldet CONFIG_CHANGED, wenn der Block nach dem Parsen geändert wurde', async () => {
+    const t = setup({ config: FOREIGN, managed: `${HOST_FILE_HEADER}\n` });
+    try {
+      const host = hostIn(t, 'gh');
+      const changed = FOREIGN.replace('    User git\n', '    User anders\n');
+      fs.writeFileSync(t.configPath, changed);
+      await assert.rejects(() => t.hostFile.adopt(host), (err) => err.code === 'CONFIG_CHANGED');
+      await assert.rejects(() => t.hostFile.removeForeign(host), (err) => err.code === 'CONFIG_CHANGED');
+      fs.writeFileSync(t.configPath, FOREIGN.replace(GH, ''));
+      await assert.rejects(() => t.hostFile.removeForeign(host), (err) => err.code === 'CONFIG_CHANGED');
+      assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n`);
+      assert.deepEqual(backupsOf(t.sshDir, 'config'), []);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('entfernt den unveränderten Block auch nach Änderungen an anderer Stelle', async () => {
+    const t = setup({ config: FOREIGN, managed: `${HOST_FILE_HEADER}\n` });
+    try {
+      const host = hostIn(t, 'gh');
+      fs.writeFileSync(t.configPath, FOREIGN.replace('# Arbeit\n', '# Arbeit\n# neu\n'));
+      await t.hostFile.removeForeign(host);
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n# Arbeit\n# neu\nHost vorher\n    HostName 10.0.0.1\n\n# ── Git ──\n\n${NACHHER}`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('lehnt Werte ab, die sich nicht übernehmen lassen, und einen Block mit Include', async () => {
+    const config = `${INCLUDE}\nHost gh\n    User git # Kommentar\n\nHost inc\n    User x\n    Include ~/.ssh/nichts\n    Port 2222\n\n` +
+      'Host inc2\n    User y\n  Include ~/.ssh/nichts\n\nHost z\n    User z\n';
+    const t = setup({ config, managed: `${HOST_FILE_HEADER}\n` });
+    try {
+      await assert.rejects(() => t.hostFile.adopt(hostIn(t, 'gh')), (err) => {
+        assert.equal(err.code, 'CONFIG_UNSUPPORTED');
+        assert.equal(err.message, 'Host »gh« lässt sich nicht übernehmen: Ungültiger Wert für User.');
+        return true;
+      });
+      // Ein Include im Block, auch hinter der letzten Option, gälte nach dem Entfernen für den Block davor.
+      for (const alias of ['inc', 'inc2']) {
+        for (const fn of ['adopt', 'removeForeign']) {
+          await assert.rejects(() => t.hostFile[fn](hostIn(t, alias)), (err) => err.code === 'CONFIG_UNSUPPORTED', `${fn} ${alias}`);
+        }
+      }
+      assert.equal(fs.readFileSync(t.configPath, 'utf8'), config);
+      assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('lässt den Host in beiden Dateien, wenn das Entfernen nach dem Übernehmen scheitert', async () => {
+    let configPath;
+    const inner = fakeSshG();
+    const run = async (...args) => {
+      // Während der Prüfung der eigenen Datei ändert jemand die Fremddatei.
+      fs.appendFileSync(configPath, '\nHost spaeter\n    HostName 10.0.0.9\n');
+      return inner(...args);
+    };
+    const t = setup({ config: FOREIGN, managed: `${HOST_FILE_HEADER}\n`, run });
+    configPath = t.configPath;
+    try {
+      await assert.rejects(() => t.hostFile.adopt(hostIn(t, 'gh')), (err) => {
+        assert.equal(err.code, 'CONFIG_CHANGED');
+        assert.match(err.message, /^Host »gh« steht jetzt in der eigenen Host-Datei; der alte Eintrag in .*config ließ sich aber nicht entfernen: /);
+        return true;
+      });
+      assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n\n${GH}`);
+      assert.ok(fs.readFileSync(t.configPath, 'utf8').includes(GH));
+    } finally {
+      t.cleanup();
+    }
+  });
+});

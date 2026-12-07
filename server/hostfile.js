@@ -191,6 +191,23 @@ function assertSupported(content) {
   }
 }
 
+// Zeilen samt Zeilenende (auch \r\n), damit beim Entfernen eines Blocks alles andere byte-genau bleibt.
+// Die Indizes entsprechen denen von parseSshConfig (split an /\r?\n/).
+function splitLines(content) {
+  return content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+// Schlüssel und Wert einer Direktivzeile wie in parseSshConfig; Leer- und Kommentarzeilen → null.
+function directive(line) {
+  const text = line.trim();
+  if (!text || text.startsWith('#')) return null;
+  const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(text);
+  return kv ? { key: kv[1], value: kv[2].trim() } : null;
+}
+
+const sameOptions = (a, b) =>
+  a.length === b.length && a.every((o, i) => o.key === b[i].key && o.value === b[i].value);
+
 // Pfad für die Include-Zeile: unter home als ~/…, damit Leerzeichen im Home-Pfad nicht stören.
 function includeTarget(managedPath, home) {
   const rel = path.relative(home, managedPath);
@@ -287,15 +304,21 @@ export function createHostFile({
     return { groups: chosen && !groups.includes(chosen) ? [...groups, chosen] : groups, hostGroup };
   }
 
-  async function upsertNow({ previousAlias, alias, options, group }) {
+  async function upsertNow(input) {
     const created = await ensureInclude();
+    return writeOwn(input, { created });
+  }
+
+  // Schreibt einen Host in die eigene Datei. `adopting`: Er steht bisher in einer fremden Datei.
+  async function writeOwn({ previousAlias, alias, options, group }, { created, adopting = false }) {
     const before = readTarget(managedPath);
     assertSupported(before.content);
     const { hosts } = loadComplete();
 
     const key = alias.toLowerCase();
     const previousKey = previousAlias === undefined ? null : previousAlias.toLowerCase();
-    if (hosts.some((h) => h.alias.toLowerCase() === key && h.alias.toLowerCase() !== previousKey)) {
+    const clash = findHost(hosts, alias);
+    if (clash && key !== previousKey && !(adopting && !clash.managed)) {
       throw makeCodedError('CONFIG_DUPLICATE', `Alias »${alias}« existiert bereits.`);
     }
 
@@ -337,9 +360,101 @@ export function createHostFile({
     return { backupPath };
   }
 
+  /**
+   * Verortet den Block eines fremden Hosts im aktuellen Inhalt seiner Datei. Die Zeilen kommen aus
+   * einem frischen Parsen; geprüft wird aber am gelesenen Inhalt selbst, der später ersetzt wird:
+   * Host-Zeile nur mit dem Alias, Direktiven wie beim Aufrufer (sonst CONFIG_CHANGED). replaceFile
+   * stellt danach sicher, dass sich dieser Inhalt bis zum Schreiben nicht mehr ändert.
+   */
+  function locateForeign(host, verb) {
+    const file = host.block.file;
+    const before = readTarget(file);
+    const fresh = findHost(loadComplete().hosts, host.alias);
+    if (!fresh || fresh.managed || fresh.block.file !== file || !sameOptions(fresh.options, host.options)) {
+      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+    }
+    const lines = splitLines(before.content);
+    const { start, end } = fresh.block;
+    const hostLine = directive(lines[start] ?? '');
+    const aliases = hostLine?.key.toLowerCase() === 'host' ? splitTokens(hostLine.value) : [];
+    if (!aliases.includes(fresh.alias)) {
+      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+    }
+    if (fresh.sharedBlock) {
+      throw makeCodedError(
+        'SHARED_BLOCK',
+        `Dieser Eintrag teilt sich seinen Block mit anderen Aliasen (${(lines[start] ?? '').trim()}) ` +
+          `und lässt sich deshalb nicht ${verb}. Bitte von Hand trennen.`
+      );
+    }
+    const found = [];
+    for (let i = start + 1; i < lines.length; i++) {
+      const kv = directive(lines[i]);
+      if (!kv) continue;
+      const key = kv.key.toLowerCase();
+      if (key === 'host' || key === 'match') break;
+      // Ein Include im Block gilt nur für diesen Host. Mit entfernt ginge es verloren; stehen gelassen
+      // (auch hinter der letzten Option) gälte es danach für den Block davor.
+      if (key === 'include') {
+        throw makeCodedError(
+          'CONFIG_UNSUPPORTED',
+          `Der Block von »${host.alias}« in ${file} enthält ein Include. Bitte von Hand ändern.`
+        );
+      }
+      found.push(kv);
+    }
+    if (aliases.length !== 1 || !sameOptions(found, host.options)) {
+      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+    }
+    return { file, before, lines, start, end };
+  }
+
+  // Entfernt den verorteten Block; stehen davor und danach Leerzeilen, fällt eine davon mit weg.
+  async function removeBlock({ file, before, lines, start, end }) {
+    let from = start;
+    let to = end;
+    const blank = (i) => i >= 0 && i < lines.length && lines[i].trim() === '';
+    if (blank(start - 1)) {
+      if (blank(end)) to += 1;
+      // Am Dateiende folgt keine Leerzeile; sonst bliebe die davor als letzte Zeile stehen.
+      else if (end >= lines.length) from -= 1;
+    }
+    const content = lines.slice(0, from).join('') + lines.slice(to).join('');
+    return replaceFile(file, before, content, { now });
+  }
+
+  async function removeForeignNow(host) {
+    const backupPath = await removeBlock(locateForeign(host, 'löschen'));
+    return { backupPath };
+  }
+
+  async function adoptNow(host) {
+    locateForeign(host, 'übernehmen');
+    const checked = validateHostInput({ alias: host.alias, options: host.options });
+    if (!checked.ok) {
+      throw makeCodedError('CONFIG_UNSUPPORTED', `Host »${host.alias}« lässt sich nicht übernehmen: ${checked.error}`);
+    }
+    const created = await ensureInclude();
+    // ensureInclude kann der Fremddatei (~/.ssh/config) das Include voranstellen; danach neu verorten.
+    const located = locateForeign(host, 'übernehmen');
+    await writeOwn(checked.value, { created, adopting: true });
+    try {
+      return { backupPath: await removeBlock(located) };
+    } catch (err) {
+      // Der Host steht nun in beiden Dateien; die eigene ist zuerst eingebunden und gewinnt.
+      throw makeCodedError(
+        err.code ?? 'CONFIG_CHANGED',
+        `Host »${host.alias}« steht jetzt in der eigenen Host-Datei; der alte Eintrag in ${located.file} ` +
+          `ließ sich aber nicht entfernen: ${err.message}`
+      );
+    }
+  }
+
   return {
     managedPath,
     upsert: (input) => enqueue(() => upsertNow(input)),
-    remove: (alias) => enqueue(() => removeNow(alias))
+    remove: (alias) => enqueue(() => removeNow(alias)),
+    adopt: (host) => enqueue(() => adoptNow(host)),
+    removeForeign: (host) => enqueue(() => removeForeignNow(host))
   };
 }

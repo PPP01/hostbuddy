@@ -120,6 +120,17 @@ function makeHarness(overrides = {}) {
         hostFileCalls.push({ fn: 'remove', alias });
         if (overrides.hostFileError) throw overrides.hostFileError;
         return { backupPath: null };
+      },
+      // Fremde Hosts: protokolliert Alias und Blockgrenzen des übergebenen Hosts.
+      adopt: async (host) => {
+        hostFileCalls.push({ fn: 'adopt', alias: host.alias, block: host.block });
+        if (overrides.hostFileError) throw overrides.hostFileError;
+        return { backupPath: '/h/.ssh/config.bak-1' };
+      },
+      removeForeign: async (host) => {
+        hostFileCalls.push({ fn: 'removeForeign', alias: host.alias, block: host.block });
+        if (overrides.hostFileError) throw overrides.hostFileError;
+        return { backupPath: '/h/.ssh/config.bak-1' };
       }
     },
     stateStore: {
@@ -3013,6 +3024,11 @@ describe('Hosts bearbeiten und löschen', () => {
     ...extra
   });
   const hostsOf = (...hosts) => ({ hosts, groupHints: {}, complete: true });
+  const foreignHost = (alias) => managedHost(alias, {
+    sourceFile: '/h/.ssh/config',
+    block: { file: '/h/.ssh/config', start: 7, end: 9 },
+    managed: false
+  });
 
   async function setup(overrides = {}) {
     const h = makeHarness({ hostsResult: hostsOf(managedHost('docker1')), ...overrides });
@@ -3303,23 +3319,113 @@ describe('Hosts bearbeiten und löschen', () => {
     }
   });
 
-  it('Delete lehnt Unbekanntes, Eingehängtes und Fremdes ab', async () => {
+  it('Delete lehnt Unbekanntes und Eingehängtes ab, auch fremd', async () => {
     const { h, post } = await setup({
-      hostsResult: hostsOf(managedHost('docker1'), managedHost('fremd', { managed: false, sourceFile: '/h/.ssh/config' })),
-      mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }]
+      hostsResult: hostsOf(managedHost('docker1'), foreignHost('fremd')),
+      mounted: [
+        { alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' },
+        { alias: 'fremd', remotePath: '/', mountpoint: '/m/fremd' }
+      ]
     });
     try {
       assert.equal((await post('/api/hosts/delete', { alias: 'fehlt' })).status, 404);
-      const mounted = await post('/api/hosts/delete', { alias: 'docker1' });
-      assert.equal(mounted.status, 409);
-      assert.equal((await mounted.json()).code, 'MOUNTED');
-      const foreign = await post('/api/hosts/delete', { alias: 'fremd' });
-      assert.equal(foreign.status, 409);
-      assert.equal((await foreign.json()).code, 'NOT_MANAGED');
+      for (const alias of ['docker1', 'fremd']) {
+        const mounted = await post('/api/hosts/delete', { alias });
+        assert.equal(mounted.status, 409);
+        assert.equal((await mounted.json()).code, 'MOUNTED');
+      }
       assert.deepEqual(h.hostFileCalls, []);
       assert.deepEqual(h.secretCalls, []);
     } finally {
       await h.stop();
+    }
+  });
+
+  it('Delete entfernt einen fremden Host aus seiner Datei', async () => {
+    const { h, post } = await setup({ hostsResult: hostsOf(managedHost('docker1'), foreignHost('fremd')) });
+    try {
+      const res = await post('/api/hosts/delete', { alias: 'Fremd' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, backupPath: '/h/.ssh/config.bak-1' });
+      assert.deepEqual(h.hostFileCalls, [{ fn: 'removeForeign', alias: 'fremd', block: foreignHost('fremd').block }]);
+      assert.deepEqual(h.secretCalls, [{ fn: 'remove', kind: 'ssh', host: 'fremd' }]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Delete reicht SHARED_BLOCK und CONFIG_CHANGED bei fremden Hosts als 409 durch', async () => {
+    for (const code of ['SHARED_BLOCK', 'CONFIG_CHANGED']) {
+      const { h, post } = await setup({
+        hostsResult: hostsOf(foreignHost('fremd')),
+        hostFileError: Object.assign(new Error(`Meldung ${code}`), { code })
+      });
+      try {
+        const res = await post('/api/hosts/delete', { alias: 'fremd' });
+        assert.equal(res.status, 409, code);
+        assert.deepEqual(await res.json(), { error: `Meldung ${code}`, code });
+        assert.deepEqual(h.secretCalls, []);
+      } finally {
+        await h.stop();
+      }
+    }
+  });
+
+  it('Adopt übernimmt einen fremden Host, auch eingehängt, und lässt den Zustand unverändert', async () => {
+    const initialState = { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker', fremd: 'Docker' }, favorites: [] };
+    const { h, post } = await setup({
+      initialState,
+      hostsResult: hostsOf(managedHost('docker1'), foreignHost('fremd')),
+      mounted: [{ alias: 'fremd', remotePath: '/', mountpoint: '/m/fremd' }]
+    });
+    try {
+      const res = await post('/api/hosts/adopt', { alias: 'FREMD' });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, backupPath: '/h/.ssh/config.bak-1' });
+      assert.deepEqual(h.hostFileCalls, [{ fn: 'adopt', alias: 'fremd', block: foreignHost('fremd').block }]);
+      assert.deepEqual(h.getState(), initialState);
+      assert.deepEqual(h.secretCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Adopt lehnt Unbekanntes, schon Verwaltetes und unvollständige Konfiguration ab', async () => {
+    const { h, post } = await setup({ hostsResult: hostsOf(managedHost('docker1'), foreignHost('fremd')) });
+    try {
+      let res = await post('/api/hosts/adopt', { alias: 'fehlt' });
+      assert.equal(res.status, 404);
+      assert.equal((await res.json()).code, 'UNKNOWN_HOST');
+      res = await post('/api/hosts/adopt', { alias: 'docker1' });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Host wird bereits von HostDock verwaltet.', code: 'ALREADY_MANAGED' });
+      assert.deepEqual(h.hostFileCalls, []);
+    } finally {
+      await h.stop();
+    }
+    const incomplete = await setup({ hostsResult: { ...hostsOf(foreignHost('fremd')), complete: false } });
+    try {
+      assert.equal((await incomplete.post('/api/hosts/adopt', { alias: 'fremd' })).status, 409);
+      assert.deepEqual(incomplete.h.hostFileCalls, []);
+    } finally {
+      await incomplete.h.stop();
+    }
+  });
+
+  it('Adopt reicht Fehler der Host-Datei mit Status durch', async () => {
+    const message = 'Dieser Eintrag teilt sich seinen Block mit anderen Aliasen (Host fremd b) und lässt sich deshalb nicht übernehmen. Bitte von Hand trennen.';
+    for (const [code, status] of [['SHARED_BLOCK', 409], ['CONFIG_UNSUPPORTED', 409], ['CONFIG_CHANGED', 409], ['CONFIG_INVALID', 400]]) {
+      const { h, post } = await setup({
+        hostsResult: hostsOf(foreignHost('fremd')),
+        hostFileError: Object.assign(new Error(message), { code })
+      });
+      try {
+        const res = await post('/api/hosts/adopt', { alias: 'fremd' });
+        assert.equal(res.status, status, code);
+        assert.deepEqual(await res.json(), { error: message, code });
+      } finally {
+        await h.stop();
+      }
     }
   });
 

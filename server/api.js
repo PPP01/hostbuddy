@@ -133,7 +133,7 @@ function mapBrowseErrorStatus(code) {
   return 502;
 }
 
-// Übrige Fehler der Host-Datei (CONFIG_*, auch CONFIG_UNSUPPORTED, NOT_MANAGED, MOUNTED) sind Konflikte.
+// Übrige Fehler der Host-Datei (CONFIG_*, auch CONFIG_UNSUPPORTED, NOT_MANAGED, SHARED_BLOCK, MOUNTED) sind Konflikte.
 function mapConfigErrorStatus(code) {
   if (code === 'CONFIG_INVALID') return 400;
   if (code === 'UNKNOWN_HOST') return 404;
@@ -819,13 +819,14 @@ export function createApp(deps) {
       const known = requireKnownHost(res, body.alias);
       if (!known) return;
       const { host } = known;
-      if (rejectMounted(res, host) || rejectNotManaged(res, host)) return;
+      if (rejectMounted(res, host)) return;
       // Vor dem Entfernen lesen: Danach darf loadView das Merkzeichen jederzeit wegräumen.
       const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, host.alias));
 
       let result;
       try {
-        result = await hostFile.remove(host.alias);
+        // Fremde Hosts verlieren nur ihren Block in ihrer Datei; der Rest der Datei bleibt unberührt.
+        result = host.managed ? await hostFile.remove(host.alias) : await hostFile.removeForeign(host);
       } catch (err) {
         sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
         return;
@@ -840,6 +841,25 @@ export function createApp(deps) {
         if (hadPassword) note = `Passwort konnte nicht entfernt werden: ${err.message}`;
       }
       sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null, ...(note ? { note } : {}) });
+    }],
+
+    // Übernimmt einen fremden Host in die eigene Datei. Eingehängt ist kein Hindernis: Alias und Werte bleiben gleich.
+    ['POST /api/hosts/adopt', async (_req, res, body) => {
+      const known = requireKnownHost(res, body.alias);
+      if (!known) return;
+      const { host } = known;
+      if (host.managed) {
+        sendJson(res, 409, { error: 'Host wird bereits von HostDock verwaltet.', code: 'ALREADY_MANAGED' });
+        return;
+      }
+      let result;
+      try {
+        result = await hostFile.adopt(host);
+      } catch (err) {
+        sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+        return;
+      }
+      sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null });
     }],
 
     ['POST /api/groups', async (_req, res, body) => {
