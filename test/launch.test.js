@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -95,7 +95,9 @@ describe('createLauncher', () => {
     await launcher.openTerminal('web1', "/srv/it's here");
     assert.equal(calls[0].cmd, 'wezterm');
     assert.deepEqual(calls[0].args, [
-      'start', '--', 'ssh', '-t', '--', 'web1', "cd -- '/srv/it'\\''s here' && exec $SHELL -l"
+      'start', '--', 'ssh', '-t', '--', 'web1',
+      "cd -- '/srv/it'\\''s here' && exec sh -c 'if [ -f \"$SHELL\" ] && [ -x \"$SHELL\" ]; then exec \"$SHELL\" -l; fi; " +
+        "command -v bash >/dev/null && exec bash -l; exec sh -l'"
     ]);
     assert.deepEqual(calls[0].opts, { detached: true, stdio: 'ignore' });
   });
@@ -136,10 +138,40 @@ describe('createLauncher', () => {
       mkdirSync(dir);
       await launcher.openTerminal('web1', dir);
       const remoteCmd = calls[0].args.at(-1);
-      const out = execFileSync('sh', ['-c', remoteCmd.replace('exec $SHELL -l', 'pwd')], { encoding: 'utf8' });
-      assert.equal(out.trim(), realpathSync(dir));
+      const out = runRemote(remoteCmd, { SHELL: fakeShell(base, 'login'), PATH: process.env.PATH });
+      assert.equal(out, `login -l ${realpathSync(dir)}`);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('Terminal-Befehl weicht auf bash aus, wenn $SHELL auf dem Server fehlt', async () => {
+    // Bei manchen Hostern (chroot) zeigt $SHELL auf eine Datei, die in der Sitzung nicht existiert.
+    const { fakeSpawn, calls } = makeFakeSpawn('spawn');
+    const launcher = createLauncher({ spawn: fakeSpawn });
+    const base = mkdtempSync(join(tmpdir(), 'ssm-term-'));
+    try {
+      const bin = join(base, 'bin');
+      mkdirSync(bin);
+      fakeShell(bin, 'bash');
+      await launcher.openTerminal('web1', base);
+      const remoteCmd = calls[0].args.at(-1);
+      const out = runRemote(remoteCmd, { SHELL: '/usr/local/bin/ssh-bash', PATH: `${bin}:${process.env.PATH}` });
+      assert.equal(out, `bash -l ${realpathSync(base)}`);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
   });
 });
+
+/** Legt ein ausführbares Skript an, das seinen Namen, seine Argumente und den Ordner ausgibt. */
+function fakeShell(dir, name) {
+  const file = join(dir, name);
+  writeFileSync(file, `#!/bin/sh\necho "${name} $* $(pwd -P)"\n`, { mode: 0o755 });
+  return file;
+}
+
+/** Führt den entfernten Befehl so aus, wie sshd es täte: über eine echte sh -c. */
+function runRemote(remoteCmd, env) {
+  return execFileSync('sh', ['-c', remoteCmd], { encoding: 'utf8', env }).trim();
+}
