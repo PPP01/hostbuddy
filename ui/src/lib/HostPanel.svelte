@@ -45,8 +45,10 @@
     const busy = host.mounted || host.mounts.length > 0;
     const shared = host.sharedBlock === true;
     const sharedReason = 'Teilt sich den Eintrag mit anderen Aliasen.';
-    const editReason = shared ? sharedReason : busy && !foreign ? 'Erst aushängen.' : undefined;
-    const removeReason = shared ? sharedReason : busy ? 'Erst aushängen.' : undefined;
+    const reasonFor = (ignoreBusy) =>
+      shared ? sharedReason : busy && !ignoreBusy ? 'Erst aushängen.' : undefined;
+    const editReason = reasonFor(foreign);
+    const removeReason = reasonFor(false);
     return [
       {
         label: 'Bearbeiten …',

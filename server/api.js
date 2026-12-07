@@ -179,6 +179,25 @@ function parseGroupChoice(body, state) {
   return { ok: true, group };
 }
 
+// Ohne `group` und `newGroup` behält ein Eintrag beim Bearbeiten seine Gruppe.
+const keepsGroup = (body) => body.group === undefined && body.newGroup === undefined;
+
+// Setzt die (bereits geprüfte) Gruppe für den Schlüssel; eine neue Gruppe wird dabei angelegt.
+function applyGroupChoice(state, key, group) {
+  const next = group !== '' ? ensureGroup(state, group) : state;
+  return setHostGroup(next, key, group);
+}
+
+// Führt einen Host-Datei-Auftrag aus: `{ value }` bei Erfolg; sonst ist die Fehlerantwort schon gesendet (null).
+async function runHostFile(res, fn) {
+  try {
+    return { value: await fn() };
+  } catch (err) {
+    sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+    return null;
+  }
+}
+
 // Eingehängt ist ein Host auch dann, wenn nur ein Ordner von ihm eingehängt ist.
 function isAliasMounted(mounted, alias) {
   const lower = alias.toLowerCase();
@@ -567,12 +586,8 @@ export function createApp(deps) {
   function requireKnownHost(res, alias) {
     const data = requireComplete(res);
     if (!data) return null;
-    const host = findHost(data.hosts, alias);
-    if (!host) {
-      sendJson(res, 404, { error: 'Unbekannter Host.', code: 'UNKNOWN_HOST' });
-      return null;
-    }
-    return { data, host };
+    const host = requireTarget(res, { kind: KIND.SSH, alias }, data);
+    return host ? { data, host } : null;
   }
 
   // `remote` ist optional, sonst ein Boolean: bei anderem Typ 400 senden, true liefern.
@@ -746,13 +761,9 @@ export function createApp(deps) {
       }
       const group = choice.group;
 
-      let result;
-      try {
-        result = await hostFile.upsert({ ...validated.value, group });
-      } catch (err) {
-        sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
-        return;
-      }
+      const written = await runHostFile(res, () => hostFile.upsert({ ...validated.value, group }));
+      if (!written) return;
+      const result = written.value;
 
       // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
       try {
@@ -779,8 +790,8 @@ export function createApp(deps) {
       const { data, host } = known;
       if (rejectNotManaged(res, host) || rejectMounted(res, host)) return;
 
-      // Ohne `group` und `newGroup` behält der Host seine Gruppe (beim Umbenennen unter dem neuen Alias).
-      const keepGroup = body.group === undefined && body.newGroup === undefined;
+      // Behält der Host seine Gruppe, wandert sie beim Umbenennen mit dem neuen Alias.
+      const keepGroup = keepsGroup(body);
       let group;
       if (!keepGroup) {
         const choice = parseGroupChoice(body, stateStore.load());
@@ -804,21 +815,14 @@ export function createApp(deps) {
 
       // Konfiguration und Zustand als ein Schreibvorgang: dazwischen darf loadView den alten Alias nicht wegräumen.
       const outcome = await withHostWrite(async () => {
-        let result;
-        try {
-          result = await hostFile.upsert({ previousAlias: host.alias, alias, options, group });
-        } catch (err) {
-          sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
-          return null;
-        }
+        const written = await runHostFile(res, () => hostFile.upsert({ previousAlias: host.alias, alias, options, group }));
+        if (!written) return null;
+        const result = written.value;
         // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
         const loaded = stateStore.load();
         try {
           let state = alias === host.alias ? loaded : renameSshAlias(loaded, host.alias, alias);
-          if (!keepGroup) {
-            if (group !== '') state = ensureGroup(state, group);
-            state = setHostGroup(state, alias, group);
-          }
+          if (!keepGroup) state = applyGroupChoice(state, alias, group);
           if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
           stateStore.save(state);
         } catch {
@@ -843,14 +847,10 @@ export function createApp(deps) {
       // Vor dem Entfernen lesen: Danach darf loadView das Merkzeichen jederzeit wegräumen.
       const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, host.alias));
 
-      let result;
-      try {
-        // Fremde Hosts verlieren nur ihren Block in ihrer Datei; der Rest der Datei bleibt unberührt.
-        result = host.managed ? await hostFile.remove(host.alias) : await hostFile.removeForeign(host);
-      } catch (err) {
-        sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
-        return;
-      }
+      // Fremde Hosts verlieren nur ihren Block in ihrer Datei; der Rest der Datei bleibt unberührt.
+      const removed = await runHostFile(res, () => (host.managed ? hostFile.remove(host.alias) : hostFile.removeForeign(host)));
+      if (!removed) return;
+      const result = removed.value;
 
       // Den Zustand räumt pruneState beim nächsten Laden auf. Den Schlüsselbund-Eintrag immer entfernen; ein Fehler
       // ist nur dann einen Hinweis wert, wenn ein Passwort gemerkt war.
@@ -872,13 +872,9 @@ export function createApp(deps) {
         sendJson(res, 409, { error: 'Host wird bereits von HostDock verwaltet.', code: 'ALREADY_MANAGED' });
         return;
       }
-      let result;
-      try {
-        result = await hostFile.adopt(host);
-      } catch (err) {
-        sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
-        return;
-      }
+      const adopted = await runHostFile(res, () => hostFile.adopt(host));
+      if (!adopted) return;
+      const result = adopted.value;
       sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null });
     }],
 
@@ -961,16 +957,15 @@ export function createApp(deps) {
         return;
       }
       const newHost = body.newHost ?? server.host;
-      // Ohne `group` und `newGroup` behält der Server seine Gruppe (beim Umbenennen unter dem neuen Schlüssel).
-      const keepGroup = body.group === undefined && body.newGroup === undefined;
+      // Behält der Server seine Gruppe, wandert sie beim Umbenennen mit dem neuen Schlüssel.
+      const keepGroup = keepsGroup(body);
       const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SMB, server.host));
       await mutateStateLocal(res, (s) => {
         let next = editSmbServer(s, server.host, { host: newHost, user: body.user, domain: body.domain });
         if (!keepGroup) {
           const choice = parseGroupChoice(body, s);
           if (!choice.ok) throw makeCodedError('INVALID', choice.error);
-          if (choice.group !== '') next = ensureGroup(next, choice.group);
-          next = setHostGroup(next, smbKey(newHost), choice.group);
+          next = applyGroupChoice(next, smbKey(newHost), choice.group);
         }
         return next;
       }, async () => {

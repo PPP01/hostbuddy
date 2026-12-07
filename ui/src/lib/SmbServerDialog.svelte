@@ -53,8 +53,13 @@
     submitting = true;
     error = '';
     const name = host.trim();
-    if (editing) {
-      try {
+    // Merken: `editing` hängt an der Prop und kann sich während der awaits ändern.
+    const isEdit = editing;
+    // Ohne Passwort bleibt alles beim Alten (kein creds-Argument).
+    const creds = !isEdit && password ? { password, save: Boolean(savePassword) } : undefined;
+    if (!isEdit) password = '';
+    try {
+      if (isEdit) {
         const result = await api.updateSmbServer({
           host: server.host,
           newHost: name,
@@ -64,24 +69,16 @@
         });
         await onSaved({ oldHost: server.host, newHost: name, note: result?.note ?? '' });
         onClose();
-      } catch (err) {
-        error = err.message || 'Server konnte nicht gespeichert werden.';
-      } finally {
-        submitting = false;
+      } else {
+        await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim(), ...groupPayload(group, newGroupName) });
       }
-      return;
-    }
-    // Ohne Passwort bleibt alles beim Alten (kein creds-Argument).
-    const creds = password ? { password, save: Boolean(savePassword) } : undefined;
-    password = '';
-    try {
-      await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim(), ...groupPayload(group, newGroupName) });
     } catch (err) {
-      error = err.message || 'Server konnte nicht angelegt werden.';
+      error = err.message || (isEdit ? 'Server konnte nicht gespeichert werden.' : 'Server konnte nicht angelegt werden.');
       return;
     } finally {
       submitting = false;
     }
+    if (isEdit) return;
     // Die Folgeaktion (Freigaben laden) gehört nicht mehr zum Absenden: Ein erneut geöffneter
     // Dialog darf sich nicht vom Ende dieser Aktion entsperren lassen.
     reset();

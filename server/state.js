@@ -323,17 +323,17 @@ export function findSmbServer(list, host) {
   return list.find((s) => s.host.toLowerCase() === lower);
 }
 
-// Passwort-Merkzeichen: eindeutige, kleingeschriebene Schlüssel der Form `smb:<host>` oder `<alias>`.
-function normalizePasswords(raw) {
+// Eindeutige, kleingeschriebene, nichtleere String-Schlüssel, die `accept` bestehen.
+function normalizeKeyList(raw, accept = () => true) {
   if (!Array.isArray(raw)) return [];
-  return [...new Set(raw.filter((k) => typeof k === 'string' && k.length > 0).map((k) => k.toLowerCase()))];
+  return [...new Set(raw.filter((k) => typeof k === 'string' && k.length > 0 && accept(k)).map((k) => k.toLowerCase()))];
 }
 
-// Aliase (klein, eindeutig), bei denen VS Code Remote aus ist; fehlt ein Alias, ist es an. Nur SSH-Aliase, nie `smb:`-Schlüssel.
-function normalizeNoRemote(raw) {
-  if (!Array.isArray(raw)) return [];
-  return [...new Set(raw.filter((k) => typeof k === 'string' && k.length > 0 && !k.startsWith('smb:')).map((k) => k.toLowerCase()))];
-}
+// Passwort-Merkzeichen: Schlüssel der Form `smb:<host>` oder `<alias>`.
+const normalizePasswords = (raw) => normalizeKeyList(raw);
+
+// Aliase, bei denen VS Code Remote aus ist; fehlt ein Alias, ist es an. Nur SSH-Aliase, nie `smb:`-Schlüssel.
+const normalizeNoRemote = (raw) => normalizeKeyList(raw, (k) => !k.startsWith('smb:'));
 
 /** Ist VS Code Remote für den SSH-Alias an (Standard)? Schreibweise egal. */
 export function isRemoteEnabled(state, alias) {

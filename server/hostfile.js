@@ -20,11 +20,14 @@ const SINGLE_KEYS = new Map([['hostname', 'HostName'], ['user', 'User'], ['port'
 const CONTROL_RE = /[\x00-\x1f\x7f]/;
 const MAX_OPTIONS = 64;
 const MAX_VALUE_LENGTH = 1024;
+const CONTROL_RE_GLOBAL = new RegExp(CONTROL_RE.source, 'g');
+const DIRECTIVE_RE = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/;
 
 export const HOST_FILE_HEADER =
   '# Von HostDock verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostDock bei jeder Änderung neu.';
 
 const fail = (error) => ({ ok: false, error });
+const configChanged = () => makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
 
 /**
  * Prüft die Eingabe für einen Host der eigenen Host-Datei. Verändert die
@@ -142,7 +145,7 @@ async function replaceFile(filePath, before, content, { verify, backup = true, n
     if (verify) await verify(tempPath);
     const current = readTarget(filePath);
     if (current.exists !== before.exists || current.target !== before.target || current.content !== before.content) {
-      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+      throw configChanged();
     }
     const backupPath = before.exists && backup ? createBackup(filePath, now) : null;
     fs.renameSync(tempPath, before.target);
@@ -159,7 +162,7 @@ const UNSUPPORTED_MESSAGE =
 
 // Zeile für Meldungen: ohne Steuerzeichen, auf etwa 60 Zeichen gekürzt.
 function shortLine(line) {
-  const clean = line.replace(new RegExp(CONTROL_RE.source, 'g'), ' ');
+  const clean = line.replace(CONTROL_RE_GLOBAL, ' ');
   return `»${clean.length > 60 ? `${clean.slice(0, 60)}…` : clean}«`;
 }
 
@@ -177,13 +180,13 @@ function assertSupported(content) {
   for (const [index, raw] of rawLines.entries()) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(line);
-    const key = kv?.[1].toLowerCase();
+    const kv = directive(line);
+    const key = kv?.key.toLowerCase();
     let ok;
     if (!kv || line.includes('#') || key === 'match' || key === 'include') {
       ok = false;
     } else if (key === 'host') {
-      const aliases = splitTokens(kv[2]);
+      const aliases = splitTokens(kv.value);
       ok = aliases.length > 0 && aliases.every((a) => {
         const lower = a.toLowerCase();
         const simple = a !== '' && !/[*?!\s]/.test(a) && !a.startsWith('-') && !seen.has(lower);
@@ -194,7 +197,12 @@ function assertSupported(content) {
     } else {
       ok = inBlock;
     }
-    if (!ok) throw makeCodedError('CONFIG_UNSUPPORTED', `${UNSUPPORTED_MESSAGE} Erste betroffene Zeile ${index + 1}: ${shortLine(line)}`);
+    if (!ok) {
+      throw makeCodedError(
+        'CONFIG_UNSUPPORTED',
+        `${UNSUPPORTED_MESSAGE} Erste betroffene Zeile ${index + 1}: ${shortLine(line)}`
+      );
+    }
   }
 }
 
@@ -208,7 +216,7 @@ function splitLines(content) {
 function directive(line) {
   const text = line.trim();
   if (!text || text.startsWith('#')) return null;
-  const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(text);
+  const kv = DIRECTIVE_RE.exec(text);
   return kv ? { key: kv[1], value: kv[2].trim() } : null;
 }
 
@@ -337,7 +345,7 @@ export function createHostFile({
       requireManaged(hosts, previousAlias);
       const index = own.findIndex((h) => h.alias.toLowerCase() === previousKey);
       if (index === -1) {
-        throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+        throw configChanged();
       }
       list = own.map((h, i) => (i === index ? { alias, options } : h));
     }
@@ -361,7 +369,7 @@ export function createHostFile({
     const own = ownHosts();
     const list = own.filter((h) => h.alias.toLowerCase() !== key);
     if (list.length === own.length) {
-      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+      throw configChanged();
     }
     const backupPath = await replaceFile(managedPath, before, renderHostFile(list, groupsOf()), { now });
     return { backupPath };
@@ -378,14 +386,14 @@ export function createHostFile({
     const before = readTarget(file);
     const fresh = findHost(loadComplete().hosts, host.alias);
     if (!fresh || fresh.managed || fresh.block.file !== file || !sameOptions(fresh.options, host.options)) {
-      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+      throw configChanged();
     }
     const lines = splitLines(before.content);
     const { start, end } = fresh.block;
     const hostLine = directive(lines[start] ?? '');
     const aliases = hostLine?.key.toLowerCase() === 'host' ? splitTokens(hostLine.value) : [];
     if (!aliases.includes(fresh.alias)) {
-      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+      throw configChanged();
     }
     if (fresh.sharedBlock) {
       throw makeCodedError(
@@ -411,7 +419,7 @@ export function createHostFile({
       found.push(kv);
     }
     if (aliases.length !== 1 || !sameOptions(found, host.options)) {
-      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+      throw configChanged();
     }
     return { file, before, lines, start, end };
   }
