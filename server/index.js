@@ -12,7 +12,8 @@ import { createBackends } from './backends.js';
 import { createBrowser } from './browser.js';
 import { endpointPath, removeEndpoint, writeEndpoint } from './endpoint.js';
 import { createGuard } from './security.js';
-import { appendHost, listKeys, parseSshConfig } from './sshconfig.js';
+import { listKeys, parseSshConfig } from './sshconfig.js';
+import { createHostFile } from './hostfile.js';
 import { createRemote } from './remote.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
@@ -198,6 +199,15 @@ export async function main() {
       mountBase: () => mountBasePath(loadState(statePath), home),
       ownBases: () => (loadState(statePath).mountBaseMigration?.from ?? []).map((f) => expandTarget(f, home)).filter(Boolean)
     });
+    const hostFile = createHostFile({
+      configPath: sshConfigPath,
+      managedPath: path.join(sshDir, 'hostdock.config'),
+      home,
+      groupsOf: () => {
+        const s = loadState(statePath);
+        return { groups: s.groups, hostGroup: s.hostGroup };
+      }
+    });
     appHandler = createApp({
       guard,
       mounts,
@@ -207,8 +217,8 @@ export async function main() {
       remote: createRemote(),
       smb,
       automountService,
-      loadHosts: () => parseSshConfig(sshConfigPath, { home }),
-      addHost: (input) => appendHost(sshConfigPath, input, { home }),
+      loadHosts: () => parseSshConfig(sshConfigPath, { home, managedPath: hostFile.managedPath }),
+      hostFile,
       home,
       mountRoot,
       readProcMounts: procMountsReader(process.env) ?? readSystemProcMounts,

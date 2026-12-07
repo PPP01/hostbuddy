@@ -1,4 +1,18 @@
-import { ALIAS_RE, isValidToken } from './sshconfig.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeCodedError } from './errors.js';
+import { run as defaultRun } from './run.js';
+import {
+  ALIAS_RE,
+  createBackup,
+  expandPattern,
+  findHost,
+  isValidToken,
+  parseSshConfig,
+  splitTokens,
+  verifyHost,
+  writeTemp
+} from './sshconfig.js';
 
 const KEY_RE = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
 const FORBIDDEN_KEYS = new Set(['host', 'match', 'include']);
@@ -93,4 +107,192 @@ export function renderHostFile(hosts, { groups = [], hostGroup = {} } = {}) {
     for (const host of members) parts.push('', renderBlock(host));
   }
   return parts.join('\n') + '\n';
+}
+
+const INCLUDE_RE = /^\s*include(?:\s*=\s*|\s+)(.*)$/i;
+
+// Gemeinsame Warteschlange aller Schreibaufträge an der SSH-Konfiguration.
+let writeQueue = Promise.resolve();
+
+function enqueue(fn) {
+  const job = writeQueue.then(fn);
+  writeQueue = job.catch(() => {});
+  return job;
+}
+
+// Liest eine Datei über einen etwaigen Symlink hinweg; fehlt sie, gilt sie als leer mit Modus 0600.
+function readTarget(filePath) {
+  try {
+    const target = fs.realpathSync(filePath);
+    return { exists: true, target, mode: fs.statSync(target).mode & 0o777, content: fs.readFileSync(target, 'utf8') };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { exists: false, target: filePath, mode: 0o600, content: '' };
+    throw err;
+  }
+}
+
+/**
+ * Ersetzt filePath atomar durch content: Temp-Datei mit dem Modus der bisherigen Datei, optional
+ * prüfen, dann mit dem gemerkten Stand `before` vergleichen (sonst CONFIG_CHANGED), sichern, rename.
+ */
+async function replaceFile(filePath, before, content, { verify, backup = true, now }) {
+  const tempPath = writeTemp(before.target, content, before.mode);
+  try {
+    if (verify) await verify(tempPath);
+    const current = readTarget(filePath);
+    if (current.exists !== before.exists || current.target !== before.target || current.content !== before.content) {
+      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+    }
+    const backupPath = before.exists && backup ? createBackup(filePath, now) : null;
+    fs.renameSync(tempPath, before.target);
+    return backupPath;
+  } catch (err) {
+    fs.rmSync(tempPath, { force: true });
+    throw err;
+  }
+}
+
+// Pfad für die Include-Zeile: unter home als ~/…, damit Leerzeichen im Home-Pfad nicht stören.
+function includeTarget(managedPath, home) {
+  const rel = path.relative(home, managedPath);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel}` : managedPath;
+}
+
+/**
+ * Schreibt die eigene Host-Datei managedPath, die per Include ganz oben in configPath steht.
+ * Jeder Auftrag rendert die Datei komplett neu, prüft sie mit `ssh -G`, sichert die alte
+ * Fassung und ersetzt sie atomar. Aufträge laufen nacheinander.
+ */
+export function createHostFile({
+  configPath,
+  managedPath,
+  home,
+  run = defaultRun,
+  now = () => new Date(),
+  groupsOf = () => ({ groups: [], hostGroup: {} })
+}) {
+  const wanted = path.resolve(managedPath);
+
+  // Sorgt für die Include-Zeile in configPath und legt die eigene Datei an; true, wenn sie neu ist.
+  async function ensureInclude() {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.dirname(managedPath), { recursive: true, mode: 0o700 });
+
+    const config = readTarget(configPath);
+    const included = config.content.split(/\r?\n/).some((line) => {
+      const m = INCLUDE_RE.exec(line);
+      return m !== null && splitTokens(m[1]).some((p) => expandPattern(p, home) === wanted);
+    });
+    if (!included) {
+      const line = `Include ${includeTarget(managedPath, home)}\n`;
+      await replaceFile(configPath, config, config.content ? `${line}\n${config.content}` : line, { now });
+    }
+
+    let fd;
+    try {
+      fd = fs.openSync(managedPath, 'wx', 0o600);
+    } catch (err) {
+      if (err && err.code === 'EEXIST') return false;
+      throw err;
+    }
+    try {
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, renderHostFile([]), 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+    return true;
+  }
+
+  function loadComplete() {
+    const parsed = parseSshConfig(configPath, { home, managedPath });
+    if (!parsed.complete) {
+      throw makeCodedError('CONFIG_INCOMPLETE', 'SSH-Konfiguration konnte nicht vollständig gelesen werden.');
+    }
+    return parsed;
+  }
+
+  // Hosts der eigenen Datei in Dateireihenfolge, unabhängig davon, ob ein Alias anderswo früher steht.
+  function ownHosts() {
+    return parseSshConfig(managedPath, { home, managedPath }).hosts
+      .filter((h) => h.managed)
+      .map((h) => ({ alias: h.alias, options: h.options }));
+  }
+
+  function requireManaged(hosts, alias) {
+    const host = findHost(hosts, alias);
+    if (!host) throw makeCodedError('UNKNOWN_HOST', `Unbekannter Host »${alias}«.`);
+    if (!host.managed) throw makeCodedError('NOT_MANAGED', `Host »${alias}« wird nicht von HostDock verwaltet.`);
+    return host;
+  }
+
+  // Gruppen für das Rendern: `group` (auch '') gilt für den Host; ohne `group` behält er beim
+  // Umbenennen seine bisherige Gruppe. Eine neue Gruppe kommt ans Ende.
+  function groupsWith(alias, previousAlias, group) {
+    const current = groupsOf();
+    const hostGroup = {};
+    for (const [a, g] of Object.entries(current.hostGroup ?? {})) hostGroup[a.toLowerCase()] = g;
+    const key = alias.toLowerCase();
+    const previousKey = (previousAlias ?? alias).toLowerCase();
+    const chosen = group !== undefined ? group : hostGroup[previousKey];
+    delete hostGroup[previousKey];
+    delete hostGroup[key];
+    if (chosen) hostGroup[key] = chosen;
+    const groups = current.groups ?? [];
+    return { groups: chosen && !groups.includes(chosen) ? [...groups, chosen] : groups, hostGroup };
+  }
+
+  async function upsertNow({ previousAlias, alias, options, group }) {
+    const created = await ensureInclude();
+    const before = readTarget(managedPath);
+    const { hosts } = loadComplete();
+
+    const key = alias.toLowerCase();
+    const previousKey = previousAlias === undefined ? null : previousAlias.toLowerCase();
+    if (hosts.some((h) => h.alias.toLowerCase() === key && h.alias.toLowerCase() !== previousKey)) {
+      throw makeCodedError('CONFIG_DUPLICATE', `Alias »${alias}« existiert bereits.`);
+    }
+
+    const own = ownHosts();
+    let list;
+    if (previousKey === null) {
+      list = [...own, { alias, options }];
+    } else {
+      requireManaged(hosts, previousAlias);
+      const index = own.findIndex((h) => h.alias.toLowerCase() === previousKey);
+      if (index === -1) {
+        throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+      }
+      list = own.map((h, i) => (i === index ? { alias, options } : h));
+    }
+
+    const content = renderHostFile(list, groupsWith(alias, previousAlias, group));
+    const backupPath = await replaceFile(managedPath, before, content, {
+      verify: (tempPath) => verifyHost(tempPath, alias, options, { run, home }),
+      // Eine eben angelegte Datei enthält nur den Kopfkommentar; ihre Sicherung wäre wertlos.
+      backup: !created,
+      now
+    });
+    return { backupPath };
+  }
+
+  async function removeNow(alias) {
+    await ensureInclude();
+    const before = readTarget(managedPath);
+    const host = requireManaged(loadComplete().hosts, alias);
+    const key = host.alias.toLowerCase();
+    const own = ownHosts();
+    const list = own.filter((h) => h.alias.toLowerCase() !== key);
+    if (list.length === own.length) {
+      throw makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
+    }
+    const backupPath = await replaceFile(managedPath, before, renderHostFile(list, groupsOf()), { now });
+    return { backupPath };
+  }
+
+  return {
+    managedPath,
+    upsert: (input) => enqueue(() => upsertNow(input)),
+    remove: (alias) => enqueue(() => removeNow(alias))
+  };
 }

@@ -16,7 +16,8 @@ export function findHost(hosts, alias) {
   return hosts.find((h) => h.alias.toLowerCase() === lower);
 }
 
-function splitTokens(str) {
+/** Zerlegt einen Wert wie ssh in Wörter; "…" und '…' fassen zusammen. */
+export function splitTokens(str) {
   const tokens = [];
   const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
   let m;
@@ -26,7 +27,8 @@ function splitTokens(str) {
   return tokens;
 }
 
-function expandPattern(pattern, home) {
+/** Löst ein Include-Muster wie ssh auf: »~« über home, relative Pfade unter ~/.ssh. */
+export function expandPattern(pattern, home) {
   let p = pattern;
   if (p === '~') {
     p = home;
@@ -225,62 +227,6 @@ function makeConfigError(code, message) {
   return err;
 }
 
-/**
- * Prüft die Eingabedaten für einen neuen Host-Eintrag.
- */
-export function validateNewHost(input, existingAliases = []) {
-  if (!input || typeof input !== 'object') {
-    return { ok: false, error: 'Ungültige Eingabe.' };
-  }
-  const { alias, hostName, user, port, identityFile } = input;
-  if (typeof alias !== 'string' || !ALIAS_RE.test(alias)) {
-    return { ok: false, error: 'Ungültiger Alias.' };
-  }
-  const lowerAlias = alias.toLowerCase();
-  if (existingAliases.some((a) => a.toLowerCase() === lowerAlias)) {
-    return { ok: false, error: 'Alias existiert bereits.' };
-  }
-  if (!isValidToken(hostName)) {
-    return { ok: false, error: 'Ungültiger HostName.' };
-  }
-  const value = { alias, hostName };
-
-  if (user !== undefined && user !== '') {
-    if (!isValidToken(user)) {
-      return { ok: false, error: 'Ungültiger Benutzername.' };
-    }
-    value.user = user;
-  }
-
-  if (port !== undefined && port !== '') {
-    const num = typeof port === 'number' ? port : Number(port);
-    if (!Number.isInteger(num) || num < 1 || num > 65535) {
-      return { ok: false, error: 'Ungültiger Port.' };
-    }
-    value.port = num;
-  }
-
-  if (identityFile !== undefined && identityFile !== '') {
-    if (!isValidToken(identityFile) || identityFile.includes('/') || identityFile.includes('..')) {
-      return { ok: false, error: 'Ungültiger Schlüsselname.' };
-    }
-    value.identityFile = identityFile;
-  }
-
-  return { ok: true, value };
-}
-
-function formatHostBlock(host) {
-  const lines = [`Host ${host.alias}`, `    HostName ${host.hostName}`];
-  if (host.user !== undefined) lines.push(`    User ${host.user}`);
-  if (host.port !== undefined) lines.push(`    Port ${host.port}`);
-  if (host.identityFile !== undefined) {
-    lines.push(`    IdentityFile ~/.ssh/${host.identityFile}`);
-    lines.push('    IdentitiesOnly yes');
-  }
-  return lines.join('\n') + '\n';
-}
-
 function parseSshG(stdout) {
   const result = { identityfile: [] };
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -299,7 +245,11 @@ function parseSshG(stdout) {
   return result;
 }
 
-function createBackup(configPath, now) {
+/**
+ * Kopiert configPath nach <name>.bak-YYYYMMDD-HHMMSS (bei gleicher Zeit mit Suffix -1, -2 …)
+ * und behält höchstens 5 Sicherungen.
+ */
+export function createBackup(configPath, now) {
   const dir = path.dirname(configPath);
   const base = path.basename(configPath);
   const d = now();
@@ -339,97 +289,57 @@ function createBackup(configPath, now) {
   return candidate;
 }
 
-let appendQueue = Promise.resolve();
 
 /**
- * Hängt einen neuen Host-Block sicher und serialisiert an configPath an.
+ * Schreibt content in eine neue Temp-Datei neben targetPath (O_EXCL, Modus mode trotz umask)
+ * und liefert ihren Pfad. Das spätere rename auf targetPath ist damit atomar.
  */
-export function appendHost(configPath, host, opts = {}) {
-  const runFn = opts.run ?? defaultRun;
-  const now = opts.now ?? (() => new Date());
-  const home = opts.home ?? path.dirname(path.dirname(configPath));
+export function writeTemp(targetPath, content, mode) {
+  const tempPath = path.join(
+    path.dirname(targetPath),
+    `.${path.basename(targetPath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
+  );
+  const fd = fs.openSync(tempPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode);
+  try {
+    // Die umask des Prozesses darf den Modus der bestehenden Datei nicht verändern.
+    fs.fchmodSync(fd, mode);
+    fs.writeFileSync(fd, content, 'utf8');
+  } catch (err) {
+    fs.closeSync(fd);
+    fs.rmSync(tempPath, { force: true });
+    throw err;
+  }
+  fs.closeSync(fd);
+  return tempPath;
+}
 
-  const job = appendQueue.then(async () => {
-    const configDir = path.dirname(configPath);
-    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+/**
+ * Prüft mit `ssh -G -F <tempPath> <alias>`, ob ssh die Datei annimmt (sonst CONFIG_INVALID) und
+ * für den Alias die erwarteten Werte ermittelt (sonst CONFIG_OVERRIDDEN). Erwartet wird jeweils
+ * der erste Wert aus options, sonst der Standard von ssh. Werte mit %-Platzhaltern setzt ssh
+ * selbst ein; sie lassen sich nicht wörtlich vergleichen und werden übersprungen.
+ */
+export async function verifyHost(tempPath, alias, options, { run = defaultRun, home } = {}) {
+  const first = (key) => options.find((o) => o.key.toLowerCase() === key)?.value;
+  const res = await run('ssh', ['-G', '-F', tempPath, alias], { env: { HOME: home } });
+  if (res.code !== 0 || res.timedOut || res.spawnError) {
+    throw makeConfigError('CONFIG_INVALID', res.stderr || res.spawnError || 'ssh -G fehlgeschlagen.');
+  }
 
-    const existed = fs.existsSync(configPath);
-    const targetPath = existed ? fs.realpathSync(configPath) : configPath;
-    const mode = existed ? (fs.statSync(targetPath).mode & 0o777) : 0o600;
-    const oldContent = existed ? fs.readFileSync(targetPath, 'utf8') : '';
+  const eff = parseSshG(res.stdout);
+  const literal = (value) => !value.includes('%');
+  const hostName = first('hostname') ?? alias;
+  const user = first('user') ?? os.userInfo().username;
+  const port = first('port');
+  const identityFile = first('identityfile');
 
-    const parsed = parseSshConfig(configPath, { home });
-    const lowerAlias = host.alias.toLowerCase();
-    if (parsed.hosts.some((h) => h.alias.toLowerCase() === lowerAlias)) {
-      throw makeConfigError('CONFIG_DUPLICATE', `Alias "${host.alias}" existiert bereits.`);
-    }
-
-    const block = formatHostBlock(host);
-    let separator = '';
-    if (oldContent.length > 0 && !oldContent.endsWith('\n')) {
-      separator = '\n\n';
-    } else if (oldContent.length > 0 && !oldContent.endsWith('\n\n')) {
-      separator = '\n';
-    }
-    const candidate = oldContent + separator + block;
-
-    const targetDir = path.dirname(targetPath);
-    const tempPath = path.join(targetDir, `.${path.basename(targetPath)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
-    const fd = fs.openSync(tempPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode);
-    try {
-      // Die umask des Prozesses darf den Modus der bestehenden Datei nicht verändern.
-      fs.fchmodSync(fd, mode);
-      fs.writeFileSync(fd, candidate, 'utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-
-    const removeTemp = () => {
-      try {
-        fs.unlinkSync(tempPath);
-      } catch {
-        // Ignorieren
-      }
-    };
-
-    try {
-      const res = await runFn('ssh', ['-G', '-F', tempPath, host.alias], { env: { HOME: home } });
-      if (res.code !== 0 || res.timedOut || res.spawnError) {
-        throw makeConfigError('CONFIG_INVALID', res.stderr || res.spawnError || 'ssh -G fehlgeschlagen.');
-      }
-
-      const eff = parseSshG(res.stdout);
-      const expectedUser = host.user ?? os.userInfo().username;
-      const expectedPort = String(host.port ?? 22);
-      const hostMatches = (eff.hostname ?? '').toLowerCase() === host.hostName.toLowerCase();
-      const userMatches = eff.user === expectedUser;
-      const portMatches = eff.port === expectedPort;
-
-      let keyMatches = true;
-      if (host.identityFile !== undefined) {
-        const firstKey = eff.identityfile[0] ?? '';
-        keyMatches = eff.identitiesonly === 'yes' && path.basename(firstKey) === host.identityFile;
-      }
-
-      if (!hostMatches || !userMatches || !portMatches || !keyMatches) {
-        throw makeConfigError('CONFIG_OVERRIDDEN', 'Vorstehende SSH-Regeln überschreiben den neuen Host.');
-      }
-
-      const stillExists = fs.existsSync(targetPath);
-      const currentContent = stillExists ? fs.readFileSync(targetPath, 'utf8') : '';
-      if (stillExists !== existed || currentContent !== oldContent) {
-        throw makeConfigError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
-      }
-
-      const backupPath = existed ? createBackup(configPath, now) : null;
-      fs.renameSync(tempPath, targetPath);
-      return { backupPath };
-    } catch (err) {
-      removeTemp();
-      throw err;
-    }
-  });
-
-  appendQueue = job.catch(() => {});
-  return job;
+  const mismatch =
+    (literal(hostName) && (eff.hostname ?? '').toLowerCase() !== hostName.toLowerCase()) ||
+    (literal(user) && eff.user !== user) ||
+    eff.port !== String(port === undefined ? 22 : Number(port)) ||
+    (identityFile !== undefined && literal(identityFile) &&
+      path.basename(eff.identityfile[0] ?? '') !== path.basename(identityFile));
+  if (mismatch) {
+    throw makeConfigError('CONFIG_OVERRIDDEN', 'Vorstehende SSH-Regeln überschreiben den Host.');
+  }
 }

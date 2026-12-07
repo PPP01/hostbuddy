@@ -3,7 +3,8 @@ import path from 'node:path';
 import { findCoveringMount, resolveOpenPath } from './mounts.js';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { MODES as OPEN_MODES } from './workspace.js';
-import { ALIAS_RE, findHost, validateNewHost } from './sshconfig.js';
+import { ALIAS_RE, findHost } from './sshconfig.js';
+import { validateHostInput } from './hostfile.js';
 import { checkMountBase, migrateFrom } from './mountBase.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
@@ -131,8 +132,10 @@ function mapBrowseErrorStatus(code) {
   return 502;
 }
 
+// Übrige Fehler der Host-Datei (CONFIG_*, NOT_MANAGED, MOUNTED) sind Konflikte.
 function mapConfigErrorStatus(code) {
   if (code === 'CONFIG_INVALID') return 400;
+  if (code === 'UNKNOWN_HOST') return 404;
   return 409;
 }
 
@@ -181,7 +184,8 @@ export function createApp(deps) {
     smb,
     secrets,
     loadHosts,
-    addHost,
+    // Eigene Host-Datei (createHostFile): upsert, remove
+    hostFile,
     stateStore,
     now = () => new Date(),
     listKeys,
@@ -640,7 +644,7 @@ export function createApp(deps) {
         return;
       }
 
-      const validated = validateNewHost(body, aliases);
+      const validated = validateHostInput(body, { existingAliases: aliases });
       if (!validated.ok) {
         sendJson(res, 400, { error: validated.error });
         return;
@@ -656,7 +660,7 @@ export function createApp(deps) {
 
       let result;
       try {
-        result = await addHost(validated.value);
+        result = await hostFile.upsert({ ...validated.value, group });
       } catch (err) {
         sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
         return;

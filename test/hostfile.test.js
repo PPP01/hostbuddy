@@ -154,6 +154,33 @@ describe('validateHostInput', () => {
     assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', 'a'], ['IdentityFile', 'b']) }).ok, true);
   });
 
+  // Übernommen aus den Tests der früheren Prüfung für neue Hosts (R5)
+  it('weist eingeschleuste Zeilen und Optionen im Alias und in Grundwerten ab', () => {
+    for (const alias of ['-x', 'a\nHost evil', 'a b']) {
+      assert.deepEqual(ok({ alias, options: [] }), { ok: false, error: 'Ungültiger Alias.' }, JSON.stringify(alias));
+    }
+    for (const value of ['1.2.3.4 5', '1.2\n3', '-x', 'a"b']) {
+      assert.equal(ok({ alias: 'n', options: opts(['HostName', value]) }).ok, false, JSON.stringify(value));
+    }
+    for (const value of ['u\nx', '-oX', 'a#b']) {
+      assert.equal(ok({ alias: 'n', options: opts(['User', value]) }).ok, false, JSON.stringify(value));
+    }
+    assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', 'k\nx']) }).ok, false);
+    for (const value of [0, 70000]) {
+      assert.deepEqual(ok({ alias: 'n', options: [{ key: 'Port', value }] }), { ok: false, error: 'Ungültiger Port.' });
+    }
+  });
+
+  it('akzeptiert typische gültige Hosts', () => {
+    const full = ok({
+      alias: 'docker3',
+      options: opts(['HostName', '192.168.60.241'], ['User', 'patric'], ['Port', '22'], ['IdentityFile', '~/.ssh/ppp_id_ed'])
+    });
+    assert.equal(full.ok, true);
+    assert.equal(ok({ alias: 'srv1', options: opts(['HostName', 'MyServer.Local']) }).ok, true);
+    assert.equal(ok({ alias: 'srv2', options: opts(['HostName', 'fe80::1']) }).ok, true);
+  });
+
   it('weist Include und eingeschleuste Zeilen ab, erlaubt LocalForward', () => {
     assert.equal(ok({ alias: 'n', options: opts(['Include', 'x']) }).ok, false);
     assert.equal(ok({ alias: 'n', options: opts(['ProxyJump', 'a\nHost evil']) }).ok, false);

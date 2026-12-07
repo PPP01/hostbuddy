@@ -27,7 +27,7 @@ function makeHarness(overrides = {}) {
   const events = { connected: 0, disconnected: 0, log: [] };
   const mountCalls = [];
   const openCalls = [];
-  const addCalls = [];
+  const hostFileCalls = [];
   const workspaceCalls = [];
   const browseCalls = [];
   const smbCalls = [];
@@ -105,10 +105,19 @@ function makeHarness(overrides = {}) {
       groupHints: {},
       complete: true
     },
-    addHost: async (input) => {
-      addCalls.push(input);
-      if (overrides.addError) throw overrides.addError;
-      return { backupPath: null };
+    // Fake der eigenen Host-Datei mit Aufrufprotokoll; Fehler per overrides.hostFileError
+    hostFile: {
+      managedPath: path.join(home, '.ssh/hostdock.config'),
+      upsert: async (input) => {
+        hostFileCalls.push({ fn: 'upsert', ...input });
+        if (overrides.hostFileError) throw overrides.hostFileError;
+        return { backupPath: null };
+      },
+      remove: async (alias) => {
+        hostFileCalls.push({ fn: 'remove', alias });
+        if (overrides.hostFileError) throw overrides.hostFileError;
+        return { backupPath: null };
+      }
     },
     stateStore: {
       load: () => state,
@@ -138,7 +147,7 @@ function makeHarness(overrides = {}) {
     events,
     mountCalls,
     openCalls,
-    addCalls,
+    hostFileCalls,
     workspaceCalls,
     browseCalls,
     smbCalls,
@@ -285,10 +294,11 @@ describe('HTTP-Schnittstelle', () => {
       const r2 = await fetch(`${baseUrl}/api/hosts`, {
         method: 'POST',
         headers: { Cookie: cookie, 'X-SSM': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ alias: 'neu', hostName: '10.0.0.2' })
+        body: JSON.stringify({ alias: 'neu', options: [{ key: 'HostName', value: '10.0.0.2' }] })
       });
       assert.equal(r2.status, 409);
       assert.equal((await r2.json()).code, 'CONFIG_INCOMPLETE');
+      assert.equal(h.hostFileCalls.length, 0);
     } finally {
       await h.stop();
     }
@@ -324,43 +334,61 @@ describe('HTTP-Schnittstelle', () => {
       assert.equal((await post('/api/groups', { name: 'Neu' })).status, 200);
       assert.equal(h.getSaveCalls(), beforeSaves + 1);
 
-      // Doppelter Alias (case-insensitive) -> 409 CONFIG_DUPLICATE, addHost nicht aufgerufen
-      const dup = await post('/api/hosts', { alias: 'Docker1', hostName: '10.0.0.2' });
+      // Doppelter Alias (case-insensitive) -> 409 CONFIG_DUPLICATE, hostFile.upsert nicht aufgerufen
+      const hn = (value) => [{ key: 'HostName', value }];
+      const dup = await post('/api/hosts', { alias: 'Docker1', options: hn('10.0.0.2') });
       assert.equal(dup.status, 409);
       assert.equal((await dup.json()).code, 'CONFIG_DUPLICATE');
-      assert.equal(h.addCalls.length, 0);
+      assert.equal(h.hostFileCalls.length, 0);
 
-      // Ungültiger Alias -> 400
-      assert.equal((await post('/api/hosts', { alias: '-bad', hostName: '10.0.0.2' })).status, 400);
+      // Ungültiger Alias oder ungültige Optionen -> 400 mit der Meldung aus validateHostInput
+      assert.equal((await post('/api/hosts', { alias: '-bad', options: hn('10.0.0.2') })).status, 400);
+      const badOption = await post('/api/hosts', { alias: 'ok1', options: [{ key: 'Include', value: 'x' }] });
+      assert.equal(badOption.status, 400);
+      assert.equal((await badOption.json()).error, 'Option Include ist hier nicht erlaubt.');
+      assert.equal((await post('/api/hosts', { alias: 'ok1', hostName: '10.0.0.2' })).status, 400);
+      assert.equal(h.hostFileCalls.length, 0);
 
       // Gültiger Host mit Gruppe (ein mitgesendeter defaultPath wird ignoriert)
       const created = await post('/api/hosts', {
         alias: 'docker2',
-        hostName: '10.0.0.2',
+        options: [{ key: 'HostName', value: ' 10.0.0.2 ' }, { key: 'Port', value: 2222 }],
         group: 'Docker',
         defaultPath: '/app'
       });
       assert.equal(created.status, 200);
-      assert.equal(h.addCalls.length, 1);
+      assert.deepEqual(h.hostFileCalls, [{
+        fn: 'upsert',
+        alias: 'docker2',
+        options: [{ key: 'HostName', value: '10.0.0.2' }, { key: 'Port', value: '2222' }],
+        group: 'Docker'
+      }]);
       assert.equal(h.getState().hostGroup.docker2, 'Docker');
       assert.equal('defaultPath' in h.getState(), false);
 
-      // newGroup legt die Gruppe gleich mit an
-      const withNew = await post('/api/hosts', { alias: 'neu1', hostName: '10.0.0.9', newGroup: 'Labor' });
+      // newGroup legt die Gruppe gleich mit an und geht als group an upsert
+      const withNew = await post('/api/hosts', { alias: 'neu1', options: hn('10.0.0.9'), newGroup: 'Labor' });
       assert.equal(withNew.status, 200);
+      assert.equal(h.hostFileCalls.at(-1).group, 'Labor');
       assert.ok(h.getState().groups.includes('Labor'));
       assert.equal(h.getState().hostGroup.neu1, 'Labor');
 
       // newGroup mit bestehender Gruppe erzeugt kein Doppel
-      const withOld = await post('/api/hosts', { alias: 'neu2', hostName: '10.0.0.10', newGroup: 'Docker' });
+      const withOld = await post('/api/hosts', { alias: 'neu2', options: hn('10.0.0.10'), newGroup: 'Docker' });
       assert.equal(withOld.status, 200);
       assert.equal(h.getState().groups.filter((g) => g === 'Docker').length, 1);
       assert.equal(h.getState().hostGroup.neu2, 'Docker');
 
+      // Ohne Gruppe: group '' an upsert, keine Zuordnung
+      const noGroup = await post('/api/hosts', { alias: 'neu4', options: [] });
+      assert.equal(noGroup.status, 200);
+      assert.equal(h.hostFileCalls.at(-1).group, '');
+      assert.equal(h.getState().hostGroup.neu4, undefined);
+
       // Ungültiger newGroup -> 400, Host wird nicht angelegt
-      const calls = h.addCalls.length;
-      assert.equal((await post('/api/hosts', { alias: 'neu3', hostName: '10.0.0.11', newGroup: 'x'.repeat(41) })).status, 400);
-      assert.equal(h.addCalls.length, calls);
+      const calls = h.hostFileCalls.length;
+      assert.equal((await post('/api/hosts', { alias: 'neu3', options: hn('10.0.0.11'), newGroup: 'x'.repeat(41) })).status, 400);
+      assert.equal(h.hostFileCalls.length, calls);
     } finally {
       await h.stop();
     }
@@ -538,39 +566,34 @@ describe('HTTP-Schnittstelle', () => {
     });
   });
 
-  it('liefert 500 STATE_FAILED bei Speicherfehler nach Host-Anlage und 409 bei CONFIG_OVERRIDDEN/DUPLICATE', async () => {
-    const errOvr = new Error('overridden');
-    errOvr.code = 'CONFIG_OVERRIDDEN';
-    const h1 = makeHarness({ addError: errOvr });
-    const u1 = await h1.start();
-    try {
-      const c1 = await authCookie(u1);
-      const r1 = await fetch(`${u1}/api/hosts`, {
-        method: 'POST',
-        headers: { Cookie: c1, 'X-SSM': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ alias: 'x1', hostName: '10.0.0.2' })
-      });
-      assert.equal(r1.status, 409);
-      assert.equal((await r1.json()).code, 'CONFIG_OVERRIDDEN');
-    } finally {
-      await h1.stop();
-    }
-
-    const errDup = new Error('dup');
-    errDup.code = 'CONFIG_DUPLICATE';
-    const h2 = makeHarness({ addError: errDup });
-    const u2 = await h2.start();
-    try {
-      const c2 = await authCookie(u2);
-      const r2 = await fetch(`${u2}/api/hosts`, {
-        method: 'POST',
-        headers: { Cookie: c2, 'X-SSM': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ alias: 'x2', hostName: '10.0.0.2' })
-      });
-      assert.equal(r2.status, 409);
-      assert.equal((await r2.json()).code, 'CONFIG_DUPLICATE');
-    } finally {
-      await h2.stop();
+  it('liefert 500 STATE_FAILED bei Speicherfehler nach Host-Anlage und bildet Fehler der Host-Datei auf Statuswerte ab', async () => {
+    const statusByCode = {
+      CONFIG_OVERRIDDEN: 409,
+      CONFIG_DUPLICATE: 409,
+      CONFIG_CHANGED: 409,
+      NOT_MANAGED: 409,
+      MOUNTED: 409,
+      UNKNOWN_HOST: 404,
+      CONFIG_INVALID: 400
+    };
+    for (const [code, status] of Object.entries(statusByCode)) {
+      const err = new Error(code.toLowerCase());
+      err.code = code;
+      const h = makeHarness({ hostFileError: err });
+      const u = await h.start();
+      try {
+        const c = await authCookie(u);
+        const r = await fetch(`${u}/api/hosts`, {
+          method: 'POST',
+          headers: { Cookie: c, 'X-SSM': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ alias: 'x1', options: [{ key: 'HostName', value: '10.0.0.2' }], group: 'Docker' })
+        });
+        assert.equal(r.status, status, code);
+        assert.deepEqual(await r.json(), { error: code.toLowerCase(), code });
+        assert.equal(h.getState().hostGroup.x1, undefined);
+      } finally {
+        await h.stop();
+      }
     }
 
     const h3 = makeHarness({ saveError: new Error('disk full') });
@@ -580,11 +603,11 @@ describe('HTTP-Schnittstelle', () => {
       const r3 = await fetch(`${u3}/api/hosts`, {
         method: 'POST',
         headers: { Cookie: c3, 'X-SSM': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ alias: 'x3', hostName: '10.0.0.2', group: 'Docker' })
+        body: JSON.stringify({ alias: 'x3', options: [{ key: 'HostName', value: '10.0.0.2' }], group: 'Docker' })
       });
       assert.equal(r3.status, 500);
       assert.equal((await r3.json()).code, 'STATE_FAILED');
-      assert.equal(h3.addCalls.length, 1);
+      assert.equal(h3.hostFileCalls.length, 1);
     } finally {
       await h3.stop();
     }

@@ -1,9 +1,8 @@
 <script>
-  import { portFromInput } from './viewModel.js';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
   import GroupSelect from './GroupSelect.svelte';
-  import { groupPayload } from './hostForm.js';
+  import { groupPayload, optionsFromForm } from './hostForm.js';
 
   let {
     open = false,
@@ -45,13 +44,9 @@
     submitting = true;
     error = '';
     try {
-      const port = portFromInput(portInput);
       const payload = {
         alias: alias.trim(),
-        hostName: hostName.trim(),
-        ...(user.trim() ? { user: user.trim() } : {}),
-        ...(port !== undefined ? { port } : {}),
-        ...(identityFile ? { identityFile } : {}),
+        options: optionsFromForm({ hostName, user, port: portInput, identityFile }),
         ...groupPayload(group, newGroupName)
       };
       await api.addHost(payload);
