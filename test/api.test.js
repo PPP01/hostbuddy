@@ -628,6 +628,39 @@ describe('HTTP-Schnittstelle', () => {
     }
   });
 
+  it('bildet Schreibfehler der Host-Datei ohne App-Code auf 500 CONFIG_WRITE_FAILED ab', async () => {
+    const fsErr = (code, path) => Object.assign(new Error(`${code}: raw message`), { code, path });
+    const cases = [
+      { err: fsErr('EACCES', '/etc/ssh/x'), parts: ['keine Berechtigung', '/etc/ssh/x'] },
+      { err: fsErr('EPERM', '/etc/ssh/x'), parts: ['keine Berechtigung'] },
+      { err: fsErr('EROFS', '/etc/ssh/x'), parts: ['Dateisystem ist schreibgeschützt'] },
+      { err: fsErr('ENOSPC', '/etc/ssh/x'), parts: ['kein Speicherplatz frei'] },
+      { err: fsErr('EIO', '/etc/ssh/x'), parts: ['EIO'] },
+      { err: new Error('kaputt'), parts: ['kaputt'] }
+    ];
+    for (const { err, parts } of cases) {
+      const h = makeHarness({ hostFileError: err });
+      const u = await h.start();
+      try {
+        const c = await authCookie(u);
+        const headers = { Cookie: c, 'X-SSM': '1', 'Content-Type': 'application/json' };
+        const requests = [
+          fetch(`${u}/api/hosts`, { method: 'POST', headers, body: JSON.stringify({ alias: 'x1', options: [{ key: 'HostName', value: '10.0.0.2' }] }) }),
+          fetch(`${u}/api/hosts/delete`, { method: 'POST', headers, body: JSON.stringify({ alias: 'docker1' }) })
+        ];
+        for (const r of await Promise.all(requests)) {
+          const body = await r.json();
+          assert.equal(r.status, 500, err.message);
+          assert.equal(body.code, 'CONFIG_WRITE_FAILED');
+          assert.match(body.error, /^SSH-Konfiguration konnte nicht geschrieben werden: /);
+          for (const p of parts) assert.ok(body.error.includes(p), `${p} in ${body.error}`);
+        }
+      } finally {
+        await h.stop();
+      }
+    }
+  });
+
   it('mutateState-Fehler landen als 500 im zentralen Handler', { timeout: 2000 }, async () => {
     const rejections = [];
     const onRejection = (reason) => rejections.push(reason);

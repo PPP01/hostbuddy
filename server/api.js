@@ -136,11 +136,30 @@ function mapBrowseErrorStatus(code) {
   return 502;
 }
 
-// Übrige Fehler der Host-Datei (CONFIG_*, auch CONFIG_UNSUPPORTED, NOT_MANAGED, SHARED_BLOCK, MOUNTED) sind Konflikte.
+// Bekannte Fehlercodes der Host-Datei (und des Mount-Schutzes); sie sind 400, 404 oder Konflikte (409).
+// Alles andere (Dateisystemfehler wie EACCES, Fehler ohne code) ist ein Schreibfehler und 500.
+const CONFIG_ERROR_CODES = new Set([
+  'CONFIG_CHANGED', 'CONFIG_DUPLICATE', 'CONFIG_INCOMPLETE', 'CONFIG_UNSUPPORTED', 'CONFIG_INVALID',
+  'CONFIG_OVERRIDDEN', 'NOT_MANAGED', 'UNKNOWN_HOST', 'SHARED_BLOCK', 'MOUNTED'
+]);
+
 function mapConfigErrorStatus(code) {
   if (code === 'CONFIG_INVALID') return 400;
   if (code === 'UNKNOWN_HOST') return 404;
   return 409;
+}
+
+const WRITE_FAILURE_REASONS = {
+  EACCES: 'keine Berechtigung',
+  EPERM: 'keine Berechtigung',
+  EROFS: 'Dateisystem ist schreibgeschützt',
+  ENOSPC: 'kein Speicherplatz frei'
+};
+
+// Deutsche Meldung für einen unerwarteten Fehler beim Schreiben der SSH-Konfiguration.
+function writeFailureMessage(err) {
+  const reason = WRITE_FAILURE_REASONS[err.code] ?? err.code ?? err.message;
+  return `SSH-Konfiguration konnte nicht geschrieben werden: ${reason}${err.path ? ` (${err.path})` : ''}`;
 }
 
 const STATE_ERROR_CODES = new Set(['INVALID', 'DUPLICATE', 'UNKNOWN_GROUP', 'LAYOUT_STALE', 'UNKNOWN_SERVER', 'FAVORITES_STALE', 'CONFLICT']);
@@ -193,7 +212,11 @@ async function runHostFile(res, fn) {
   try {
     return { value: await fn() };
   } catch (err) {
-    sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+    if (CONFIG_ERROR_CODES.has(err.code)) {
+      sendJson(res, mapConfigErrorStatus(err.code), { error: err.message, code: err.code });
+    } else {
+      sendJson(res, 500, { error: writeFailureMessage(err), code: 'CONFIG_WRITE_FAILED' });
+    }
     return null;
   }
 }
