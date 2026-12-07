@@ -1,0 +1,162 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeTempHome } from './helpers.js';
+import { parseSshConfig } from '../server/sshconfig.js';
+import { validateHostInput, renderHostFile } from '../server/hostfile.js';
+
+const HEADER = '# Von HostDock verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostDock bei jeder Änderung neu.\n';
+
+describe('renderHostFile', () => {
+  it('rendert Hosts ohne Gruppe zuerst, dann je Gruppe', () => {
+    const out = renderHostFile(
+      [{ alias: 'x', options: [{ key: 'HostName', value: '1.2.3.4' }] },
+       { alias: 'y', options: [{ key: 'User', value: 'git' }, { key: 'ProxyCommand', value: 'ssh -W %h:%p "b h"' }] },
+       { alias: 'z', options: [] }],
+      { groups: ['Docker'], hostGroup: { Y: 'Docker' } }
+    );
+    assert.equal(out,
+      HEADER +
+      '\nHost x\n    HostName 1.2.3.4\n' +
+      '\nHost z\n' +
+      '\n# ── Docker ──\n\nHost y\n    User git\n    ProxyCommand ssh -W %h:%p "b h"\n');
+  });
+
+  it('lässt leere Gruppen weg und ignoriert unbekannte Gruppen', () => {
+    const out = renderHostFile(
+      [{ alias: 'a', options: [] }],
+      { groups: ['Leer'], hostGroup: { a: 'Unbekannt' } }
+    );
+    assert.equal(out, HEADER + '\nHost a\n');
+  });
+
+  it('beachtet die Gruppen-Reihenfolge und trennt Hosts einer Gruppe mit einer Leerzeile', () => {
+    const out = renderHostFile(
+      [{ alias: 'a', options: [] }, { alias: 'b', options: [] }, { alias: 'c', options: [] }],
+      { groups: ['Zwei', 'Eins'], hostGroup: { a: 'Eins', b: 'Zwei', c: 'Zwei' } }
+    );
+    assert.equal(out,
+      HEADER +
+      '\n# ── Zwei ──\n\nHost b\n\nHost c\n' +
+      '\n# ── Eins ──\n\nHost a\n');
+  });
+
+  it('verändert die Eingaben nicht', () => {
+    const options = [{ key: 'User', value: 'u' }];
+    const hosts = [{ alias: 'a', options }];
+    const groups = ['G'];
+    const hostGroup = { a: 'G' };
+    const snapshot = JSON.stringify({ hosts, groups, hostGroup });
+    renderHostFile(hosts, { groups, hostGroup });
+    assert.equal(JSON.stringify({ hosts, groups, hostGroup }), snapshot);
+  });
+
+  it('ergibt beim Wiederlesen dieselben Optionen und den Gruppenhinweis', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const hosts = [
+        { alias: 'x', options: [{ key: 'HostName', value: '1.2.3.4' }] },
+        { alias: 'y', options: [{ key: 'User', value: 'git' }, { key: 'ProxyCommand', value: 'ssh -W %h:%p "b h"' }] }
+      ];
+      const file = path.join(home, 'hostdock.config');
+      fs.writeFileSync(file, renderHostFile(hosts, { groups: ['Docker'], hostGroup: { y: 'Docker' } }));
+      const parsed = parseSshConfig(file, { home, managedPath: file });
+      assert.deepEqual(parsed.hosts.map((h) => h.options), hosts.map((h) => h.options));
+      assert.equal(parsed.groupHints.y, 'Docker');
+      assert.equal(parsed.groupHints.x, undefined);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('validateHostInput', () => {
+  const ctx = { existingAliases: ['alt', 'Zwei'] };
+  const ok = (input, c = ctx) => validateHostInput(input, c);
+  const opts = (...pairs) => pairs.map(([key, value]) => ({ key, value }));
+
+  it('akzeptiert einen gültigen Host und gibt neue Objekte zurück', () => {
+    const input = { alias: 'neu', options: opts(['HostName', ' 1.2.3.4 '], ['LocalForward', '8080 localhost:80']) };
+    const res = ok(input);
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.value, { alias: 'neu', options: opts(['HostName', '1.2.3.4'], ['LocalForward', '8080 localhost:80']) });
+    assert.notEqual(res.value.options, input.options);
+    assert.equal(input.options[0].value, ' 1.2.3.4 ');
+  });
+
+  it('HostName ist optional', () => {
+    assert.equal(ok({ alias: 'neu', options: [] }).ok, true);
+  });
+
+  it('weist ungültige Eingaben und Aliase ab', () => {
+    assert.deepEqual(ok(null), { ok: false, error: 'Ungültige Eingabe.' });
+    assert.deepEqual(ok({ alias: 'a b', options: [] }), { ok: false, error: 'Ungültiger Alias.' });
+    assert.deepEqual(ok({ alias: 5, options: [] }), { ok: false, error: 'Ungültiger Alias.' });
+    assert.deepEqual(ok({ alias: 'neu', options: 'x' }), { ok: false, error: 'Ungültige Optionen.' });
+  });
+
+  it('prüft Eindeutigkeit des Alias ohne Beachtung der Schreibweise', () => {
+    assert.deepEqual(ok({ alias: 'ALT', options: [] }), { ok: false, error: 'Alias existiert bereits.' });
+  });
+
+  it('erlaubt Umbenennen auf den eigenen Alias in anderer Schreibweise', () => {
+    assert.equal(ok({ alias: 'ALT', options: [] }, { existingAliases: ['alt'], previousAlias: 'alt' }).ok, true);
+    assert.equal(ok({ alias: 'zwei', options: [] }, { existingAliases: ['alt', 'Zwei'], previousAlias: 'alt' }).ok, false);
+  });
+
+  it('begrenzt die Zahl der Optionen auf 64', () => {
+    const many = (n) => Array.from({ length: n }, () => ({ key: 'SendEnv', value: 'X' }));
+    assert.equal(ok({ alias: 'n', options: many(64) }).ok, true);
+    assert.equal(ok({ alias: 'n', options: many(65) }).ok, false);
+  });
+
+  it('prüft den Schlüssel', () => {
+    for (const key of ['1Abc', 'A-b', '', 'A'.repeat(41), 'a b', 5]) {
+      assert.equal(ok({ alias: 'n', options: [{ key, value: 'x' }] }).ok, false, String(key));
+    }
+    assert.equal(ok({ alias: 'n', options: [{ key: 'A'.repeat(40), value: 'x' }] }).ok, true);
+  });
+
+  it('verbietet Host, Match und Include in jeder Schreibweise', () => {
+    for (const key of ['Host', 'match', 'Include', 'INCLUDE']) {
+      assert.deepEqual(ok({ alias: 'n', options: [{ key, value: 'x' }] }), { ok: false, error: `Option ${key} ist hier nicht erlaubt.` });
+    }
+  });
+
+  it('prüft Werte: Länge, Steuerzeichen, Kommentarzeichen', () => {
+    const bad = ['', '   ', 'x'.repeat(1025), 'a\nHost evil', 'a\tb\x00', 'a\x7f', 'a # b', 5, undefined];
+    for (const value of bad) {
+      assert.equal(ok({ alias: 'n', options: [{ key: 'ProxyJump', value }] }).ok, false, JSON.stringify(value));
+    }
+    assert.equal(ok({ alias: 'n', options: [{ key: 'ProxyJump', value: 'x'.repeat(1024) }] }).ok, true);
+  });
+
+  it('prüft HostName, User und IdentityFile streng', () => {
+    assert.deepEqual(ok({ alias: 'n', options: opts(['HostName', 'a b']) }), { ok: false, error: 'Ungültiger HostName.' });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['User', '-x']) }), { ok: false, error: 'Ungültiger Benutzername.' });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['IdentityFile', 'a"b']) }), { ok: false, error: 'Ungültiger Schlüsselname.' });
+    assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', '~/.ssh/id_ed25519']) }).ok, true);
+  });
+
+  it('prüft Port als Ganzzahl 1 bis 65535', () => {
+    for (const value of ['0', '65536', '2.5', 'abc', '-1', '1e3']) {
+      assert.deepEqual(ok({ alias: 'n', options: opts(['Port', value]) }), { ok: false, error: 'Ungültiger Port.' }, value);
+    }
+    assert.equal(ok({ alias: 'n', options: opts(['port', '22']) }).ok, true);
+    assert.equal(ok({ alias: 'n', options: [{ key: 'Port', value: 2222 }] }).ok, true);
+  });
+
+  it('erlaubt HostName, User und Port höchstens einmal', () => {
+    assert.deepEqual(ok({ alias: 'n', options: opts(['HostName', 'a'], ['hostname', 'b']) }), { ok: false, error: 'Option HostName doppelt.' });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['User', 'a'], ['User', 'b']) }), { ok: false, error: 'Option User doppelt.' });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['Port', '1'], ['Port', '2']) }), { ok: false, error: 'Option Port doppelt.' });
+    assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', 'a'], ['IdentityFile', 'b']) }).ok, true);
+  });
+
+  it('weist Include und eingeschleuste Zeilen ab, erlaubt LocalForward', () => {
+    assert.equal(ok({ alias: 'n', options: opts(['Include', 'x']) }).ok, false);
+    assert.equal(ok({ alias: 'n', options: opts(['ProxyJump', 'a\nHost evil']) }).ok, false);
+    assert.equal(ok({ alias: 'n', options: opts(['LocalForward', '8080 localhost:80']) }).ok, true);
+  });
+});
