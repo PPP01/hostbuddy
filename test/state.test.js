@@ -59,6 +59,7 @@ import {
   targetsView,
   DEFAULT_MOUNT_BASE,
   renameSshAlias,
+  setRemoteEnabled,
   editSmbServer
 } from '../server/state.js';
 
@@ -82,7 +83,7 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/hostdock/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [] });
 
       const sample = {
         seeded: true,
@@ -97,14 +98,15 @@ describe('loadState & saveState', () => {
         order: { Home: ['wrt'], '': ['x'] },
         smb: [{ host: 'nas', user: 'max', domain: '' }],
         smbGrouped: false,
-        passwords: []
+        passwords: [],
+        noRemote: []
       };
       saveState(statePath, sample);
       assert.deepEqual(loadState(statePath), sample);
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [] });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -1050,7 +1052,7 @@ describe('smb als Server', () => {
 describe('Merkzeichen (passwords)', () => {
   const baseState = (extra = {}) => ({
     seeded: false, groups: [], hostGroup: {}, favorites: [], settings: { ...DEFAULT_SETTINGS },
-    collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], ...extra
+    collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [], ...extra
   });
 
   it('normalisiert passwords', () => {
@@ -1674,5 +1676,44 @@ describe('editSmbServer', () => {
     assert.throws(() => editSmbServer(s, 'nas', { host: 'bad host' }), { code: 'INVALID' });
     assert.throws(() => editSmbServer(s, 'nas', { host: 'nas', user: 'a\nb' }), { code: 'INVALID' });
     assert.throws(() => editSmbServer(s, 'nas', { host: 'ANDERE' }), { code: 'DUPLICATE' });
+  });
+});
+
+describe('noRemote: VS Code Remote je Host', () => {
+  const base = { seeded: true, groups: [], hostGroup: {}, favorites: [] };
+
+  it('setRemoteEnabled schaltet aus und wieder ein (Alias klein, ohne Doppelte)', () => {
+    const off = setRemoteEnabled(base, 'Web1', false);
+    assert.deepEqual(off.noRemote, ['web1']);
+    assert.deepEqual(setRemoteEnabled(off, 'WEB1', false).noRemote, ['web1']);
+    assert.deepEqual(setRemoteEnabled(off, 'web1', true).noRemote, []);
+  });
+
+  it('normalisiert nur nicht leere Strings ohne smb:-Präfix', () => {
+    const s = normalizeState({ noRemote: ['A', 'a', '', 5, 'smb:nas', 'b'] });
+    assert.deepEqual(s.noRemote, ['a', 'b']);
+    assert.deepEqual(normalizeState({}).noRemote, []);
+  });
+
+  it('pruneState entfernt unbekannte Aliase', () => {
+    const s = setRemoteEnabled(setRemoteEnabled(base, 'web1', false), 'weg', false);
+    assert.deepEqual(pruneState(s, ['web1']).noRemote, ['web1']);
+    assert.deepEqual(pruneState(s, ['andere']).noRemote, []);
+  });
+
+  it('renameSshAlias zieht den Eintrag mit', () => {
+    const s = setRemoteEnabled(base, 'web1', false);
+    assert.deepEqual(renameSshAlias(s, 'web1', 'web2').noRemote, ['web2']);
+    assert.deepEqual(renameSshAlias(s, 'other', 'x').noRemote, ['web1']);
+  });
+
+  it('buildView liefert remote je SSH-Host, SMB-Server bekommen kein Feld', () => {
+    const s = setRemoteEnabled(base, 'web1', false);
+    const smbHosts = [{ kind: 'smb-server', alias: 'smb:nas', host: 'nas', mounted: false, mountedCount: 0 }];
+    const hosts = buildView([{ alias: 'Web1', sourceFile: 'c' }, { alias: 'web2', sourceFile: 'c' }], s, [], smbHosts).groups.flatMap((g) => g.hosts);
+    const by = Object.fromEntries(hosts.map((h) => [h.alias, h]));
+    assert.equal(by.Web1.remote, false);
+    assert.equal(by.web2.remote, true);
+    assert.equal('remote' in by['smb:nas'], false);
   });
 });

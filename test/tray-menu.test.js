@@ -5,7 +5,7 @@ import { buildSmbHosts, buildSmbView } from '../server/smb.js';
 import { buildTrayMenu } from '../server/trayMenu.js';
 
 // Zwei Gruppen (Docker, Samba), »Ohne Gruppe« mit web1; SMB-Server nas mit Filme (eingehängt) und Musik.
-function fixture({ codeOpen = 'replace', tray } = {}) {
+function fixture({ codeOpen = 'replace', tray, noRemote = [] } = {}) {
   const hosts = [{ alias: 'docker1' }, { alias: 'docker2' }, { alias: 'web1' }];
   const state = normalizeState({
     seeded: true,
@@ -20,7 +20,8 @@ function fixture({ codeOpen = 'replace', tray } = {}) {
       { kind: 'smb', host: 'nas', level: 1 },
       { kind: 'ssh', alias: 'weg', level: 1 }
     ],
-    settings: { codeOpen }
+    settings: { codeOpen },
+    noRemote
   });
   const sshMounted = [
     { alias: 'docker1', mountpoint: '/home/x/mnt/docker1' },
@@ -111,6 +112,15 @@ describe('buildTrayMenu', () => {
     assert.deepEqual(keys(docker1), ['terminal', 'remote', 'unmount']);
     assert.equal(docker2.status, 'none');
     assert.deepEqual(keys(docker2), ['terminal', 'remote', 'mount']);
+  });
+
+  it('lässt remote weg, wenn der Host es ausgeschaltet hat (Host und Ordner)', () => {
+    const menu = fixture({ noRemote: ['docker1'] });
+    const [host, folder] = menu.pinned;
+    assert.deepEqual(keys(host), ['terminal', 'unmount']);
+    assert.deepEqual(keys(folder), ['terminal', 'mount']);
+    assert.deepEqual(keys(menu.groups[0].rows[0]), ['terminal', 'unmount']);
+    assert.deepEqual(keys(menu.groups[0].rows[1]), ['terminal', 'remote', 'mount']);
   });
 
   it('vergibt eindeutige Zeilen-IDs je Abschnitt', () => {

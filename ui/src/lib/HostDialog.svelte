@@ -26,6 +26,7 @@
   let identityFile = $state('');
   let initialIdentityFile = '';
   let extra = $state([]);
+  let remote = $state(true);
   let group = $state('');
   let newGroupName = $state('');
   let submitting = $state(false);
@@ -44,6 +45,7 @@
       portInput = form.port;
       identityFile = form.identityFile;
       initialIdentityFile = form.identityFile;
+      remote = form.remote;
       extra = form.extra.map((o) => ({ ...o, id: ++rowId }));
       group = host?.group ?? '';
       newGroupName = '';
@@ -71,8 +73,8 @@
       );
       const groupPart = groupPayload(group, newGroupName);
       const result = editing
-        ? await api.updateHost({ alias: host.alias, newAlias: alias.trim(), options, ...groupPart })
-        : await api.addHost({ alias: alias.trim(), options, ...groupPart });
+        ? await api.updateHost({ alias: host.alias, newAlias: alias.trim(), options, remote, ...groupPart })
+        : await api.addHost({ alias: alias.trim(), options, remote, ...groupPart });
       await onSaved({ oldAlias: host?.alias, newAlias: alias.trim(), note: result?.note ?? '' });
       onClose();
     } catch (err) {
@@ -124,6 +126,14 @@
 
   <GroupSelect {groups} bind:choice={group} bind:newName={newGroupName} disabled={submitting} />
 
+  <div class="remote">
+    <label class="checkbox">
+      <input type="checkbox" bind:checked={remote} disabled={submitting} />
+      VS Code Remote anbieten
+    </label>
+    <small>Ausschalten, wenn der Server kein VS Code Remote erlaubt, etwa bei Shared Hosting.</small>
+  </div>
+
   <fieldset>
     <legend>Weitere Optionen</legend>
     <datalist id={listId}>
@@ -164,6 +174,25 @@
 
   small {
     font-size: 0.78rem;
+  }
+
+  label.checkbox {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--text);
+  }
+
+  label.checkbox input {
+    width: auto;
+  }
+
+  .remote {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--gedaempft);
   }
 
   input,

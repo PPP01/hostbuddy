@@ -329,6 +329,23 @@ function normalizePasswords(raw) {
   return [...new Set(raw.filter((k) => typeof k === 'string' && k.length > 0).map((k) => k.toLowerCase()))];
 }
 
+// Aliase (klein, eindeutig), bei denen VS Code Remote aus ist; fehlt ein Alias, ist es an. Nur SSH-Aliase, nie `smb:`-Schlüssel.
+function normalizeNoRemote(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((k) => typeof k === 'string' && k.length > 0 && !k.startsWith('smb:')).map((k) => k.toLowerCase()))];
+}
+
+/** Ist VS Code Remote für den SSH-Alias an (Standard)? Schreibweise egal. */
+export function isRemoteEnabled(state, alias) {
+  return !normalizeNoRemote(state?.noRemote).includes(alias.toLowerCase());
+}
+
+/** Schaltet VS Code Remote für einen SSH-Alias ein oder aus; gibt einen neuen Zustand zurück. */
+export function setRemoteEnabled(state, alias, enabled) {
+  const others = normalizeNoRemote(state.noRemote).filter((k) => k !== alias.toLowerCase());
+  return { ...state, noRemote: normalizeNoRemote(enabled ? others : [...others, alias]) };
+}
+
 /** Erstellt den Passwort-Schlüssel für einen SSH-Alias (`kind === 'ssh'`) oder SMB-Server (`kind === 'smb'`). */
 export function passwordKey(kind, hostOrAlias) {
   if (kind === 'smb') return smbKey(hostOrAlias);
@@ -371,7 +388,8 @@ export const STATE_FIELDS = {
   order: normalizeOrder,
   smb: normalizeSmbServers,
   smbGrouped: (raw) => raw === true,
-  passwords: normalizePasswords
+  passwords: normalizePasswords,
+  noRemote: normalizeNoRemote
 };
 
 // Felder, die Mutationen nicht neu berechnen, sondern selbst setzen.
@@ -541,7 +559,8 @@ export function pruneState(state, aliases) {
     ...filterEntries(carried, known),
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),
-    passwords: carried.passwords.filter((k) => allowed.has(k))
+    passwords: carried.passwords.filter((k) => allowed.has(k)),
+    noRemote: carried.noRemote.filter((k) => allowed.has(k))
   };
 }
 
@@ -903,7 +922,8 @@ function rekey(state, { isOld, renamed, oldKey, newKey }) {
     order[group] = list.map((k) => (k.toLowerCase() === oldLower ? newKey : k));
   }
   const passwords = normalizePasswords(normalizePasswords(state.passwords).map((k) => (k === oldLower ? newKey : k)));
-  return { ...out, hostGroup, order, passwords };
+  const noRemote = normalizeNoRemote(carried.noRemote.map((k) => (k === oldLower ? newKey : k)));
+  return { ...out, hostGroup, order, passwords, noRemote };
 }
 
 /** Benennt einen SSH-Alias im Zustand um (Schreibweise egal); SMB-Einträge und `smb:`-Schlüssel bleiben unberührt. */
@@ -1019,6 +1039,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   const persistentEntries = normalizePinned(state.persistent).filter((e) => e.kind === 'ssh');
   const persistentSshKeys = new Set(persistentEntries.filter((e) => e.path === undefined).map(entryKey));
   const passwordSet = new Set(normalizePasswords(state.passwords));
+  const noRemoteSet = new Set(normalizeNoRemote(state.noRemote));
   const groupSet = new Set(state.groups);
   const buckets = new Map();
   for (const g of state.groups) {
@@ -1055,7 +1076,8 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
           pinnedPaths: ownFolders.filter((e) => e.level === 1).map((e) => e.path),
           pinned: pinnedKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
-          hasPassword: passwordSet.has(passwordKey('ssh', host.alias))
+          hasPassword: passwordSet.has(passwordKey('ssh', host.alias)),
+          remote: !noRemoteSet.has(host.alias.toLowerCase())
         };
 
     if (inGroup) {

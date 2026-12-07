@@ -31,7 +31,7 @@ function statusOf(target) {
 function launchKeys(target) {
   if (target.kind === KIND.SMB_SERVER) return ['window'];
   if (target.kind === KIND.SMB_SHARE) return target.mounted ? ['code', 'files', 'unmount'] : ['mount'];
-  return ['terminal', 'remote', target.mounted ? 'unmount' : 'mount'];
+  return ['terminal', ...(target.remote === false ? [] : ['remote']), target.mounted ? 'unmount' : 'mount'];
 }
 
 function makeRow(section, host, path, codeOpen, { mountedSection = false } = {}) {

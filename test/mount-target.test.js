@@ -333,6 +333,27 @@ describe('openSlots: feste Aktionsplätze je Ziel', () => {
   });
 });
 
+describe('remote je Host abschaltbar', () => {
+  it('Host und Ordner ohne remote-Aktion bei remote: false', () => {
+    const host = { alias: 'web1', remote: false, mounted: true };
+    assert.equal(mountTarget(host).remote, false);
+    assert.equal(mountTarget(host, '/srv').remote, false);
+    assert.equal(mountTarget(host).actions.includes('remote'), false);
+    assert.equal(mountTarget(host, '/srv').actions.includes('remote'), false);
+    assert.equal(mountTarget({ ...host, mounted: false }).actions.includes('remote'), false);
+    assert.equal(mountTarget({ alias: 'web1' }).actions.includes('remote'), true);
+    assert.equal(mountTarget({ alias: 'web1' }).remote, true);
+  });
+
+  it('openSlots behält den remote-Platz, aber deaktiviert', () => {
+    const slots = openSlots(mountTarget({ alias: 'web1', remote: false }));
+    assert.deepEqual(slots.map((s) => s.key), ['code', 'files', 'remote', 'terminal']);
+    assert.equal(slots.find((s) => s.key === 'remote').disabled, true);
+    assert.equal(slots.find((s) => s.key === 'terminal').disabled, false);
+    assert.equal(openSlots(mountTarget({ alias: 'web1' })).find((s) => s.key === 'remote').disabled, false);
+  });
+});
+
 describe('labelParts: Name und gedämpfter Teil (Seitenleiste, Eingehängt-Leiste, Überblick)', () => {
   it('SSH-Ordner: Server und Pfad', () => {
     assert.deepEqual(labelParts(mountTarget({ alias: 'ha' }, '/opt/fhem')), { name: 'ha', sub: '/opt/fhem' });

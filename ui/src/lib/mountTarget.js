@@ -22,6 +22,9 @@ export function kindOf(host) {
   return host?.kind ?? KIND.SSH;
 }
 
+// Remote-SSH nur, wo der Host es erlaubt (Standard: ja).
+const remoteKey = (t) => (t.remote === false ? [] : ['remote']);
+
 const kindEntry = (entry) => Object.freeze(entry);
 
 // Alias des SMB-Servers einer Freigabe, wie ihn der Server in die Ansicht legt (buildSmbHosts).
@@ -43,7 +46,7 @@ const shareSubPath = (host) => `/${host.share}`;
 export const KIND_TABLE = Object.freeze({
   [KIND.SSH]: kindEntry({
     actions: (t) =>
-      t.mounted ? ['code', 'files', 'remote', 'terminal', 'unmount', 'password'] : ['remote', 'terminal', 'mount', 'password'],
+      [...(t.mounted ? ['code', 'files'] : []), ...remoteKey(t), 'terminal', t.mounted ? 'unmount' : 'mount', 'password'],
     canFavorite: false,
     canPin: true,
     canPersist: true,
@@ -53,7 +56,7 @@ export const KIND_TABLE = Object.freeze({
     partial: (host) => !host.mounted && (host.mounts ?? []).length > 0
   }),
   [KIND.SSH_FOLDER]: kindEntry({
-    actions: (t) => [...(t.mounted || t.covered ? ['code', 'files'] : []), 'remote', 'terminal', t.mounted ? 'unmount' : 'mount'],
+    actions: (t) => [...(t.mounted || t.covered ? ['code', 'files'] : []), ...remoteKey(t), 'terminal', t.mounted ? 'unmount' : 'mount'],
     canFavorite: true,
     canPin: true,
     canPersist: true,
@@ -151,7 +154,9 @@ export function mountTarget(host, path) {
     canFavorite: entry.canFavorite && folderPath !== '/',
     canPin: entry.canPin && folderPath !== '/',
     canPersist: entry.canPersist,
-    needsCompleteConfig: entry.needsCompleteConfig
+    needsCompleteConfig: entry.needsCompleteConfig,
+    // Nur SSH-Hosts und ihre Ordner können es ausschalten; SMB-Einträge ignorieren es.
+    remote: host.remote !== false
   };
   const actions = entry.actions(target);
   // toggle: Ein- oder Aushängen, wo die Art es kennt (der SMB-Server nicht).
@@ -168,7 +173,7 @@ export function labelParts(target) {
 
 // Feste Aktionsplätze eines Ziels (Zeile der Oberfläche); anders als target.actions immer in derselben Reihenfolge.
 // code und files brauchen einen eingehängten Stand (eigener Mount oder Abdeckung); remote und terminal nicht.
-// SMB-Freigaben haben nur code und files, der SMB-Server keine Plätze.
+// remote ist deaktiviert, wenn der Host es ausgeschaltet hat (target.remote). SMB-Freigaben haben nur code und files, der SMB-Server keine Plätze.
 export function openSlots(target) {
   const kind = kindOf(target);
   if (kind === KIND.SMB_SERVER) return [];
@@ -177,5 +182,5 @@ export function openSlots(target) {
     { key: 'code', disabled: !reachable },
     { key: 'files', disabled: !reachable }
   ];
-  return kind === KIND.SMB_SHARE ? files : [...files, { key: 'remote', disabled: false }, { key: 'terminal', disabled: false }];
+  return kind === KIND.SMB_SHARE ? files : [...files, { key: 'remote', disabled: target.remote === false }, { key: 'terminal', disabled: false }];
 }

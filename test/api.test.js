@@ -1035,7 +1035,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY.map((e) => ({ ...e })) }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], persistent: [], targets: [], recent: [] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY.map((e) => ({ ...e })) }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], noRemote: [], persistent: [], targets: [], recent: [] };
       expected.favorites = [];
       assert.deepEqual(h.getState(), expected);
     } finally {
@@ -3182,6 +3182,81 @@ describe('Hosts bearbeiten und löschen', () => {
       const view = await (await get('/api/hosts')).json();
       assert.equal(view.groups.find((gr) => gr.name === 'Docker').hosts[0].alias, 'docker9');
       assert.deepEqual(h.getState().favorites, [{ kind: 'ssh', alias: 'docker9', level: 1 }]);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Update speichert remote, behält es ohne Angabe und lehnt Fremdtypen ab', async () => {
+    const { h, post } = await setup();
+    try {
+      let res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), remote: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, ['docker1']);
+      res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.2') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, ['docker1']);
+
+      const calls = h.hostFileCalls.length;
+      assert.equal((await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), remote: 'nein' })).status, 400);
+      assert.equal(h.hostFileCalls.length, calls);
+
+      res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), remote: true });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Umbenennen mit remote-Wechsel landet unter dem neuen Alias', async () => {
+    const { h, post } = await setup({
+      initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], noRemote: ['docker1'] }
+    });
+    try {
+      let res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, ['docker9']);
+    } finally {
+      await h.stop();
+    }
+    const second = await setup();
+    try {
+      const res = await second.post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1'), remote: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(second.h.getState().noRemote, ['docker9']);
+    } finally {
+      await second.h.stop();
+    }
+  });
+
+  it('Anlegen nimmt remote an und lehnt Fremdtypen mit 400 ab', async () => {
+    const { h, post } = await setup();
+    try {
+      let res = await post('/api/hosts', { alias: 'neu1', options: hn('10.0.0.9'), remote: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, ['neu1']);
+      res = await post('/api/hosts', { alias: 'neu2', options: hn('10.0.0.9') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, ['neu1']);
+      const calls = h.hostFileCalls.length;
+      assert.equal((await post('/api/hosts', { alias: 'neu3', options: hn('10.0.0.9'), remote: 1 })).status, 400);
+      assert.equal(h.hostFileCalls.length, calls);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('POST /api/open mit kind remote liefert 409 bei ausgeschaltetem Remote', async () => {
+    const { h, post } = await setup({
+      initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [], noRemote: ['docker1'] }
+    });
+    try {
+      const res = await post('/api/open', { alias: 'docker1', kind: 'remote' });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'VS Code Remote ist für diesen Host ausgeschaltet.', code: 'REMOTE_DISABLED' });
+      assert.equal((await post('/api/open', { alias: 'docker1', kind: 'terminal' })).status, 200);
+      assert.deepEqual(h.openCalls.map((c) => c.kind), ['terminal']);
     } finally {
       await h.stop();
     }

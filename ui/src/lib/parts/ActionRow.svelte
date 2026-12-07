@@ -10,7 +10,8 @@
 
   const slots = $derived(openSlots(target));
   const busy = $derived(actions.stateFor(target.alias).busy);
-  const waiting = $derived(slots.some((slot) => slot.disabled));
+  const waiting = $derived(slots.some((slot) => slot.key !== 'remote' && slot.disabled));
+  const noRemote = $derived(target.remote === false && slots.some((slot) => slot.key === 'remote'));
 </script>
 
 <HostActions {target} {actions} panelHead>
@@ -20,6 +21,9 @@
     {/each}
     {#if waiting}
       <span class="hint">Code und Dateien nach dem Einhängen</span>
+    {/if}
+    {#if noRemote}
+      <span class="hint">VS Code Remote ist für diesen Host ausgeschaltet.</span>
     {/if}
   </div>
 </HostActions>

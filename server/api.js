@@ -19,6 +19,8 @@ import {
   applyLayout,
   setHostGroup,
   renameSshAlias,
+  setRemoteEnabled,
+  isRemoteEnabled,
   setFavoriteLevel,
   setFavoritesOrder,
   setSettings,
@@ -570,6 +572,13 @@ export function createApp(deps) {
     return { data, host };
   }
 
+  // `remote` ist optional, sonst ein Boolean: bei anderem Typ 400 senden, true liefern.
+  function rejectBadRemote(res, body) {
+    if (body.remote === undefined || typeof body.remote === 'boolean') return false;
+    sendJson(res, 400, { error: 'Ungültiger Wert für remote.' });
+    return true;
+  }
+
   // Fremde Hosts (außerhalb der eigenen Datei) und eingehängte Hosts sind nicht änderbar: 409 senden, true liefern.
   function rejectNotManaged(res, host) {
     if (host.managed) return false;
@@ -724,6 +733,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: validated.error });
         return;
       }
+      if (rejectBadRemote(res, body)) return;
 
       let state = stateStore.load();
       const choice = parseGroupChoice(body, state);
@@ -742,10 +752,9 @@ export function createApp(deps) {
       }
 
       try {
-        if (group !== '') {
-          state = setHostGroup(ensureGroup(state, group), validated.value.alias, group);
-          stateStore.save(state);
-        }
+        if (group !== '') state = setHostGroup(ensureGroup(state, group), validated.value.alias, group);
+        if (body.remote !== undefined) state = setRemoteEnabled(state, validated.value.alias, body.remote);
+        if (group !== '' || body.remote !== undefined) stateStore.save(state);
       } catch {
         sendJson(res, 500, {
           error: 'Host angelegt, Gruppe konnte nicht gespeichert werden',
@@ -783,6 +792,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: validated.error });
         return;
       }
+      if (rejectBadRemote(res, body)) return;
       const { alias, options } = validated.value;
 
       // Konfiguration und Zustand als ein Schreibvorgang: dazwischen darf loadView den alten Alias nicht wegräumen.
@@ -802,6 +812,7 @@ export function createApp(deps) {
             if (group !== '') state = ensureGroup(state, group);
             state = setHostGroup(state, alias, group);
           }
+          if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
           stateStore.save(state);
         } catch {
           sendJson(res, 500, { error: 'Host geändert, Zustand konnte nicht gespeichert werden', code: 'STATE_FAILED' });
@@ -1233,6 +1244,11 @@ export function createApp(deps) {
       const mode = body.mode ?? 'replace';
       if (kind === 'code' && !OPEN_MODES.includes(mode)) {
         sendJson(res, 400, { error: 'Ungültiger Öffnungsmodus.', code: 'INVALID' });
+        return;
+      }
+
+      if (kind === 'remote' && !isRemoteEnabled(stateStore.load(), host.alias)) {
+        sendJson(res, 409, { error: 'VS Code Remote ist für diesen Host ausgeschaltet.', code: 'REMOTE_DISABLED' });
         return;
       }
 
