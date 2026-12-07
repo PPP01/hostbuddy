@@ -3230,6 +3230,51 @@ describe('Hosts bearbeiten und löschen', () => {
     }
   });
 
+  it('Anlegen behält Zustandsänderungen, die während des Schreibens gespeichert werden', async () => {
+    let post2;
+    const { h, post } = await setup({
+      onUpsert: async () => {
+        assert.equal((await post2('/api/groups', { name: 'WährendDessen' })).status, 200);
+      }
+    });
+    post2 = post;
+    try {
+      const res = await post('/api/hosts', { alias: 'neu1', options: hn('10.0.0.9'), newGroup: 'Neu' });
+      assert.equal(res.status, 200);
+      const state = h.getState();
+      assert.deepEqual(state.groups.sort(), ['Docker', 'Neu', 'WährendDessen']);
+      assert.equal(state.hostGroup.neu1, 'Neu');
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Anlegen ohne remote schaltet Remote an und räumt einen alten noRemote-Eintrag ab', async () => {
+    const { h, post } = await setup({
+      initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [], noRemote: ['alt1'] }
+    });
+    try {
+      const res = await post('/api/hosts', { alias: 'alt1', options: hn('10.0.0.9') });
+      assert.equal(res.status, 200);
+      assert.deepEqual(h.getState().noRemote, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('Bearbeiten lehnt ein newGroup ab, das kein String ist', async () => {
+    const { h, post } = await setup();
+    try {
+      const calls = h.hostFileCalls.length;
+      const res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), newGroup: null });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error, 'Name der neuen Gruppe muss Text sein.');
+      assert.equal(h.hostFileCalls.length, calls);
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('Anlegen nimmt remote an und lehnt Fremdtypen mit 400 ab', async () => {
     const { h, post } = await setup();
     try {

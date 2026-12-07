@@ -160,6 +160,9 @@ function sendStateError(res, err) {
 // Gruppenwahl beim Anlegen und Bearbeiten: `newGroup` hat Vorrang und wird vom Aufrufer bei Bedarf angelegt
 // (leer → Fehler statt still »ohne Gruppe«), `group` muss '' oder eine bestehende Gruppe sein.
 function parseGroupChoice(body, state) {
+  if (body.newGroup !== undefined && typeof body.newGroup !== 'string') {
+    return { ok: false, error: 'Name der neuen Gruppe muss Text sein.' };
+  }
   if (typeof body.newGroup === 'string') {
     if (body.newGroup.trim() === '') return { ok: false, error: 'Name der neuen Gruppe fehlt.' };
     try {
@@ -735,8 +738,8 @@ export function createApp(deps) {
       }
       if (rejectBadRemote(res, body)) return;
 
-      let state = stateStore.load();
-      const choice = parseGroupChoice(body, state);
+      // Vorabprüfung gegen einen Schnappschuss: ohne gültige Gruppe entsteht kein Host.
+      const choice = parseGroupChoice(body, stateStore.load());
       if (!choice.ok) {
         sendJson(res, 400, { error: choice.error });
         return;
@@ -751,10 +754,14 @@ export function createApp(deps) {
         return;
       }
 
+      // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
       try {
-        if (group !== '') state = setHostGroup(ensureGroup(state, group), validated.value.alias, group);
-        if (body.remote !== undefined) state = setRemoteEnabled(state, validated.value.alias, body.remote);
-        if (group !== '' || body.remote !== undefined) stateStore.save(state);
+        let state = stateStore.load();
+        const { alias } = validated.value;
+        if (group !== '') state = setHostGroup(ensureGroup(state, group), alias, group);
+        // Ohne Angabe beim Anlegen: an (löscht auch den Eintrag eines früher gelöschten gleichnamigen Hosts).
+        state = setRemoteEnabled(state, alias, body.remote ?? true);
+        stateStore.save(state);
       } catch {
         sendJson(res, 500, {
           error: 'Host angelegt, Gruppe konnte nicht gespeichert werden',
