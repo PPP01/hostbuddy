@@ -1,10 +1,14 @@
 <script>
+  import { untrack } from 'svelte';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
   import GroupSelect from './GroupSelect.svelte';
   import { groupPayload } from './hostForm.js';
 
-  let { open = false, groups = [], api, onClose, onCreated } = $props();
+  // server = null: neuen Server anlegen; sonst den Server bearbeiten (inkl. Umbenennen, ohne Passwort).
+  let { open = false, server = null, groups = [], api, onClose, onCreated, onSaved } = $props();
+
+  const editing = $derived(server !== null);
 
   let host = $state('');
   let user = $state('');
@@ -16,21 +20,25 @@
   const defaultGroup = $derived(groups.includes('Samba') ? 'Samba' : '');
   let group = $state('');
   let newGroupName = $state('');
-  $effect(() => {
-    if (open) group = defaultGroup;
-  });
   let submitting = $state(false);
   let error = $state('');
 
+  // Leer (bzw. mit Vorauswahl) beim Anlegen, sonst mit den Werten des Servers inklusive seiner Gruppe.
   function reset() {
-    host = '';
-    user = '';
-    domain = '';
+    host = server?.host ?? '';
+    user = server?.user ?? '';
+    domain = server?.domain ?? '';
     password = '';
     savePassword = true;
+    group = server ? (server.group ?? '') : defaultGroup;
     newGroupName = '';
     error = '';
   }
+
+  // Beim Öffnen das Formular neu füllen, damit es nichts vom letzten Mal zeigt.
+  $effect(() => {
+    if (open) untrack(reset);
+  });
 
   function cancel() {
     reset();
@@ -45,6 +53,24 @@
     submitting = true;
     error = '';
     const name = host.trim();
+    if (editing) {
+      try {
+        const result = await api.updateSmbServer({
+          host: server.host,
+          newHost: name,
+          user: user.trim(),
+          domain: domain.trim(),
+          ...groupPayload(group, newGroupName)
+        });
+        await onSaved({ oldHost: server.host, newHost: name, note: result?.note ?? '' });
+        onClose();
+      } catch (err) {
+        error = err.message || 'Server konnte nicht gespeichert werden.';
+      } finally {
+        submitting = false;
+      }
+      return;
+    }
     // Ohne Passwort bleibt alles beim Alten (kein creds-Argument).
     const creds = password ? { password, save: Boolean(savePassword) } : undefined;
     password = '';
@@ -64,7 +90,7 @@
   }
 </script>
 
-<Dialog {open} title="Neuer SMB-Server" onClose={cancel} busy={submitting} onsubmit={handleSubmit}>
+<Dialog {open} title={editing ? `${server.host} bearbeiten` : 'Neuer SMB-Server'} onClose={cancel} busy={submitting} onsubmit={handleSubmit}>
   <label>
     <span>Host / IP *</span>
     <input type="text" bind:value={host} required disabled={submitting} placeholder="z. B. nas.local" />
@@ -80,17 +106,21 @@
     <input type="text" bind:value={domain} disabled={submitting} placeholder="optional" autocomplete="off" />
   </label>
 
-  <label>
-    <span>Passwort</span>
-    <input type="password" bind:value={password} disabled={submitting} placeholder="optional" autocomplete="off" />
-  </label>
+  {#if !editing}
+    <label>
+      <span>Passwort</span>
+      <input type="password" bind:value={password} disabled={submitting} placeholder="optional" autocomplete="off" />
+    </label>
+  {/if}
 
   <GroupSelect {groups} bind:choice={group} bind:newName={newGroupName} disabled={submitting} />
 
-  <label class="checkbox">
-    <input type="checkbox" bind:checked={savePassword} disabled={submitting} />
-    Im Schlüsselbund speichern
-  </label>
+  {#if !editing}
+    <label class="checkbox">
+      <input type="checkbox" bind:checked={savePassword} disabled={submitting} />
+      Im Schlüsselbund speichern
+    </label>
+  {/if}
 
   {#if error}
     <p class="error" role="alert">{error}</p>
@@ -98,7 +128,7 @@
 
   {#snippet footer()}
     <Button label="Abbrechen" disabled={submitting} onclick={cancel} />
-    <Button type="submit" variant="primary" label="Anlegen" disabled={submitting} />
+    <Button type="submit" variant="primary" label={editing ? 'Speichern' : 'Anlegen'} disabled={submitting} />
   {/snippet}
 </Dialog>
 

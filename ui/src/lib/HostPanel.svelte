@@ -24,6 +24,7 @@
     smb = [],
     onSmbLoad,
     onSmbRemove,
+    onSmbEdit,
     onSmbAutoLoad,
     onEditHost,
     onDeleteHost,
@@ -82,6 +83,7 @@
       {actions}
       onLoad={onSmbLoad}
       onRemove={onSmbRemove}
+      onEdit={onSmbEdit}
       onAutoLoad={onSmbAutoLoad}
       {onSelect}
     />

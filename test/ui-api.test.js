@@ -198,6 +198,15 @@ describe('createApi SMB', () => {
     assert.equal(calls[2].body, '{"host":"nas"}');
   });
 
+  it('updateSmbServer sendet den Body unverändert an /api/smb/servers/update', async () => {
+    const { calls, api } = recorder();
+    const input = { host: 'nas', newHost: 'nas2', user: 'u', domain: '', group: 'Samba' };
+    await api.updateSmbServer(input);
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].url, '/api/smb/servers/update');
+    assert.deepEqual(JSON.parse(calls[0].body), input);
+  });
+
   it('addSmbServer sendet die Gruppe nur, wenn gesetzt', async () => {
     const { calls, api } = recorder();
     await api.addSmbServer({ host: 'n', newGroup: 'G' });

@@ -1,6 +1,7 @@
 <script>
   import { createApi } from './lib/api.js';
   import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, findHostInGroups, smbEntries, withFavorites, mountedItems, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
+  import { smbServerAlias } from './lib/mountTarget.js';
   import MountStrip from './lib/MountStrip.svelte';
   import ColumnsView from './lib/ColumnsView.svelte';
   import { createHostActions } from './lib/hostActions.svelte.js';
@@ -30,6 +31,8 @@
   let editHost = $state(null);
   let showSettings = $state(false);
   let showSmbServer = $state(false);
+  // Zu bearbeitender SMB-Server; null = neuen anlegen.
+  let editSmb = $state(null);
   let smb = $state([]);
   let login = $state(null);
   let editMode = $state(false);
@@ -209,6 +212,21 @@
     });
   }
 
+  function openSmbDialog(server) {
+    editSmb = server;
+    showSmbServer = true;
+  }
+
+  // Nach dem Umbenennen zeigt die Auswahl auf den neuen Host, sonst spränge die Ansicht weg.
+  async function handleSmbServerSaved({ oldHost, newHost, note }) {
+    if (selection?.alias === smbServerAlias(oldHost)) {
+      const alias = smbServerAlias(newHost);
+      selection = { ...selection, alias, server: alias };
+    }
+    globalNote = note;
+    await refresh();
+  }
+
   function openHostDialog(host) {
     editHost = host;
     showHostDialog = true;
@@ -373,7 +391,7 @@
         title="Server hinzufügen"
         items={[
           { label: 'SSH-Server …', icon: 'host', disabled: !view.complete, onSelect: () => openHostDialog(null) },
-          { label: 'SMB-Server …', icon: 'smb', onSelect: () => (showSmbServer = true) }
+          { label: 'SMB-Server …', icon: 'smb', onSelect: () => openSmbDialog(null) }
         ]}
       />
       <Button variant="ghost" iconOnly icon="settings" label="Einstellungen" title="Einstellungen" onclick={() => (showSettings = true)} />
@@ -429,6 +447,7 @@
       smb={smbServers}
       {onSmbLoad}
       {onSmbRemove}
+      onSmbEdit={openSmbDialog}
       {onSmbAutoLoad}
       onEditHost={openHostDialog}
       {onDeleteHost}
@@ -459,10 +478,12 @@
 
   <SmbServerDialog
     open={showSmbServer}
+    server={editSmb}
     groups={namedGroups}
     {api}
     onClose={() => (showSmbServer = false)}
     onCreated={handleSmbServerCreated}
+    onSaved={handleSmbServerSaved}
   />
 
   <LoginDialog request={login} onSubmit={submitLogin} onRemove={removeLogin} onCancel={() => (login = null)} />

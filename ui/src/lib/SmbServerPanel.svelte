@@ -17,6 +17,7 @@
     actions,
     onLoad,
     onRemove,
+    onEdit,
     onAutoLoad,
     onSelect
   } = $props();
@@ -72,7 +73,10 @@
 
   // Entfernen nur nach Rückfrage; der Server braucht keinen Sperrzustand, `disabled` sperrt wie bisher.
   let confirmRemove = $state(false);
+  // Bearbeiten (auch Umbenennen) geht nur, solange keine Freigabe des Servers eingehängt ist.
+  const editReason = $derived(host.mounted ? 'Erst aushängen.' : undefined);
   const headExtra = $derived([
+    { label: 'Bearbeiten …', disabled: disabled || editReason !== undefined, title: editReason, onSelect: () => onEdit?.(host) },
     { label: 'Server entfernen …', disabled, onSelect: () => (confirmRemove = true) }
   ]);
 
