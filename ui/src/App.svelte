@@ -414,6 +414,7 @@
 
   <SmbServerDialog
     open={showSmbServer}
+    groups={namedGroups}
     {api}
     onClose={() => (showSmbServer = false)}
     onCreated={handleSmbServerCreated}

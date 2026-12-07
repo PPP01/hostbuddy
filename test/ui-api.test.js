@@ -198,6 +198,14 @@ describe('createApi SMB', () => {
     assert.equal(calls[2].body, '{"host":"nas"}');
   });
 
+  it('addSmbServer sendet die Gruppe nur, wenn gesetzt', async () => {
+    const { calls, api } = recorder();
+    await api.addSmbServer({ host: 'n', newGroup: 'G' });
+    await api.addSmbServer({ host: 'n', group: '' });
+    assert.equal(calls[0].body, '{"host":"n","newGroup":"G"}');
+    assert.equal(calls[1].body, '{"host":"n","group":""}');
+  });
+
   it('401 mit AUTH_REQUIRED wirft ApiError mit code', async () => {
     const { api } = recorder(() => new Response(JSON.stringify({ error: 'Anmeldung nötig', code: 'AUTH_REQUIRED' }), { status: 401 }));
     await assert.rejects(

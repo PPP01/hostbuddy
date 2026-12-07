@@ -1,8 +1,10 @@
 <script>
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
+  import GroupSelect from './GroupSelect.svelte';
+  import { groupPayload } from './hostForm.js';
 
-  let { open = false, api, onClose, onCreated } = $props();
+  let { open = false, groups = [], api, onClose, onCreated } = $props();
 
   let host = $state('');
   let user = $state('');
@@ -10,6 +12,13 @@
   // Das Passwort lebt nur im Dialog: es wird beim Absenden und Schließen geleert.
   let password = $state('');
   let savePassword = $state(true);
+  // Vorauswahl: die Gruppe »Samba«, falls es sie schon gibt.
+  const defaultGroup = $derived(groups.includes('Samba') ? 'Samba' : '');
+  let group = $state('');
+  let newGroupName = $state('');
+  $effect(() => {
+    if (open) group = defaultGroup;
+  });
   let submitting = $state(false);
   let error = $state('');
 
@@ -19,6 +28,7 @@
     domain = '';
     password = '';
     savePassword = true;
+    newGroupName = '';
     error = '';
   }
 
@@ -39,7 +49,7 @@
     const creds = password ? { password, save: Boolean(savePassword) } : undefined;
     password = '';
     try {
-      await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim() });
+      await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim(), ...groupPayload(group, newGroupName) });
     } catch (err) {
       error = err.message || 'Server konnte nicht angelegt werden.';
       return;
@@ -74,6 +84,8 @@
     <span>Passwort</span>
     <input type="password" bind:value={password} disabled={submitting} placeholder="optional" autocomplete="off" />
   </label>
+
+  <GroupSelect {groups} bind:choice={group} bind:newName={newGroupName} disabled={submitting} />
 
   <label class="checkbox">
     <input type="checkbox" bind:checked={savePassword} disabled={submitting} />

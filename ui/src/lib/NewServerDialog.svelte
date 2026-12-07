@@ -2,6 +2,8 @@
   import { portFromInput } from './viewModel.js';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
+  import GroupSelect from './GroupSelect.svelte';
+  import { groupPayload } from './hostForm.js';
 
   let {
     open = false,
@@ -18,6 +20,7 @@
   let portInput = $state('');
   let identityFile = $state('');
   let group = $state('');
+  let newGroupName = $state('');
   let submitting = $state(false);
   let error = $state('');
 
@@ -28,6 +31,7 @@
     portInput = '';
     identityFile = '';
     group = '';
+    newGroupName = '';
     error = '';
   }
 
@@ -48,7 +52,7 @@
         ...(user.trim() ? { user: user.trim() } : {}),
         ...(port !== undefined ? { port } : {}),
         ...(identityFile ? { identityFile } : {}),
-        ...(group ? { group } : {})
+        ...groupPayload(group, newGroupName)
       };
       await api.addHost(payload);
       reset();
@@ -93,15 +97,7 @@
     </select>
   </label>
 
-  <label>
-    <span>Gruppe</span>
-    <select bind:value={group} disabled={submitting}>
-      <option value="">Ohne Gruppe</option>
-      {#each groups as g}
-        <option value={g}>{g}</option>
-      {/each}
-    </select>
-  </label>
+  <GroupSelect {groups} bind:choice={group} bind:newName={newGroupName} disabled={submitting} />
 
   {#if error}
     <p class="error">{error}</p>

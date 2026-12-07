@@ -72,7 +72,8 @@ export function createApi(fetchImpl = fetch) {
         ...(opts.mode !== undefined ? { mode: opts.mode } : {})
       }),
     smb: () => request('/api/smb'),
-    addSmbServer: ({ host, user, domain }) => request('/api/smb/servers', 'POST', { host, user, domain }),
+    addSmbServer: ({ host, user, domain, group, newGroup }) =>
+      request('/api/smb/servers', 'POST', { host, user, domain, group, newGroup }),
     removeSmbServer: (host) => request('/api/smb/servers/delete', 'POST', { host }),
     smbShares: (host, creds) => request('/api/smb/shares', 'POST', { host, ...credsBody(creds) }),
     smbMount: (host, share, creds) => request('/api/smb/mount', 'POST', { host, share, ...credsBody(creds) }),
