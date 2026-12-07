@@ -24,6 +24,7 @@
   let user = $state('');
   let portInput = $state('');
   let identityFile = $state('');
+  let initialIdentityFile = '';
   let extra = $state([]);
   let group = $state('');
   let newGroupName = $state('');
@@ -42,6 +43,7 @@
       user = form.user;
       portInput = form.port;
       identityFile = form.identityFile;
+      initialIdentityFile = form.identityFile;
       extra = form.extra.map((o) => ({ ...o, id: ++rowId }));
       group = host?.group ?? '';
       newGroupName = '';
@@ -62,7 +64,11 @@
     submitting = true;
     error = '';
     try {
-      const options = optionsFromForm({ hostName, user, port: portInput, identityFile, extra });
+      const options = optionsFromForm(
+        { hostName, user, port: portInput, identityFile, extra },
+        // Beim Bearbeiten nur bei neuem Schlüssel, sonst änderte ein bloßes Speichern das SSH-Verhalten.
+        { addIdentitiesOnly: !editing || identityFile !== initialIdentityFile }
+      );
       const groupPart = groupPayload(group, newGroupName);
       const result = editing
         ? await api.updateHost({ alias: host.alias, newAlias: alias.trim(), options, ...groupPart })

@@ -107,3 +107,23 @@ describe('SSH_OPTIONS', () => {
     assert.equal(SSH_OPTIONS.length, 23);
   });
 });
+
+describe('IdentitiesOnly beim Bearbeiten', () => {
+  const host = {
+    alias: 'a',
+    options: [{ key: 'IdentityFile', value: '~/.ssh/k1' }, { key: 'Port', value: '22' }, { key: 'HostName', value: 'h' }]
+  };
+
+  it('Rundreise ohne IdentitiesOnly bleibt ohne (addIdentitiesOnly: false)', () => {
+    assert.deepEqual(optionsFromForm(formFromHost(host, ['k1']), { addIdentitiesOnly: false }), [
+      { key: 'HostName', value: 'h' },
+      { key: 'Port', value: '22' },
+      { key: 'IdentityFile', value: '~/.ssh/k1' }
+    ]);
+  });
+
+  it('Standardaufruf ergänzt IdentitiesOnly weiterhin', () => {
+    const keys = optionsFromForm(formFromHost(host, ['k1'])).map((o) => o.key);
+    assert.deepEqual(keys, ['HostName', 'Port', 'IdentityFile', 'IdentitiesOnly']);
+  });
+});

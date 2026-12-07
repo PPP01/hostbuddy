@@ -11,9 +11,9 @@ const text = (value) => String(value ?? '').trim();
  * Baut die Optionen für POST /api/hosts aus den Formularfeldern: HostName, User, Port,
  * IdentityFile (Schlüsselname unter ~/.ssh), dann `extra` ohne Zeilen mit leerem Schlüssel.
  * Leere Grundfelder entfallen. Zu einem Schlüssel kommt IdentitiesOnly yes, sofern `extra`
- * es nicht selbst setzt.
+ * es nicht selbst setzt und `addIdentitiesOnly` gilt (beim Bearbeiten nur bei geändertem Schlüssel).
  */
-export function optionsFromForm(form) {
+export function optionsFromForm(form, { addIdentitiesOnly = true } = {}) {
   const extra = (form.extra ?? []).filter((o) => text(o.key) !== '');
   const options = [];
   for (const [key, value] of [['HostName', form.hostName], ['User', form.user], ['Port', form.port]]) {
@@ -21,7 +21,7 @@ export function optionsFromForm(form) {
   }
   if (text(form.identityFile) !== '') {
     options.push({ key: 'IdentityFile', value: `~/.ssh/${text(form.identityFile)}` });
-    if (!extra.some((o) => text(o.key).toLowerCase() === 'identitiesonly')) {
+    if (addIdentitiesOnly && !extra.some((o) => text(o.key).toLowerCase() === 'identitiesonly')) {
       options.push({ key: 'IdentitiesOnly', value: 'yes' });
     }
   }
