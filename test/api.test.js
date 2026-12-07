@@ -3144,10 +3144,45 @@ describe('Hosts bearbeiten und löschen', () => {
     }
   });
 
-  it('ein Fehler beim Umziehen des Passworts wird zum Hinweis', async () => {
+  it('scheitert der Umzug vor dem Speichern am neuen Alias, fällt das Merkzeichen weg', async () => {
+    const withFlag = { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] };
+    const cases = [
+      {
+        overrides: { secretStore: new Map([['ssh:docker1', 'geheim']]), secretsSetError: Object.assign(new Error('Schlüsselbund gesperrt.'), { code: 'KEYRING_FAILED' }) },
+        reason: 'Schlüsselbund gesperrt.'
+      },
+      {
+        overrides: { secretsGetError: Object.assign(new Error('Schlüsselbund nicht erreichbar.'), { code: 'KEYRING_FAILED' }) },
+        reason: 'Schlüsselbund nicht erreichbar.'
+      },
+      // get liefert null: nichts im Schlüsselbund
+      { overrides: {}, reason: 'Kein Passwort im Schlüsselbund gefunden.' }
+    ];
+    for (const { overrides, reason } of cases) {
+      const { h, post } = await setup({ ...overrides, initialState: { ...withFlag } });
+      try {
+        const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), {
+          ok: true,
+          backupPath: null,
+          note: `Passwort konnte nicht übernommen werden: ${reason} Bitte neu eingeben.`
+        });
+        // Das alte Passwort bleibt, solange das neue nicht gespeichert ist.
+        assert.equal(h.secretCalls.some((c) => c.fn === 'remove'), false, reason);
+        assert.deepEqual(h.getState().passwords, [], reason);
+        assert.equal(h.getState().hostGroup.docker9, 'Docker');
+      } finally {
+        await h.stop();
+      }
+    }
+  });
+
+  it('scheitert nur das Entfernen am alten Alias, bleibt das Merkzeichen', async () => {
+    const secretStore = new Map([['ssh:docker1', 'geheim']]);
     const { h, post } = await setup({
-      secretStore: new Map([['ssh:docker1', 'geheim']]),
-      secretsSetError: Object.assign(new Error('Schlüsselbund gesperrt.'), { code: 'KEYRING_FAILED' }),
+      secretStore,
+      secretsRemoveError: Object.assign(new Error('Schlüsselbund gesperrt.'), { code: 'KEYRING_FAILED' }),
       initialState: { seeded: true, groups: ['Docker'], hostGroup: { docker1: 'Docker' }, favorites: [], passwords: ['docker1'] }
     });
     try {
@@ -3156,11 +3191,10 @@ describe('Hosts bearbeiten und löschen', () => {
       assert.deepEqual(await res.json(), {
         ok: true,
         backupPath: null,
-        note: 'Passwort konnte nicht übernommen werden: Schlüsselbund gesperrt.'
+        note: 'Passwort übernommen, der alte Eintrag im Schlüsselbund konnte aber nicht entfernt werden: Schlüsselbund gesperrt.'
       });
-      // Das alte Passwort bleibt, solange das neue nicht gespeichert ist.
-      assert.equal(h.secretCalls.some((c) => c.fn === 'remove'), false);
-      assert.equal(h.getState().hostGroup.docker9, 'Docker');
+      assert.equal(secretStore.get('ssh:docker9'), 'geheim');
+      assert.deepEqual(h.getState().passwords, ['docker9']);
     } finally {
       await h.stop();
     }

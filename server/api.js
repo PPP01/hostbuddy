@@ -582,15 +582,27 @@ export function createApp(deps) {
     return true;
   }
 
-  // Zieht ein gemerktes Passwort im Schlüsselbund auf den neuen Alias um; liefert bei Fehler einen Hinweis.
+  /**
+   * Zieht ein gemerktes Passwort im Schlüsselbund auf den neuen Alias um; liefert bei Fehler einen Hinweis. Liegt das
+   * Passwort danach nicht am neuen Alias, fällt dessen Merkzeichen weg, damit Zustand und Schlüsselbund übereinstimmen.
+   */
   async function movePassword(oldAlias, newAlias) {
     try {
       const password = await secrets.get({ kind: KIND.SSH, host: oldAlias });
       if (typeof password !== 'string' || password === '') throw new Error('Kein Passwort im Schlüsselbund gefunden.');
       await secrets.set({ kind: KIND.SSH, host: newAlias, password });
+    } catch (err) {
+      try {
+        stateStore.save(setPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, newAlias), false));
+      } catch {
+        // Zustand nicht beschreibbar: Das Einhängen fragt dann ohnehin nach dem Passwort.
+      }
+      return `Passwort konnte nicht übernommen werden: ${err.message} Bitte neu eingeben.`;
+    }
+    try {
       await secrets.remove({ kind: KIND.SSH, host: oldAlias });
     } catch (err) {
-      return `Passwort konnte nicht übernommen werden: ${err.message}`;
+      return `Passwort übernommen, der alte Eintrag im Schlüsselbund konnte aber nicht entfernt werden: ${err.message}`;
     }
     return undefined;
   }
