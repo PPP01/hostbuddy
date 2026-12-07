@@ -9,6 +9,7 @@ import {
   findHost,
   isValidToken,
   parseSshConfig,
+  hostAliasTokens,
   splitTokens,
   verifyHost,
   writeTemp
@@ -391,7 +392,7 @@ export function createHostFile({
     const lines = splitLines(before.content);
     const { start, end } = fresh.block;
     const hostLine = directive(lines[start] ?? '');
-    const aliases = hostLine?.key.toLowerCase() === 'host' ? splitTokens(hostLine.value) : [];
+    const aliases = hostLine?.key.toLowerCase() === 'host' ? hostAliasTokens(hostLine.value) : [];
     if (!aliases.includes(fresh.alias)) {
       throw configChanged();
     }

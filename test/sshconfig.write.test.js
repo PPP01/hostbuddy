@@ -560,6 +560,28 @@ describe('Fremde Hosts übernehmen und entfernen', () => {
     }
   });
 
+  it('übernimmt und entfernt einen Host mit Kommentar in der Host-Zeile ohne den Kommentar', async () => {
+    for (const comment of ['# alt', '#alt']) {
+      const foreignGh = GH.replace('Host gh\n', `Host gh ${comment}\n`);
+      const config = `${INCLUDE}\n${VORHER}\n${foreignGh}\n${NACHHER}`;
+      const t = setup({ config, managed: `${HOST_FILE_HEADER}\n` });
+      try {
+        await t.hostFile.adopt(hostIn(t, 'gh'));
+        assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n\n${GH}`);
+        assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n${VORHER}\n${NACHHER}`);
+      } finally {
+        t.cleanup();
+      }
+      const t2 = setup({ config, managed: `${HOST_FILE_HEADER}\n` });
+      try {
+        await t2.hostFile.removeForeign(hostIn(t2, 'gh'));
+        assert.equal(fs.readFileSync(t2.configPath, 'utf8'), `${INCLUDE}\n${VORHER}\n${NACHHER}`);
+      } finally {
+        t2.cleanup();
+      }
+    }
+  });
+
   it('lehnt einen geteilten Block ab und ändert nichts', async () => {
     const config = `${INCLUDE}\nHost a b\n    HostName 10.0.0.5\n`;
     const t = setup({ config, managed: `${HOST_FILE_HEADER}\n` });

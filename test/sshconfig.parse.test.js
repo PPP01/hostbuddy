@@ -220,6 +220,20 @@ describe('parseSshConfig', () => {
     }
   });
 
+  it('behandelt alles ab einem Token mit # in der Host-Zeile als Kommentar', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      for (const line of ['Host gh # alt', 'Host gh #alt']) {
+        const cfg = write(home, '.ssh/config', `${line}\n    User git\nHost a#b\n    User x\n`);
+        const { hosts } = parseSshConfig(cfg, { home });
+        assert.deepEqual(hosts.map((h) => h.alias), ['gh', 'a#b']);
+        assert.equal(hosts[0].sharedBlock, false);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
   it('kennzeichnet Hosts der verwalteten Datei mit managed', () => {
     const { home, cleanup } = makeTempHome();
     try {

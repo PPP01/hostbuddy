@@ -27,6 +27,13 @@ export function splitTokens(str) {
   return tokens;
 }
 
+/** Alias-Muster einer Host-Zeile; ab dem ersten Token, das mit # beginnt, folgt ein Kommentar. */
+export function hostAliasTokens(value) {
+  const tokens = splitTokens(value);
+  const comment = tokens.findIndex((t) => t.startsWith('#'));
+  return comment === -1 ? tokens : tokens.slice(0, comment);
+}
+
 /** Löst ein Include-Muster wie ssh auf: »~« über home, relative Pfade unter ~/.ssh. */
 export function expandPattern(pattern, home) {
   let p = pattern;
@@ -138,7 +145,7 @@ export function parseSshConfig(configPath, opts = {}) {
         currentHosts = [];
         currentBlock = null;
         currentOptions = null;
-        const aliases = splitTokens(val);
+        const aliases = hostAliasTokens(val);
         const sharedBlock = aliases.length > 1;
         const managed = managedResolved !== null && path.resolve(filePath) === managedResolved;
         for (const alias of aliases) {
