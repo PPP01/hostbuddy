@@ -447,6 +447,33 @@ describe('createHostFile', () => {
     }
   });
 
+  for (const which of ['config', 'hostdock.config']) {
+    it(`lehnt einen Symlink ins Leere als ${which} ab und erhält den Link`, async () => {
+      const { home, cleanup } = makeTempHome();
+      try {
+        const sshDir = path.join(home, '.ssh');
+        fs.mkdirSync(sshDir, { mode: 0o700 });
+        const configPath = path.join(sshDir, 'config');
+        const managedPath = path.join(sshDir, 'hostdock.config');
+        const missing = path.join(home, 'dotfiles', which);
+        const link = which === 'config' ? configPath : managedPath;
+        if (which === 'hostdock.config') fs.writeFileSync(configPath, INCLUDE, { mode: 0o600 });
+        fs.symlinkSync(missing, link);
+
+        const hostFile = createHostFile({ configPath, managedPath, home, run: fakeSshG() });
+        await assert.rejects(
+          hostFile.upsert({ alias: 'a', options: [opt('HostName', '1.2.3.4')] }),
+          (err) => err.code === 'CONFIG_INVALID' && err.message.includes('ins Leere') && err.message.includes(missing)
+        );
+
+        assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+        assert.equal(fs.readlinkSync(link), missing);
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
   it('prüft mit echtem ssh -G', async (t) => {
     const probe = await realRun('ssh', ['-V']);
     if (probe.spawnError === 'ENOENT') {

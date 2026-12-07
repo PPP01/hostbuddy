@@ -131,8 +131,29 @@ function readTarget(filePath) {
     const target = fs.realpathSync(filePath);
     return { exists: true, target, mode: fs.statSync(target).mode & 0o777, content: fs.readFileSync(target, 'utf8') };
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { exists: false, target: filePath, mode: 0o600, content: '' };
+    if (err && err.code === 'ENOENT') {
+      assertNoDanglingLink(filePath);
+      return { exists: false, target: filePath, mode: 0o600, content: '' };
+    }
     throw err;
+  }
+}
+
+// Ein Symlink ins Leere würde beim Schreiben durch eine reguläre Datei ersetzt; stattdessen abbrechen.
+function assertNoDanglingLink(filePath) {
+  let stat;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (stat.isSymbolicLink()) {
+    throw makeCodedError(
+      'CONFIG_INVALID',
+      `${filePath} ist ein Symlink, der ins Leere zeigt (${fs.readlinkSync(filePath)}). ` +
+        'Bitte Ziel anlegen oder Link entfernen.'
+    );
   }
 }
 
