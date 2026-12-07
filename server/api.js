@@ -843,13 +843,18 @@ export function createApp(deps) {
         const result = written.value;
         // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
         const loaded = stateStore.load();
+        const renamed = alias !== host.alias;
         try {
-          let state = alias === host.alias ? loaded : renameSshAlias(loaded, host.alias, alias);
+          let state = renamed ? renameSshAlias(loaded, host.alias, alias) : loaded;
           if (!keepGroup) state = applyGroupChoice(state, alias, group);
           if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
           stateStore.save(state);
         } catch {
-          sendJson(res, 500, { error: 'Host geändert, Zustand konnte nicht gespeichert werden', code: 'STATE_FAILED' });
+          // Nach dem Umbenennen steht in der Config schon der neue Alias, im Zustand noch der alte.
+          const error = renamed
+            ? 'Host umbenannt, aber der Zustand konnte nicht gespeichert werden: Favoriten, Pins, Gruppe und ein gemerktes Passwort sind nicht übernommen. Bitte neu setzen.'
+            : 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.';
+          sendJson(res, 500, { error, code: 'STATE_FAILED' });
           return null;
         }
         return { result, hadPassword: hasPasswordFlag(loaded, passwordKey(KIND.SSH, host.alias)) };

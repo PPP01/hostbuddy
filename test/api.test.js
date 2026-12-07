@@ -3463,6 +3463,33 @@ describe('Hosts bearbeiten und löschen', () => {
     }
   });
 
+  it('Umbenennen: nicht speicherbarer Zustand nennt, was nicht übernommen wurde (#22)', async () => {
+    const saveError = new Error('Platte voll');
+    let { h, post } = await setup({ saveError });
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+      assert.equal(res.status, 500);
+      assert.deepEqual(await res.json(), {
+        error: 'Host umbenannt, aber der Zustand konnte nicht gespeichert werden: Favoriten, Pins, Gruppe und ein gemerktes Passwort sind nicht übernommen. Bitte neu setzen.',
+        code: 'STATE_FAILED'
+      });
+    } finally {
+      await h.stop();
+    }
+
+    ({ h, post } = await setup({ saveError }));
+    try {
+      const res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1') });
+      assert.equal(res.status, 500);
+      assert.deepEqual(await res.json(), {
+        error: 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.',
+        code: 'STATE_FAILED'
+      });
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('Update reicht Fehler der Host-Datei mit Status durch', async () => {
     const { h, post } = await setup({
       hostFileError: Object.assign(new Error('Geändert.'), { code: 'CONFIG_CHANGED' })
