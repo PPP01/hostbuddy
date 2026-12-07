@@ -152,6 +152,43 @@ async function replaceFile(filePath, before, content, { verify, backup = true, n
   }
 }
 
+const UNSUPPORTED_MESSAGE =
+  '~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). ' +
+  'Bitte nach ~/.ssh/config verschieben.';
+
+/**
+ * Wirft CONFIG_UNSUPPORTED, wenn das Neuschreiben Werte aus content verlieren oder umdeuten würde:
+ * Direktiven vor dem ersten Host, Host-Zeilen mit Mustern, Negation, »-«-Präfix oder Leerzeichen
+ * im Alias, ein Alias in zwei Blöcken, Match, Include oder unlesbare Zeilen. Kommentare und
+ * Leerzeilen sind erlaubt.
+ */
+function assertSupported(content) {
+  const seen = new Set();
+  let inBlock = false;
+  for (const raw of content.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(line);
+    const key = kv?.[1].toLowerCase();
+    let ok;
+    if (!kv || key === 'match' || key === 'include') {
+      ok = false;
+    } else if (key === 'host') {
+      const aliases = splitTokens(kv[2]);
+      ok = aliases.length > 0 && aliases.every((a) => {
+        const lower = a.toLowerCase();
+        const simple = a !== '' && !/[*?!\s]/.test(a) && !a.startsWith('-') && !seen.has(lower);
+        seen.add(lower);
+        return simple;
+      });
+      inBlock = true;
+    } else {
+      ok = inBlock;
+    }
+    if (!ok) throw makeCodedError('CONFIG_UNSUPPORTED', UNSUPPORTED_MESSAGE);
+  }
+}
+
 // Pfad für die Include-Zeile: unter home als ~/…, damit Leerzeichen im Home-Pfad nicht stören.
 function includeTarget(managedPath, home) {
   const rel = path.relative(home, managedPath);
@@ -245,6 +282,7 @@ export function createHostFile({
   async function upsertNow({ previousAlias, alias, options, group }) {
     const created = await ensureInclude();
     const before = readTarget(managedPath);
+    assertSupported(before.content);
     const { hosts } = loadComplete();
 
     const key = alias.toLowerCase();
@@ -279,6 +317,7 @@ export function createHostFile({
   async function removeNow(alias) {
     await ensureInclude();
     const before = readTarget(managedPath);
+    assertSupported(before.content);
     const host = requireManaged(loadComplete().hosts, alias);
     const key = host.alias.toLowerCase();
     const own = ownHosts();

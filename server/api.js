@@ -132,7 +132,7 @@ function mapBrowseErrorStatus(code) {
   return 502;
 }
 
-// Übrige Fehler der Host-Datei (CONFIG_*, NOT_MANAGED, MOUNTED) sind Konflikte.
+// Übrige Fehler der Host-Datei (CONFIG_*, auch CONFIG_UNSUPPORTED, NOT_MANAGED, MOUNTED) sind Konflikte.
 function mapConfigErrorStatus(code) {
   if (code === 'CONFIG_INVALID') return 400;
   if (code === 'UNKNOWN_HOST') return 404;

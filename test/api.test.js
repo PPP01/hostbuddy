@@ -571,6 +571,7 @@ describe('HTTP-Schnittstelle', () => {
       CONFIG_OVERRIDDEN: 409,
       CONFIG_DUPLICATE: 409,
       CONFIG_CHANGED: 409,
+      CONFIG_UNSUPPORTED: 409,
       NOT_MANAGED: 409,
       MOUNTED: 409,
       UNKNOWN_HOST: 404,

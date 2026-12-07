@@ -286,6 +286,47 @@ describe('createHostFile', () => {
     }
   });
 
+  describe('lehnt fremde Einträge in der eigenen Datei ab (CONFIG_UNSUPPORTED)', () => {
+    const cases = {
+      'Host *': `${HOST_FILE_HEADER}\n\nHost a\n    User x\n\nHost *\n    User fremd\n`,
+      Match: `${HOST_FILE_HEADER}\n\nHost a\n\nMatch user root\n    Port 2200\n`,
+      'Option vor dem ersten Host': `${HOST_FILE_HEADER}\nServerAliveInterval 30\n\nHost a\n`,
+      'Host mit Negation': `${HOST_FILE_HEADER}\n\nHost a !b\n`,
+      Include: `${HOST_FILE_HEADER}\n\nHost a\nInclude ~/.ssh/weitere\n`,
+      'Alias in zwei Blöcken': `${HOST_FILE_HEADER}\n\nHost a\n    User x\n\nHost A\n    Port 2\n`,
+      'Alias mit Leerzeichen': `${HOST_FILE_HEADER}\n\nHost "a b"\n`
+    };
+    for (const [name, managed] of Object.entries(cases)) {
+      it(name, async () => {
+        const t = setup({ config: INCLUDE, managed });
+        try {
+          const reject = (p) => assert.rejects(p, (err) =>
+            err.code === 'CONFIG_UNSUPPORTED' &&
+            err.message === '~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). Bitte nach ~/.ssh/config verschieben.');
+          await reject(t.hostFile.upsert({ alias: 'neu', options: [] }));
+          await reject(t.hostFile.remove('a'));
+          assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
+          assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+        } finally {
+          t.cleanup();
+        }
+      });
+    }
+
+    it('erlaubt Host a b mit einfachen Aliasen, Kommentare und Leerzeilen', async () => {
+      const managed = `${HOST_FILE_HEADER}\n# eigener Kommentar\n\nHost a b\n    User u\n    Port 2222\n`;
+      const t = setup({ config: INCLUDE, managed });
+      try {
+        await t.hostFile.upsert({ alias: 'neu', options: [opt('HostName', '1.2.3.4')] });
+        assert.equal(fs.readFileSync(t.managedPath, 'utf8'),
+          `${HOST_FILE_HEADER}\n\nHost a\n    User u\n    Port 2222\n\nHost b\n    User u\n    Port 2222\n` +
+          '\nHost neu\n    HostName 1.2.3.4\n');
+      } finally {
+        t.cleanup();
+      }
+    });
+  });
+
   it('entfernt einen Host mit Sicherung', async () => {
     const managed = `${HOST_FILE_HEADER}\n\nHost a\n    HostName 1.1.1.1\n\nHost b\n`;
     const t = setup({ config: INCLUDE, managed });
