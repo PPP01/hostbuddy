@@ -75,8 +75,8 @@ describe('createHostFile', () => {
     }
   });
 
-  it('lässt eine config mit passendem Include unverändert', async () => {
-    const cfg = 'Host vorher\n    User x\n\nInclude ~/.ssh/hostdock.config\n';
+  it('lässt eine config mit passendem Include vor dem ersten Host unverändert', async () => {
+    const cfg = '# Kopf\nServerAliveInterval 30\n  Include ~/.ssh/andere ~/.ssh/hostdock.config\n\nHost vorher\n    User x\n';
     const t = setup({ config: cfg });
     try {
       await t.hostFile.upsert({ alias: 'a', options: [opt('HostName', '1.2.3.4')] });
@@ -86,6 +86,26 @@ describe('createHostFile', () => {
       t.cleanup();
     }
   });
+
+  // R8: Nur ein Include auf oberster Ebene vor dem ersten Host/Match lädt ssh für alle Hosts.
+  for (const [name, cfg] of [
+    ['nach Host *', 'Host *\n    User fremd\n\nInclude ~/.ssh/hostdock.config\n'],
+    ['eingerückt in Host foo', 'Host foo\n    HostName 1.1.1.1\n    Include ~/.ssh/hostdock.config\n'],
+    ['nach Match', 'Match user root\nInclude ~/.ssh/hostdock.config\n']
+  ]) {
+    it(`ergänzt das Include oben, wenn es nur ${name} steht`, async () => {
+      const t = setup({ config: cfg });
+      try {
+        await t.hostFile.upsert({ alias: 'a', options: [] });
+        assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n${cfg}`);
+        const baks = backupsOf(t.sshDir, 'config');
+        assert.equal(baks.length, 1);
+        assert.equal(fs.readFileSync(path.join(t.sshDir, baks[0]), 'utf8'), cfg);
+      } finally {
+        t.cleanup();
+      }
+    });
+  }
 
   it('erkennt das Include auch als absoluten Pfad', async () => {
     const { home, cleanup } = makeTempHome();
@@ -294,7 +314,10 @@ describe('createHostFile', () => {
       'Host mit Negation': `${HOST_FILE_HEADER}\n\nHost a !b\n`,
       Include: `${HOST_FILE_HEADER}\n\nHost a\nInclude ~/.ssh/weitere\n`,
       'Alias in zwei Blöcken': `${HOST_FILE_HEADER}\n\nHost a\n    User x\n\nHost A\n    Port 2\n`,
-      'Alias mit Leerzeichen': `${HOST_FILE_HEADER}\n\nHost "a b"\n`
+      'Alias mit Leerzeichen': `${HOST_FILE_HEADER}\n\nHost "a b"\n`,
+      'Kommentar in der Host-Zeile': `${HOST_FILE_HEADER}\n\nHost a # Kommentar\n    User x\n`,
+      'Kommentar ohne Leerzeichen in der Host-Zeile': `${HOST_FILE_HEADER}\n\nHost a #Kommentar\n`,
+      'Kommentar hinter einer Option': `${HOST_FILE_HEADER}\n\nHost a\n    User git # Kommentar\n`
     };
     for (const [name, managed] of Object.entries(cases)) {
       it(name, async () => {

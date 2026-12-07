@@ -110,6 +110,7 @@ export function renderHostFile(hosts, { groups = [], hostGroup = {} } = {}) {
 }
 
 const INCLUDE_RE = /^\s*include(?:\s*=\s*|\s+)(.*)$/i;
+const HOST_OR_MATCH_RE = /^\s*(?:host|match)(?:\s*=|\s)/i;
 
 // Gemeinsame Warteschlange aller Schreibaufträge an der SSH-Konfiguration.
 let writeQueue = Promise.resolve();
@@ -159,7 +160,8 @@ const UNSUPPORTED_MESSAGE =
 /**
  * Wirft CONFIG_UNSUPPORTED, wenn das Neuschreiben Werte aus content verlieren oder umdeuten würde:
  * Direktiven vor dem ersten Host, Host-Zeilen mit Mustern, Negation, »-«-Präfix oder Leerzeichen
- * im Alias, ein Alias in zwei Blöcken, Match, Include oder unlesbare Zeilen. Kommentare und
+ * im Alias, ein Alias in zwei Blöcken, Match, Include, unlesbare Zeilen sowie »#« hinter einer
+ * Direktive (ssh liest es als Kommentar, der Parser als Teil des Werts). Kommentarzeilen und
  * Leerzeilen sind erlaubt.
  */
 function assertSupported(content) {
@@ -171,7 +173,7 @@ function assertSupported(content) {
     const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(line);
     const key = kv?.[1].toLowerCase();
     let ok;
-    if (!kv || key === 'match' || key === 'include') {
+    if (!kv || line.includes('#') || key === 'match' || key === 'include') {
       ok = false;
     } else if (key === 'host') {
       const aliases = splitTokens(kv[2]);
@@ -216,10 +218,16 @@ export function createHostFile({
     fs.mkdirSync(path.dirname(managedPath), { recursive: true, mode: 0o700 });
 
     const config = readTarget(configPath);
-    const included = config.content.split(/\r?\n/).some((line) => {
+    // Wirksam für alle Hosts ist nur ein Include auf oberster Ebene vor dem ersten Host/Match.
+    let included = false;
+    for (const line of config.content.split(/\r?\n/)) {
+      if (HOST_OR_MATCH_RE.test(line)) break;
       const m = INCLUDE_RE.exec(line);
-      return m !== null && splitTokens(m[1]).some((p) => expandPattern(p, home) === wanted);
-    });
+      if (m !== null && splitTokens(m[1]).some((p) => expandPattern(p, home) === wanted)) {
+        included = true;
+        break;
+      }
+    }
     if (!included) {
       const line = `Include ${includeTarget(managedPath, home)}\n`;
       await replaceFile(configPath, config, config.content ? `${line}\n${config.content}` : line, { now });
