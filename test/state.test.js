@@ -57,7 +57,8 @@ import {
   setMountBase,
   setMountBaseMigration,
   targetsView,
-  DEFAULT_MOUNT_BASE
+  DEFAULT_MOUNT_BASE,
+  renameSshAlias
 } from '../server/state.js';
 
 describe('normalizeRemotePath', () => {
@@ -1555,4 +1556,63 @@ describe('Basisverzeichnis (#8)', () => {
     assert.deepEqual(targetsView(s, '/home/u').map((t) => t.invalid), [true, true]);
     assert.deepEqual(targetsView(setMountBase(s, '~/mnt'), '/home/u').map((t) => t.invalid), [undefined, undefined]);
   });
+});
+
+describe('renameSshAlias', () => {
+  function build() {
+    let s = createGroup(emptyState(), 'G');
+    s = createGroup(s, 'H');
+    s = setHostGroup(s, 'alt', 'G');
+    s = addSmbServer(s, { host: 'alt', group: 'H' });
+    s = applyLayout(s, [{ name: 'G', hosts: ['alt', 'x'] }, { name: 'H', hosts: [smbKey('alt')] }], ['alt', 'x', smbKey('alt')]);
+    s = setFavoriteLevel(s, { kind: 'ssh', alias: 'alt' }, 1);
+    s = setFavoriteLevel(s, { kind: 'ssh', alias: 'alt', path: '/srv' }, 2);
+    s = setFavoriteLevel(s, { kind: 'smb', host: 'alt' }, 1);
+    s = setPersistent(s, { kind: 'ssh', alias: 'alt' }, true);
+    s = recordRecent(s, { kind: 'ssh', alias: 'alt', path: '/srv' }, '2026-12-01T10:00:00.000Z');
+    s = recordRecent(s, { kind: 'smb', host: 'alt', share: 'F' }, '2026-12-01T11:00:00.000Z');
+    s = setTarget(s, { kind: 'ssh', alias: 'alt', path: '/srv' }, '~/mnt/srv', { shared: true });
+    s = setPasswordFlag(s, passwordKey('ssh', 'alt'), true);
+    s = setPasswordFlag(s, passwordKey('smb', 'alt'), true);
+    return s;
+  }
+
+  it('benennt den Alias überall um und lässt SMB-Einträge unberührt', () => {
+    const before = build();
+    const s = renameSshAlias(before, 'ALT', 'neu');
+    assert.equal(findKey(s.hostGroup, 'alt'), undefined);
+    assert.equal(s.hostGroup.neu, 'G');
+    assert.equal(s.hostGroup[smbKey('alt')], 'H');
+    assert.deepEqual(s.order.G, ['neu', 'x']);
+    assert.deepEqual(s.order.H, [smbKey('alt')]);
+    assert.deepEqual(s.groups, before.groups);
+    assert.deepEqual(s.favorites.map((f) => [f.kind, f.alias ?? f.host, f.path, f.level]), [
+      ['ssh', 'neu', undefined, 1],
+      ['ssh', 'neu', '/srv', 2],
+      ['smb', 'alt', undefined, 1]
+    ]);
+    assert.deepEqual(s.persistent, [{ kind: 'ssh', alias: 'neu' }]);
+    assert.deepEqual(s.recent.map((r) => [r.kind, r.alias ?? r.host, r.path ?? r.share, r.at]), [
+      ['smb', 'alt', 'F', '2026-12-01T11:00:00.000Z'],
+      ['ssh', 'neu', '/srv', '2026-12-01T10:00:00.000Z']
+    ]);
+    assert.deepEqual(s.targets, [{ kind: 'ssh', alias: 'neu', path: '/srv', target: '~/mnt/srv', shared: true }]);
+    assert.equal(hasPasswordFlag(s, passwordKey('ssh', 'neu')), true);
+    assert.equal(hasPasswordFlag(s, passwordKey('ssh', 'alt')), false);
+    assert.equal(hasPasswordFlag(s, passwordKey('smb', 'alt')), true);
+    assert.deepEqual(s.smb, before.smb);
+  });
+
+  it('erlaubt den gleichen Alias in anderer Schreibweise', () => {
+    const s = renameSshAlias(build(), 'alt', 'ALT');
+    assert.equal(s.hostGroup.ALT, 'G');
+    assert.equal(Object.keys(s.hostGroup).filter((k) => k.toLowerCase() === 'alt').length, 1);
+    assert.deepEqual(s.order.G, ['ALT', 'x']);
+    assert.equal(s.persistent[0].alias, 'ALT');
+    assert.equal(hasPasswordFlag(s, 'alt'), true);
+  });
+
+  function findKey(obj, k) {
+    return Object.keys(obj).find((x) => x === k);
+  }
 });

@@ -883,6 +883,40 @@ export function removeSmbServer(state, host) {
   };
 }
 
+/**
+ * Schreibt alles um, was der Zustand unter einem Schlüssel gemerkt hat: Einträge in allen Listen (`isOld` erkennt sie,
+ * `renamed` liefert die neue Fassung mit allen Zusatzfeldern), Gruppenzuordnung, Reihenfolge und Passwort-Merkzeichen
+ * (`oldKey` und `newKey` ohne Beachtung der Schreibweise). Gibt einen neuen Zustand zurück.
+ */
+function rekey(state, { isOld, renamed, oldKey, newKey }) {
+  const carried = carry(state);
+  const out = { ...state, groups: [...state.groups], ...carried };
+  for (const list of ENTRY_LISTS) out[list] = carried[list].map((e) => (isOld(e) ? renamed(e) : e));
+  const oldLower = oldKey.toLowerCase();
+  const hostGroup = {};
+  for (const [k, v] of Object.entries(state.hostGroup)) {
+    if (k.toLowerCase() === oldLower) hostGroup[newKey] = v;
+    else hostGroup[k] = v;
+  }
+  const order = {};
+  for (const [group, list] of Object.entries(normalizeOrder(state.order))) {
+    order[group] = list.map((k) => (k.toLowerCase() === oldLower ? newKey : k));
+  }
+  const passwords = normalizePasswords(normalizePasswords(state.passwords).map((k) => (k === oldLower ? newKey : k)));
+  return { ...out, hostGroup, order, passwords };
+}
+
+/** Benennt einen SSH-Alias im Zustand um (Schreibweise egal); SMB-Einträge und `smb:`-Schlüssel bleiben unberührt. */
+export function renameSshAlias(state, oldAlias, newAlias) {
+  const oldLower = oldAlias.toLowerCase();
+  return rekey(state, {
+    isOld: (e) => e.kind === 'ssh' && e.alias.toLowerCase() === oldLower,
+    renamed: (e) => ({ ...e, alias: newAlias }),
+    oldKey: passwordKey('ssh', oldAlias),
+    newKey: newAlias
+  });
+}
+
 /** Markiert einen Eintrag als dauerhaft (beim Login automatisch eingehängt) oder hebt das auf; neu ans Ende, Gleichheit nach entryKey. */
 export function setPersistent(state, entry, persistent) {
   const normalized = normalizeEntry(entry);
