@@ -244,7 +244,7 @@ describe('createHostFile', () => {
     try {
       await assert.rejects(
         () => t.hostFile.upsert({ alias: 'ovr', options: [opt('HostName', '1.2.3.4'), opt('User', 'patric')] }),
-        (err) => err.code === 'CONFIG_OVERRIDDEN'
+        (err) => err.code === 'CONFIG_OVERRIDDEN' && err.message === 'ssh ermittelt für den Host andere Werte als eingegeben.'
       );
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
       assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
@@ -325,7 +325,7 @@ describe('createHostFile', () => {
         try {
           const reject = (p) => assert.rejects(p, (err) =>
             err.code === 'CONFIG_UNSUPPORTED' &&
-            err.message === '~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). Bitte nach ~/.ssh/config verschieben.');
+            err.message.startsWith('~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). Bitte nach ~/.ssh/config verschieben.'));
           await reject(t.hostFile.upsert({ alias: 'neu', options: [] }));
           await reject(t.hostFile.remove('a'));
           assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
@@ -606,6 +606,35 @@ describe('Fremde Hosts übernehmen und entfernen', () => {
       fs.writeFileSync(t.configPath, FOREIGN.replace('# Arbeit\n', '# Arbeit\n# neu\n'));
       await t.hostFile.removeForeign(host);
       assert.equal(fs.readFileSync(t.configPath, 'utf8'), `${INCLUDE}\n# Arbeit\n# neu\nHost vorher\n    HostName 10.0.0.1\n\n# ── Git ──\n\n${NACHHER}`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('nennt in CONFIG_UNSUPPORTED die erste betroffene Zeile', async () => {
+    const managed = `${HOST_FILE_HEADER}\n\nHost a\n    User x # alt\n`;
+    const t = setup({ config: INCLUDE, managed });
+    try {
+      await assert.rejects(t.hostFile.upsert({ alias: 'neu', options: [] }), (err) => {
+        assert.equal(err.code, 'CONFIG_UNSUPPORTED');
+        assert.match(err.message, /Zeile 4: »User x # alt«/);
+        return true;
+      });
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('kürzt die genannte Zeile und entfernt Steuerzeichen', async () => {
+    const managed = `${HOST_FILE_HEADER}\n\nHost a\n    User x\u0007${'y'.repeat(100)} # alt\n`;
+    const t = setup({ config: INCLUDE, managed });
+    try {
+      await assert.rejects(t.hostFile.upsert({ alias: 'neu', options: [] }), (err) => {
+        assert.doesNotMatch(err.message, /[\x00-\x08]/);
+        assert.match(err.message, /Zeile 4: »User x y{50,}…«/);
+        assert.ok(err.message.length < 300);
+        return true;
+      });
     } finally {
       t.cleanup();
     }

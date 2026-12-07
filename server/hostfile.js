@@ -94,7 +94,7 @@ export function renderHostFile(hosts, { groups = [], hostGroup = {} } = {}) {
   const ungrouped = [];
   for (const host of hosts) {
     const group = lowerHostGroup.get(host.alias.toLowerCase());
-    if (group !== undefined && known.has(group)) byGroup.get(group).push(host);
+    if (group !== undefined && known.has(group) && !CONTROL_RE.test(group)) byGroup.get(group).push(host);
     else ungrouped.push(host);
   }
 
@@ -157,6 +157,12 @@ const UNSUPPORTED_MESSAGE =
   '~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). ' +
   'Bitte nach ~/.ssh/config verschieben.';
 
+// Zeile für Meldungen: ohne Steuerzeichen, auf etwa 60 Zeichen gekürzt.
+function shortLine(line) {
+  const clean = line.replace(new RegExp(CONTROL_RE.source, 'g'), ' ');
+  return `»${clean.length > 60 ? `${clean.slice(0, 60)}…` : clean}«`;
+}
+
 /**
  * Wirft CONFIG_UNSUPPORTED, wenn das Neuschreiben Werte aus content verlieren oder umdeuten würde:
  * Direktiven vor dem ersten Host, Host-Zeilen mit Mustern, Negation, »-«-Präfix oder Leerzeichen
@@ -167,7 +173,8 @@ const UNSUPPORTED_MESSAGE =
 function assertSupported(content) {
   const seen = new Set();
   let inBlock = false;
-  for (const raw of content.split(/\r?\n/)) {
+  const rawLines = content.split(/\r?\n/);
+  for (const [index, raw] of rawLines.entries()) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(line);
@@ -187,7 +194,7 @@ function assertSupported(content) {
     } else {
       ok = inBlock;
     }
-    if (!ok) throw makeCodedError('CONFIG_UNSUPPORTED', UNSUPPORTED_MESSAGE);
+    if (!ok) throw makeCodedError('CONFIG_UNSUPPORTED', `${UNSUPPORTED_MESSAGE} Erste betroffene Zeile ${index + 1}: ${shortLine(line)}`);
   }
 }
 

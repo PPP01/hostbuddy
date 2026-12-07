@@ -340,6 +340,6 @@ export async function verifyHost(tempPath, alias, options, { run = defaultRun, h
     (identityFile !== undefined && literal(identityFile) &&
       path.basename(eff.identityfile[0] ?? '') !== path.basename(identityFile));
   if (mismatch) {
-    throw makeConfigError('CONFIG_OVERRIDDEN', 'Vorstehende SSH-Regeln überschreiben den Host.');
+    throw makeConfigError('CONFIG_OVERRIDDEN', 'ssh ermittelt für den Host andere Werte als eingegeben.');
   }
 }

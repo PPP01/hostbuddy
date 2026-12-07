@@ -42,6 +42,14 @@ describe('renderHostFile', () => {
       '\n# ── Eins ──\n\nHost a\n');
   });
 
+  it('behandelt einen Gruppennamen mit Steuerzeichen wie »ohne Gruppe«', () => {
+    const out = renderHostFile(
+      [{ alias: 'a', options: [] }],
+      { groups: ['Bö\nse'], hostGroup: { a: 'Bö\nse' } }
+    );
+    assert.equal(out, HEADER + '\nHost a\n');
+  });
+
   it('verändert die Eingaben nicht', () => {
     const options = [{ key: 'User', value: 'u' }];
     const hosts = [{ alias: 'a', options }];
