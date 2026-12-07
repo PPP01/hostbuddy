@@ -54,6 +54,7 @@ export function parseSshConfig(configPath, opts = {}) {
   const home = opts.home ?? os.homedir();
   const hosts = [];
   const groupHints = {};
+  const managedResolved = opts.managedPath ? path.resolve(opts.managedPath) : null;
   const seenAliases = new Set();
   let complete = true;
 
@@ -75,11 +76,13 @@ export function parseSshConfig(configPath, opts = {}) {
     }
 
     let currentHosts = [];
+    let currentBlock = null;
+    let currentOptions = null;
     let lastGroupHint = null;
 
     const lines = content.split(/\r?\n/);
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index].trim();
       if (!line) continue;
 
       if (line.startsWith('#')) {
@@ -93,7 +96,8 @@ export function parseSshConfig(configPath, opts = {}) {
       const kv = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/.exec(line);
       if (!kv) continue;
 
-      const key = kv[1].toLowerCase();
+      const rawKey = kv[1];
+      const key = rawKey.toLowerCase();
       const val = kv[2].trim();
 
       if (key === 'include') {
@@ -130,13 +134,28 @@ export function parseSshConfig(configPath, opts = {}) {
         }
       } else if (key === 'host') {
         currentHosts = [];
+        currentBlock = null;
+        currentOptions = null;
         const aliases = splitTokens(val);
+        const sharedBlock = aliases.length > 1;
+        const managed = managedResolved !== null && path.resolve(filePath) === managedResolved;
         for (const alias of aliases) {
           if (/[*?!]/.test(alias) || alias.startsWith('-')) continue;
           const lower = alias.toLowerCase();
           if (seenAliases.has(lower)) continue;
           seenAliases.add(lower);
-          const entry = { alias, sourceFile: filePath };
+          if (!currentBlock) {
+            currentBlock = { file: filePath, start: index, end: index + 1 };
+            currentOptions = [];
+          }
+          const entry = {
+            alias,
+            sourceFile: filePath,
+            options: currentOptions,
+            block: currentBlock,
+            sharedBlock,
+            managed
+          };
           hosts.push(entry);
           currentHosts.push(entry);
           if (lastGroupHint) {
@@ -145,7 +164,11 @@ export function parseSshConfig(configPath, opts = {}) {
         }
       } else if (key === 'match') {
         currentHosts = [];
+        currentBlock = null;
+        currentOptions = null;
       } else if (currentHosts.length > 0) {
+        currentOptions.push({ key: rawKey, value: val });
+        currentBlock.end = index + 1;
         if (key === 'hostname') {
           for (const h of currentHosts) {
             if (h.hostName === undefined) h.hostName = val;
@@ -192,7 +215,7 @@ export function listKeys(sshDir) {
     .sort();
 }
 
-function isValidToken(val) {
+export function isValidToken(val) {
   return typeof val === 'string' && val.length > 0 && !FORBIDDEN_VALUE_RE.test(val) && !val.startsWith('-');
 }
 

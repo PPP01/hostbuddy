@@ -187,6 +187,79 @@ describe('parseSshConfig', () => {
       cleanup();
     }
   });
+
+  it('liefert alle Optionen, Block, sharedBlock und managed', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const configPath = write(home, '.ssh/config', [
+        'Host a',
+        '    HostName 10.0.0.1',
+        '    ProxyCommand ssh -W %h:%p "bastion host"',
+        '    LocalForward=8080 localhost:80',
+        '',
+        '# ── G ──',
+        'Host b c',
+        '    User git'
+      ].join('\n'));
+      const { hosts } = parseSshConfig(configPath, { home });
+      assert.deepEqual(hosts[0].options, [
+        { key: 'HostName', value: '10.0.0.1' },
+        { key: 'ProxyCommand', value: 'ssh -W %h:%p "bastion host"' },
+        { key: 'LocalForward', value: '8080 localhost:80' }
+      ]);
+      assert.deepEqual(hosts[0].block, { file: configPath, start: 0, end: 4 });
+      assert.equal(hosts[0].sharedBlock, false);
+      assert.equal(hosts[0].managed, false);
+      assert.equal(hosts[1].sharedBlock, true);
+      assert.deepEqual(hosts[1].options, [{ key: 'User', value: 'git' }]);
+      assert.equal(hosts[2].alias, 'c');
+      assert.deepEqual(hosts[2].block, hosts[1].block);
+      assert.deepEqual(hosts[2].block, { file: configPath, start: 6, end: 8 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('kennzeichnet Hosts der verwalteten Datei mit managed', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const managed = write(home, '.ssh/hostdock.config', 'Host m\n    HostName 1.1.1.1\n');
+      const cfg = write(home, '.ssh/config', 'Include ~/.ssh/hostdock.config\nHost x\n    HostName 2.2.2.2\n');
+      const { hosts } = parseSshConfig(cfg, { home, managedPath: managed });
+      assert.equal(hosts.find((h) => h.alias === 'm').managed, true);
+      assert.equal(hosts.find((h) => h.alias === 'x').managed, false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('zählt Include im Block nicht als Option, Match beendet den Block, Wildcard macht den Block geteilt', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      write(home, '.ssh/extra.config', 'Host e\n    User e\n');
+      const cfg = write(home, '.ssh/config', [
+        'Host a *.x',
+        '    HostName 1.1.1.1',
+        '    Include ~/.ssh/extra.config',
+        '    Port 22',
+        'Match host q',
+        '    User nope',
+        'Host a',
+        '    User dup'
+      ].join('\n'));
+      const { hosts } = parseSshConfig(cfg, { home });
+      const a = hosts.find((h) => h.alias === 'a');
+      assert.deepEqual(a.options, [
+        { key: 'HostName', value: '1.1.1.1' },
+        { key: 'Port', value: '22' }
+      ]);
+      assert.equal(a.sharedBlock, true);
+      assert.deepEqual(a.block, { file: cfg, start: 0, end: 4 });
+      assert.equal(hosts.filter((h) => h.alias === 'a').length, 1);
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe('listKeys', () => {
