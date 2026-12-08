@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
-import { makeCodedError, redactSecret } from './errors.js';
+import { makeCodedError, makePermanentError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
 import { runFailure } from './runFailure.js';
 import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
@@ -402,7 +402,7 @@ export function createSmb(deps = {}) {
         // Eigenes Ziel: dort darf nur der eigene Link liegen, sonst wäre die Freigabe eingehängt, aber nirgends verlinkt.
         const linkPath = linkTargets().get(entryKey(host, share));
         if (linkPath && pathTaken(linkPath, fs) && ownLinkTarget(linkPath, `${mountRoot}/`, fs) === null) {
-          throw makeCodedError('MOUNT_FAILED', `Ziel ist belegt: ${linkPath}`);
+          throw makePermanentError(`Ziel ist belegt: ${linkPath}`);
         }
         if (!(await probe(host))) throw unreachableError(host);
       },

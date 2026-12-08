@@ -170,6 +170,16 @@ describe('Gruppenoperationen', () => {
 });
 
 describe('buildView', () => {
+  it('R4: bei doppeltem Ganz-Host-Mount gilt der erste wie in findMount', () => {
+    const hosts = [{ alias: 'web', sourceFile: 'c' }];
+    const state = { seeded: true, groups: [], hostGroup: {}, favorites: [] };
+    const mounted = [
+      { alias: 'web', remotePath: '/', mountpoint: '/home/u/mnt/web', partial: false },
+      { alias: 'web', remotePath: '/', mountpoint: '/home/u/p/web', partial: false }
+    ];
+    assert.equal(buildView(hosts, state, mounted).groups[0].hosts[0].mountpoint, '/home/u/mnt/web');
+  });
+
   it('baut Gruppenreihenfolge, Fallbacks und case-insensitive Mount-Zuordnung', () => {
     const hosts = [
       { alias: 'zeta', sourceFile: 'c' },

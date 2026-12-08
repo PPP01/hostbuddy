@@ -1252,6 +1252,19 @@ describe('SMB-Routen', () => {
     });
   });
 
+  it('R2: POST /api/smb/servers/delete lehnt ab, solange eine Freigabe des Servers eingehängt ist', async () => {
+    const smb = { list: () => [{ host: 'NAS', share: 'daten', mountpoint: '/r/nas/daten' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/servers/delete', { host: 'nas' });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Erst aushängen.', code: 'MOUNTED' });
+      assert.equal(h.getState().smb.length, 1);
+      assert.equal(h.secretCalls.filter((c) => c.fn === 'remove').length, 0);
+      // Ein unbekannter Server bleibt ein 404.
+      assert.equal((await post('/api/smb/servers/delete', { host: 'fremd' })).status, 404);
+    });
+  });
+
   it('POST /api/smb/servers/update ändert Host, Benutzer und Gruppe in einem Schritt', async () => {
     const initialState = SMB_STATE({ passwords: ['smb:nas'], favorites: [{ kind: 'smb', host: 'nas', share: 'daten', level: 1 }] });
     await withHarness({ initialState, secretStore: new Map([['smb:nas', 'geheim']]) }, async ({ h, post }) => {
@@ -2987,6 +3000,26 @@ describe('Eigene Mount-Ziele (#9)', () => {
       assert.equal(res.status, 400);
       res = await post('/api/targets', { entry: folder, target: '~/y' });
       assert.equal(res.status, 400);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('R1: lehnt verschachtelte Ziele mit 400 INVALID ab, das eigene bisherige Ziel zählt nicht', async () => {
+    const { h, post } = await setup();
+    try {
+      const other = { kind: 'ssh', alias: 'docker1' };
+      assert.equal((await post('/api/targets', { entry: folder, target: '~/p/ha', shared: false })).status, 200);
+      for (const target of ['~/p/ha/sub', '~/p', '~/p/ha/a/b']) {
+        const res = await post('/api/targets', { entry: other, target, shared: false });
+        assert.equal(res.status, 400, target);
+        assert.deepEqual(await res.json(), { error: 'Ziel überschneidet sich mit dem Ziel von docker1: /opt/app.', code: 'INVALID' });
+      }
+      assert.equal((await post('/api/targets', { entry: other, target: '~/p/hb', shared: false })).status, 200);
+      assert.equal((await post('/api/targets', { entry: other, target: '~/p/hax', shared: false })).status, 200);
+      // Das eigene bisherige Ziel desselben Eintrags zählt nicht.
+      assert.equal((await post('/api/targets', { entry: folder, target: '~/p/ha/sub', shared: false })).status, 200);
+      assert.deepEqual(h.getState().targets.map((t) => t.target).sort(), ['~/p/ha/sub', '~/p/hax']);
     } finally {
       await h.stop();
     }

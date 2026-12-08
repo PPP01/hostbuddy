@@ -34,6 +34,7 @@ import {
   editSmbServer,
   updateSmbServer,
   removeSmbServer,
+  findSmbServer,
   setPersistent,
   recordRecent,
   removeRecent,
@@ -1192,6 +1193,13 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {
+      // Eine eingehängte Freigabe des Servers sperrt das Entfernen (sonst bliebe ihr Link am Ziel liegen); ein
+      // unbekannter Server bleibt ein 404 aus removeSmbServer.
+      const known = typeof body.host === 'string' ? findSmbServer(stateStore.load().smb ?? [], body.host) : undefined;
+      if (known && smb.list().some((m) => m.host.toLowerCase() === known.host.toLowerCase())) {
+        sendJson(res, 409, { error: 'Erst aushängen.', code: 'MOUNTED' });
+        return;
+      }
       // Erst entfernen, dann aufräumen: ein unbekannter Server lässt Schlüsselbund und Cache unberührt.
       await mutateStateLocal(res, (s) => removeSmbServer(s, body.host), async () => {
         // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)

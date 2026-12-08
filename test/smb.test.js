@@ -1147,12 +1147,12 @@ describe('syncLinks mit eigenen Zielen', () => {
 });
 
 describe('createSmb mit eigenen Zielen', () => {
-  function setupTargets(targets) {
+  function setupTargets(targets, mountRoot = MOUNT_ROOT) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'smb-target-'));
     const state = { calls: [], procText: '' };
     const smb = createSmb({
       base: path.join(root, 'mnt'),
-      mountRoot: MOUNT_ROOT,
+      mountRoot,
       readProcMounts: () => state.procText,
       probe: async () => true,
       helper: HELPER,
@@ -1186,6 +1186,27 @@ describe('createSmb mit eigenen Zielen', () => {
         message: `Ziel ist belegt: ${path.join(root, 'belegt')}`
       });
       assert.equal(state.calls.length, 0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('R7: ein abschließendes »/« im mountRoot lässt den eigenen Link nicht als belegt gelten', async () => {
+    const { root, smb, state, cleanup } = setupTargets((r) => ({ 'nas/filme': path.join(r, 'f') }), `${MOUNT_ROOT}/`);
+    try {
+      fs.symlinkSync('/r/nas/Filme', path.join(root, 'f'));
+      await smb.mount({ host: 'nas', share: 'Filme' });
+      assert.equal(state.calls.length, 1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('R5: »Ziel ist belegt« ist ein dauerhafter Fehler', async () => {
+    const { root, smb, cleanup } = setupTargets((r) => ({ 'nas/filme': path.join(r, 'belegt') }));
+    try {
+      fs.mkdirSync(path.join(root, 'belegt'));
+      await assert.rejects(smb.mount({ host: 'nas', share: 'Filme' }), (e) => e.permanent === true);
     } finally {
       cleanup();
     }

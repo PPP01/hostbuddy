@@ -19,6 +19,7 @@ const MEMORY_FILE = 'automount.json';
 /** Ordnet einen Fehler als dauerhaft (nicht erneut versuchen) oder vorübergehend ein. */
 export function classifyError(err) {
   const code = err?.code;
+  if (err?.permanent === true) return 'permanent';
   if (PERMANENT_CODES.has(code)) return 'permanent';
   if (code === 'AUTH_REQUIRED' && !err.keyringCode) return 'permanent';
   if (err?.keyringCode === 'NO_KEYRING') return 'permanent';
