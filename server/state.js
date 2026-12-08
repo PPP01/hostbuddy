@@ -355,6 +355,11 @@ export function isConfigOnly(state, alias) {
   return normalizeConfigOnly(state?.configOnly).includes(alias.toLowerCase());
 }
 
+/** Anzahl der Login-Einträge, die der Automount-Dienst wirklich einhängt (ohne Nur-Konfiguration-Hosts, #18). */
+export function activePersistentCount(state) {
+  return (state?.persistent ?? []).filter((e) => !(e.kind === 'ssh' && isConfigOnly(state, e.alias))).length;
+}
+
 /** Kennzeichnet einen SSH-Alias als »Nur Konfiguration« oder hebt es auf; trägt ihn immer in presetChecked ein. */
 export function setConfigOnly(state, alias, flag) {
   const lower = alias.toLowerCase();

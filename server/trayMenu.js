@@ -49,7 +49,9 @@ function makeRow(section, host, path, codeOpen, { mountedSection = false } = {})
  * Baut das Menümodell aus der Ansicht (`buildView(...).groups`), den Zustandslisten und der SMB-Ansicht
  * (`buildSmbView(...).servers`).
  */
-export function buildTrayMenu({ groups, favorites, persistent, smbServers, codeOpen, tray }) {
+export function buildTrayMenu({ groups: allGroups, favorites, persistent, smbServers, codeOpen, tray }) {
+  // Nur-Konfiguration-Hosts (#18) gehören in keinen Abschnitt (defensiv; buildView liefert sie schon getrennt).
+  const groups = allGroups.map((g) => ({ ...g, hosts: g.hosts.filter((h) => h.configOnly !== true) }));
   // Ausgeblendete Abschnitte liefern eine leere Liste; die Erweiterung lässt leere Abschnitte weg.
   const hidden = (id) => (tray ?? []).some((e) => e?.kind === 'section' && e.id === id && e.visible === false);
   const smbData = withFavorites((smbServers ?? []).map((s) => ({ ...s, shares: s.shares ?? [] })), favorites, persistent);

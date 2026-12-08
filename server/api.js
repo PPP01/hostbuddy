@@ -23,6 +23,7 @@ import {
   isRemoteEnabled,
   setConfigOnly,
   isConfigOnly,
+  activePersistentCount,
   presetConfigOnly,
   setFavoriteLevel,
   setFavoritesOrder,
@@ -1085,7 +1086,7 @@ export function createApp(deps) {
       if (body.persistent && entry.kind === KIND.SSH && rejectConfigOnly(res, entry.alias)) return;
       // Nach dem Speichern den Dienst abgleichen; dessen Hinweis (falls vorhanden) geht an die Oberfläche.
       const finish = async (next) => {
-        const sync = await automountService.sync((next.persistent ?? []).length);
+        const sync = await automountService.sync(activePersistentCount(next));
         return sync?.note ? { note: sync.note } : {};
       };
       await mutateEntry(res, entry, (s, resolved) => setPersistent(s, resolved, body.persistent), finish);

@@ -147,6 +147,22 @@ describe('runAutomount', () => {
     assert.equal(env.notifications.length, 0);
   });
 
+  it('überspringt Hosts mit »Nur Konfiguration« still (#18)', async () => {
+    const env = makeEnv({
+      state: {
+        persistent: [{ kind: 'ssh', alias: 'alpha' }, { kind: 'ssh', alias: 'alpha', path: '/opt' }, { kind: 'ssh', alias: 'passwort' }],
+        configOnly: ['alpha'],
+        passwords: [],
+        smb: []
+      }
+    });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(res.results.map((r) => [r.key, r.status]), [['ssh:passwort', 'mounted']]);
+    assert.deepEqual(env.mountCalls, [{ alias: 'passwort', opts: undefined }]);
+    assert.equal(env.notifications.length, 0);
+  });
+
   it('hängt SMB-Freigaben ein und überspringt eingehängte', async () => {
     const env = makeEnv({
       state: {

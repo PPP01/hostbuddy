@@ -60,6 +60,7 @@ import {
   DEFAULT_MOUNT_BASE,
   renameSshAlias,
   isConfigOnly,
+  activePersistentCount,
   setConfigOnly,
   isConfigOnlyCandidate,
   presetConfigOnly,
@@ -1733,6 +1734,15 @@ describe('configOnly: Nur-Konfiguration-Hosts', () => {
     assert.deepEqual(s.presetChecked, ['x']);
     assert.deepEqual(normalizeState({}).configOnly, []);
     assert.deepEqual(normalizeState({}).presetChecked, []);
+  });
+
+  it('activePersistentCount zählt Einträge gekennzeichneter SSH-Hosts nicht mit', () => {
+    const state = normalizeState({
+      persistent: [{ kind: 'ssh', alias: 'A' }, { kind: 'ssh', alias: 'a', path: '/x' }, { kind: 'ssh', alias: 'b' }, { kind: 'smb', host: 'nas', share: 'f' }],
+      configOnly: ['a']
+    });
+    assert.equal(activePersistentCount(state), 2);
+    assert.equal(activePersistentCount({}), 0);
   });
 
   it('setConfigOnly/isConfigOnly setzen, entfernen und tragen presetChecked ein', () => {

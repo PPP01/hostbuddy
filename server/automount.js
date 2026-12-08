@@ -8,7 +8,7 @@ import { MOUNT_KINDS } from './kinds.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { parseSshConfig } from './sshconfig.js';
-import { entryKey, loadState, mountBasePath, resolveMountTarget, smbLinkTargets } from './state.js';
+import { entryKey, isConfigOnly, loadState, mountBasePath, resolveMountTarget, smbLinkTargets } from './state.js';
 import { expandTarget } from './targets.js';
 import { APP_ID, APP_NAME, statePath as appStatePath } from './appId.js';
 
@@ -100,6 +100,8 @@ export async function runAutomount(deps) {
   const context = { state, get hosts() { hosts ??= loadHosts().hosts; return hosts; } };
 
   for (const entry of entries) {
+    // Nur-Konfiguration-Hosts (#18) bleiben im Zustand, werden aber nicht eingehängt – auch nicht als Fehler gemeldet.
+    if (entry.kind === 'ssh' && isConfigOnly(state, entry.alias)) continue;
     const key = entryKey(entry);
     // Nach der Frist sind gemeldete Einträge endgültig erledigt.
     if (deadline && notified.has(key)) continue;

@@ -5,7 +5,7 @@ import { buildSmbHosts, buildSmbView } from '../server/smb.js';
 import { buildTrayMenu } from '../server/trayMenu.js';
 
 // Zwei Gruppen (Docker, Samba), »Ohne Gruppe« mit web1; SMB-Server nas mit Filme (eingehängt) und Musik.
-function fixture({ codeOpen = 'replace', tray, noRemote = [] } = {}) {
+function fixture({ codeOpen = 'replace', tray, noRemote = [], configOnly = [] } = {}) {
   const hosts = [{ alias: 'docker1' }, { alias: 'docker2' }, { alias: 'web1' }];
   const state = normalizeState({
     seeded: true,
@@ -21,7 +21,8 @@ function fixture({ codeOpen = 'replace', tray, noRemote = [] } = {}) {
       { kind: 'ssh', alias: 'weg', level: 1 }
     ],
     settings: { codeOpen },
-    noRemote
+    noRemote,
+    configOnly
   });
   const sshMounted = [
     { alias: 'docker1', mountpoint: '/home/x/mnt/docker1' },
@@ -121,6 +122,20 @@ describe('buildTrayMenu', () => {
     assert.deepEqual(keys(folder), ['terminal', 'mount']);
     assert.deepEqual(keys(menu.groups[0].rows[0]), ['terminal', 'unmount']);
     assert.deepEqual(keys(menu.groups[0].rows[1]), ['terminal', 'remote', 'mount']);
+  });
+
+  it('zeigt Hosts mit »Nur Konfiguration« nirgends (#18)', () => {
+    const menu = fixture({ configOnly: ['docker1'] });
+    const rows = [...menu.mounted, ...menu.pinned, ...menu.groups.flatMap((g) => g.rows)];
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((r) => !r.label.startsWith('docker1')));
+    assert.deepEqual(menu.groups[0].rows.map((r) => r.label), ['docker2']);
+  });
+
+  it('filtert gekennzeichnete Hosts auch aus übergebenen Gruppen (defensiv)', () => {
+    const host = { alias: 'x', kind: 'ssh', configOnly: true, mounted: false, partial: false, mounts: [], favorites: [], pinnedPaths: [], persistentPaths: [] };
+    const menu = buildTrayMenu({ groups: [{ name: 'G', hosts: [host] }], favorites: [], persistent: [], smbServers: [], codeOpen: 'replace' });
+    assert.deepEqual(menu, { mounted: [], pinned: [], groups: [] });
   });
 
   it('vergibt eindeutige Zeilen-IDs je Abschnitt', () => {
