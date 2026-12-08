@@ -34,6 +34,7 @@ import {
   editSmbServer,
   updateSmbServer,
   removeSmbServer,
+  findSmbServer,
   setPersistent,
   recordRecent,
   removeRecent,
@@ -344,6 +345,25 @@ export function createApp(deps) {
     const next = [...others, ...stillPending];
     stateStore.save(setMountBaseMigration(latest, next));
     return { results, pending: next.length > 0 };
+  }
+
+  // Sperre gegen gleichzeitige Umzüge des Basisverzeichnisses (#16). Prüfen und Setzen geschehen ohne `await`
+  // dazwischen; gilt nur im Prozess des Servers.
+  let migrating = false;
+
+  // Führt `fn` unter der Umzugssperre aus; läuft schon ein Umzug, antwortet es mit 409 BUSY. Die Sperre wird auch bei
+  // Fehlern wieder frei.
+  async function withMigrationLock(res, fn) {
+    if (migrating) {
+      sendJson(res, 409, { error: 'Umzug läuft bereits.', code: 'BUSY' });
+      return;
+    }
+    migrating = true;
+    try {
+      await fn();
+    } finally {
+      migrating = false;
+    }
   }
 
   // Verlauf nach erfolgreichem Einhängen; ein Speicherfehler darf das Einhängen nicht scheitern lassen.
@@ -1128,7 +1148,7 @@ export function createApp(deps) {
       await mutateStateLocal(res, (s) => setTarget(s, resolved, stored, { shared: body.shared }));
     }],
 
-    ['POST /api/mount-base', async (_req, res, body) => {
+    ['POST /api/mount-base', (_req, res, body) => withMigrationLock(res, async () => {
       // Basisverzeichnis wechseln (#8): prüfen und speichern, dann aus dem alten Verzeichnis umziehen.
       const data = requireComplete(res);
       if (!data) return;
@@ -1141,7 +1161,7 @@ export function createApp(deps) {
         const oldStored = state.mountBase ?? DEFAULT_MOUNT_BASE;
         const wanted = validateBase(body.mountBase, { home });
         if (wanted.ok && (await realOr(wanted.path)) === (await realOr(mountBasePath(state, home)))) {
-          stateStore.save(setMountBase(state, wanted.stored));
+          stateStore.save(setMountBase(stateStore.load(), wanted.stored));
           sendJson(res, 200, { ok: true, results: [], pending: false });
           return;
         }
@@ -1165,14 +1185,16 @@ export function createApp(deps) {
           if (f !== oldStored && abs && (await realOr(abs)) !== checked.path) others.push(f);
         }
         const from = [...others, oldStored];
-        stateStore.save(setMountBaseMigration(setMountBase(state, checked.stored), from));
+        // Zustand neu laden: während der awaits können andere Änderungen (z. B. Favoriten) gespeichert worden sein;
+        // übernommen werden nur die Basisverzeichnis-Felder.
+        stateStore.save(setMountBaseMigration(setMountBase(stateStore.load(), checked.stored), from));
         sendJson(res, 200, { ok: true, ...(await migrateAll([oldStored], data.hosts)) });
       } catch (err) {
         sendStateError(res, err);
       }
-    }],
+    })],
 
-    ['POST /api/mount-base/retry', async (_req, res) => {
+    ['POST /api/mount-base/retry', (_req, res) => withMigrationLock(res, async () => {
       const data = requireComplete(res);
       if (!data) return;
       try {
@@ -1181,7 +1203,7 @@ export function createApp(deps) {
       } catch (err) {
         sendStateError(res, err);
       }
-    }],
+    })],
 
     ['POST /api/favorites/order', async (_req, res, body) => {
       await mutateStateLocal(res, (s) => setFavoritesOrder(s, body.entries));
@@ -1192,6 +1214,13 @@ export function createApp(deps) {
     }],
 
     ['POST /api/smb/servers/delete', async (_req, res, body) => {
+      // Eine eingehängte Freigabe des Servers sperrt das Entfernen (sonst bliebe ihr Link am Ziel liegen); ein
+      // unbekannter Server bleibt ein 404 aus removeSmbServer.
+      const known = typeof body.host === 'string' ? findSmbServer(stateStore.load().smb ?? [], body.host) : undefined;
+      if (known && smb.list().some((m) => m.host.toLowerCase() === known.host.toLowerCase())) {
+        sendJson(res, 409, { error: 'Erst aushängen.', code: 'MOUNTED' });
+        return;
+      }
       // Erst entfernen, dann aufräumen: ein unbekannter Server lässt Schlüsselbund und Cache unberührt.
       await mutateStateLocal(res, (s) => removeSmbServer(s, body.host), async () => {
         // Schlüsselbund-Eintrag entfernen (Fehler ignoriert)

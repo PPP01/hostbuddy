@@ -6,6 +6,7 @@
 <script>
   import { untrack } from 'svelte';
   import Button from './Button.svelte';
+  import { restoreFocus, takeFocusReturn } from '../focusReturn.js';
 
   // Gemeinsamer Rahmen der Dialoge (Spec »Dialoge«). Kopf mit Titel und Schließen-Symbol, scrollender Inhalt,
   // Fuß mit den Knöpfen (Hauptknopf rechts). Hintergrundklick schließt nicht. Mit `onsubmit` bilden Inhalt und
@@ -21,14 +22,16 @@
   const FIELDS = 'input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)';
   const TABBABLE = `a[href], button:not(:disabled), ${FIELDS}, [tabindex]:not([tabindex='-1'])`;
 
-  // Beim Öffnen merken, was den Fokus hatte; beim Schließen dorthin zurück.
+  // Beim Öffnen merken, was den Fokus hatte; beim Schließen dorthin zurück (sonst Ersatz, siehe focusReturn.js).
   $effect(() => {
     if (!open) return;
     stack.push(token);
     const previous = untrack(() => document.activeElement);
+    // Aus dem Kontextmenü geöffnet: dessen Auslöser als Ersatz, falls `previous` `body` war oder verschwindet.
+    const fromMenu = takeFocusReturn();
     return () => {
       stack.splice(stack.indexOf(token), 1);
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      restoreFocus(previous instanceof HTMLElement ? previous : null, fromMenu);
     };
   });
 

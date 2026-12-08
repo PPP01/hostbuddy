@@ -10,11 +10,14 @@
   const friendly = $derived(friendlyError(error, { fallbackTitle }));
 </script>
 
-<div class="err" role="alert">
+<div class="err">
   <Icon name="error" size={16} />
   <div class="body">
-    {#if friendly.title}<strong>{friendly.title}</strong>{/if}
-    {#if friendly.hint}<span class:muted={friendly.title}>{friendly.hint}</span>{/if}
+    <!-- Nur der Meldungstext wird angesagt, nicht der Behälter mit »Schließen« und den Knöpfen. -->
+    <div class="msg" role="alert">
+      {#if friendly.title}<strong>{friendly.title}</strong>{/if}
+      {#if friendly.hint}<span class:muted={friendly.title}>{friendly.hint}</span>{/if}
+    </div>
     {#if friendly.raw}
       <details>
         <summary class="muted">Technische Meldung</summary>
@@ -23,6 +26,7 @@
     {/if}
     <div class="line">
       {@render children?.()}
+      <!-- Mindestens 24×24 px Trefferfläche (WCAG 2.5.8); size sm ist 28 px hoch. -->
       <Button variant="ghost" size="sm" label="Schließen" onclick={onDismiss} />
     </div>
   </div>
@@ -50,6 +54,12 @@
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+  }
+
+  .msg {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .muted {

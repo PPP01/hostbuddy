@@ -1,5 +1,5 @@
 <script>
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
   import Switch from './parts/Switch.svelte';
@@ -13,6 +13,7 @@
   let moving = $state(false);
   let baseError = $state('');
   let results = $state([]);
+  let baseInput = $state();
 
   // Beim Öffnen das gespeicherte Basisverzeichnis vorbelegen und alte Ergebnisse vergessen. Nur `open` zählt: das
   // Neuladen nach einem Umzug ändert mountBase und darf die gerade gezeigten Ergebnisse nicht wieder leeren.
@@ -30,14 +31,19 @@
     if (moving) return;
     moving = true;
     baseError = '';
+    results = [];
     try {
       const res = await call();
       results = res.results ?? [];
       await onChanged();
     } catch (err) {
+      results = [];
       baseError = err.message || 'Basisverzeichnis konnte nicht geändert werden.';
     } finally {
       moving = false;
+      // Beim Umziehen war das Feld schreibgeschützt und der Knopf gesperrt; der Fokus kehrt zum Feld zurück.
+      await tick();
+      if (open) baseInput?.focus();
     }
   }
 
@@ -51,6 +57,7 @@
     const wanted = baseValue.trim();
     if (!wanted) {
       baseError = 'Bitte ein Verzeichnis angeben.';
+      results = [];
       return;
     }
     baseError = '';
@@ -214,6 +221,7 @@
         <input
           type="text"
           bind:value={baseValue}
+          bind:this={baseInput}
           aria-label="Basisverzeichnis für Mounts"
           spellcheck="false"
           autocomplete="off"
@@ -223,19 +231,22 @@
         <Button type="submit" label="Umziehen …" disabled={moving} />
       </form>
       <p class="note">Eingehängtes wird beim Umziehen aus- und am neuen Ort wieder eingehängt. Du bestätigst vorher.</p>
-      {#if moving}
-        <p class="status" role="status">Ziehe um …</p>
-      {/if}
       {#if baseError}
         <p class="error" role="alert">{baseError}</p>
       {/if}
-      {#if results.length > 0}
-        <ul class="results">
-          {#each results as r (r.key + (r.from ?? ''))}
-            <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
-          {/each}
-        </ul>
-      {/if}
+      <!-- Dauerhaft im DOM, damit Screenreader »Ziehe um …« und das Ergebnis zuverlässig ansagen. -->
+      <div class="live" aria-live="polite">
+        {#if moving}
+          <p class="status">Ziehe um …</p>
+        {/if}
+        {#if results.length > 0}
+          <ul class="results">
+            {#each results as r (r.key + (r.from ?? ''))}
+              <li class:problem={r.status !== 'moved'}>{r.label}: {mountResultText(r)}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
       {#if migration?.from?.length}
         <p class="pending">Noch nicht umgezogen: Mounts in {migration.from.join(', ')}</p>
         <div>
@@ -404,6 +415,12 @@
 
   .foot-note {
     flex: 1;
+  }
+
+  .live {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   .results {

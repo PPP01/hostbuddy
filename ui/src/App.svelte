@@ -15,6 +15,7 @@
   import Icon from './lib/parts/Icon.svelte';
   import CodeOpenDialog from './lib/CodeOpenDialog.svelte';
   import MountTargetDialog from './lib/MountTargetDialog.svelte';
+  import { createOpenings } from './lib/openings.js';
   import ContextMenu from './lib/ContextMenu.svelte';
   import { closeContextMenu } from './lib/contextMenu.svelte.js';
 
@@ -48,6 +49,7 @@
   let codeRequest = $state(null);
   // Eigenes Mount-Ziel (#9): offene Anfrage des Ziel-Dialogs oder null.
   let targetRequest = $state(null);
+  const targetOpenings = createOpenings();
   let resolveCodeRequest = null;
 
   function settleCodeRequest(mode) {
@@ -77,7 +79,7 @@
     findHost: (alias) => findEntry(view.groups, smbHostEntries, alias, view.configOnly),
     isConfigComplete: () => view.complete,
     findMountTarget: (entry) => targetInfo(view.targets, entry),
-    onEditTarget: (req) => (targetRequest = req),
+    onEditTarget: (req) => (targetRequest = { ...req, no: targetOpenings.open() }),
     mountBase: () => view.mountBase,
     onCodeOpenStarted: () => {
       codeStarts++;
@@ -509,8 +511,12 @@
   <MountTargetDialog
     request={targetRequest}
     {api}
-    onDone={(saved) => {
-      targetRequest = null;
+    onDone={(saved, no) => {
+      // Nur die Öffnung schließen, zu der das Ergebnis gehört (ein spätes »fertig« trifft sonst einen neuen Dialog).
+      if (targetOpenings.isCurrent(no)) {
+        targetOpenings.close();
+        targetRequest = null;
+      }
       if (saved) refresh();
     }}
   />

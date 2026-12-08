@@ -162,6 +162,11 @@ export function normalizeFavorites(raw) {
 // Für Vergleiche ohne echtes Home: beide Seiten mit demselben Platzhalter auflösen.
 const PLACEHOLDER_HOME = '/~';
 const sameTarget = (a, b) => expandTarget(a, PLACEHOLDER_HOME) === expandTarget(b, PLACEHOLDER_HOME);
+// Liegt eines der beiden Ziele im anderen (gleiche Ziele zählt der Aufrufer separat)?
+const overlapsTarget = (a, b) => {
+  const [x, y] = [expandTarget(a, PLACEHOLDER_HOME), expandTarget(b, PLACEHOLDER_HOME)];
+  return x !== null && y !== null && (x.startsWith(`${y}/`) || y.startsWith(`${x}/`));
+};
 
 /**
  * Normalisiert die eigenen Mount-Ziele (#9): Eintrag wie `normalizeEntry` plus `target` (gespeicherte Form, muss sich
@@ -196,6 +201,11 @@ export function setTarget(state, entry, stored, { shared = false } = {}) {
   const other = rest.find((t) => sameTarget(t.target, stored));
   if (other) {
     throw makeCodedError('CONFLICT', `Ziel ist schon vergeben an ${entryLabel(other)}.`);
+  }
+  // Verschachtelte Ziele (eines enthält das andere) würden Ordner und Links in einen fremden Mount legen.
+  const overlapping = rest.find((t) => overlapsTarget(t.target, stored));
+  if (overlapping) {
+    throw makeCodedError('INVALID', `Ziel überschneidet sich mit dem Ziel von ${entryLabel(overlapping)}.`);
   }
   return { ...state, ...carry(state), targets: [...rest, { ...entry, target: stored, ...(shared ? { shared: true } : {}) }] };
 }
@@ -1084,7 +1094,8 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
     const key = m.alias.toLowerCase();
     if (m.partial) {
       partialMap.set(key, [...(partialMap.get(key) ?? []), { path: m.remotePath, mountpoint: m.mountpoint }]);
-    } else {
+    } else if (!mountMap.has(key)) {
+      // Bei doppeltem Ganz-Host-Mount gilt wie in findMount der erste.
       mountMap.set(key, m);
     }
   }

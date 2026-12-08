@@ -771,6 +771,15 @@ describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Zie
     ]);
   });
 
+  it('R3: eine relative Quelle (alias:unterordner) ist kein Ganz-Host-Mount', () => {
+    const text = [
+      'web:unterordner /home/u/p/rel fuse.sshfs rw 0 0',
+      'web:../x /home/u/p/dd fuse.sshfs rw 0 0',
+      'web: /home/u/p/leer fuse.sshfs rw 0 0'
+    ].join('\n');
+    assert.deepEqual(externalSshfsMounts(text, '/m').map((m) => m.mountpoint), ['/home/u/p/leer']);
+  });
+
   it('nimmt außerhalb von base nur Mounts im eigenen Home mit eigener user_id', () => {
     const text = [
       'ssh.ha:/x/ /home/u/p/ok fuse.sshfs rw,user_id=1000,group_id=1000 0 0',
@@ -882,6 +891,34 @@ describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Zie
       message: `Ziel ist kein Ordner: ${T}`
     });
     assert.equal(file.calls.length, 0);
+  });
+
+  it('R5: Zielfehler sind dauerhaft markiert', async () => {
+    const full = setup('', { entries: { [T]: ['a.txt'] } });
+    await assert.rejects(full.mounts.mount('fhem', { target: { path: T, shared: false } }), (e) => e.permanent === true);
+    const file = setup('', { entries: { [T]: 'file' } });
+    await assert.rejects(file.mounts.mount('fhem', { target: { path: T, shared: false } }), (e) => e.permanent === true);
+    const busy = setup(`x:/y ${T} fuse.sshfs rw 0 0\n`);
+    await assert.rejects(busy.mounts.mount('fhem', { target: { path: T, shared: false } }), (e) => e.permanent === true);
+  });
+
+  it('R6: stat-, readdir- und mkdir-Fehler werden zu deutschen Meldungen mit Code', async () => {
+    const fail = (where, code) => {
+      const err = Object.assign(new Error(`${code}: english node text`), { code });
+      return createMounts({
+        base: '/m',
+        readProcMounts: () => '',
+        stat: async () => { if (where === 'stat') throw err; return where === 'mkdir' ? null : { isDirectory: () => true }; },
+        readdir: async () => { if (where === 'readdir') throw err; return []; },
+        mkdir: async () => { if (where === 'mkdir') throw err; },
+        run: async () => result()
+      });
+    };
+    const opts = { target: { path: T, shared: false } };
+    await assert.rejects(fail('stat', 'EACCES').mount('fhem', opts), { code: 'MOUNT_FAILED', message: `Keine Berechtigung für ${T}.` });
+    await assert.rejects(fail('readdir', 'EACCES').mount('fhem', opts), { message: `Keine Berechtigung für ${T}.` });
+    await assert.rejects(fail('mkdir', 'EROFS').mount('fhem', opts), { code: 'MOUNT_FAILED', message: `Ziel ${T} nicht nutzbar (EROFS).` });
+    await assert.rejects(fail('mkdir', 'EACCES').mount('fhem', opts), (e) => e.permanent === true);
   });
 
   it('Review Focus 5: fehlendes user_allow_other ergibt eine verständliche Meldung', async () => {

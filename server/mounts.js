@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { run as defaultRun } from './run.js';
-import { makeCodedError } from './errors.js';
+import { makeCodedError, makePermanentError } from './errors.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { normalizeRemotePath, parseFolderPath } from './paths.js';
 import { procMountEntries } from './procmounts.js';
@@ -69,7 +69,9 @@ export function externalSshfsMounts(text, base, { home, uid } = {}) {
     const alias = source.slice(0, colonIdx);
     if (!ALIAS_RE.test(alias)) continue;
     const rawPath = source.slice(colonIdx + 1);
-    const remotePath = rawPath === '' ? '' : (normalizeRemotePath(rawPath) ?? '');
+    // Eine Quelle, die kein gültiger absoluter Pfad ist (z. B. alias:unterordner), ist kein Ganz-Host-Mount.
+    const remotePath = normalizeRemotePath(rawPath);
+    if (remotePath === null) continue;
     mounts.push({ alias, remotePath, mountpoint, partial: remotePath !== '' && remotePath !== '/' });
   }
   return mounts;
@@ -254,11 +256,24 @@ export function createMounts(deps) {
    */
   async function prepareTarget(target) {
     const foreign = procMountEntries(readProcMounts()).find((e) => e.mountpoint === target);
-    if (foreign) throw occupiedError(target, foreign);
-    const info = await stat(target);
-    if (info && !info.isDirectory()) throw makeCodedError('MOUNT_FAILED', `Ziel ist kein Ordner: ${target}`);
-    if (info && (await readdir(target)).length > 0) throw makeCodedError('MOUNT_FAILED', `Ziel ist nicht leer: ${target}`);
-    await mkdir(target);
+    if (foreign) throw Object.assign(occupiedError(target, foreign), { permanent: true });
+    const info = await targetIo(target, () => stat(target));
+    if (info && !info.isDirectory()) throw makePermanentError(`Ziel ist kein Ordner: ${target}`);
+    if (info && (await targetIo(target, () => readdir(target))).length > 0) {
+      throw makePermanentError(`Ziel ist nicht leer: ${target}`);
+    }
+    await targetIo(target, () => mkdir(target));
+  }
+
+  // Dateisystemfehler am Ziel (außer ENOENT, das stat bereits als »fehlt« meldet) als deutsche, dauerhafte Meldung.
+  async function targetIo(target, fn) {
+    try {
+      return await fn();
+    } catch (err) {
+      throw makePermanentError(err?.code === 'EACCES' || err?.code === 'EPERM'
+        ? `Keine Berechtigung für ${target}.`
+        : `Ziel ${target} nicht nutzbar (${err?.code ?? 'unbekannt'}).`);
+    }
   }
 
   function invalidAlias(alias) {

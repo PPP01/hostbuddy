@@ -100,6 +100,10 @@ describe('classifyError', () => {
       assert.equal(classifyError(coded(code)), 'permanent', code);
     }
   });
+  it('R5: ein als permanent markierter Zielfehler ist dauerhaft, gewöhnliches MOUNT_FAILED nicht', () => {
+    assert.equal(classifyError(coded('MOUNT_FAILED', 'Ziel ist nicht leer: /x', { permanent: true })), 'permanent');
+    assert.equal(classifyError(coded('MOUNT_FAILED')), 'transient');
+  });
   it('AUTH_REQUIRED ohne keyringCode ist dauerhaft, mit TIMEOUT/KEYRING_FAILED vorübergehend, NO_KEYRING dauerhaft', () => {
     assert.equal(classifyError(coded('AUTH_REQUIRED')), 'permanent');
     assert.equal(classifyError(coded('AUTH_REQUIRED', 'x', { keyringCode: 'TIMEOUT' })), 'transient');

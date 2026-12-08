@@ -67,6 +67,8 @@ function makeHarness(overrides = {}) {
         return { alias, remotePath: '/', mountpoint: `/m/${alias}` };
       },
       unmount: async (alias, opts) => {
+        // Hook für Tests, die das Aushängen offen halten bzw. währenddessen den Zustand ändern.
+        if (overrides.onUnmount) await overrides.onUnmount(alias);
         if (overrides.unmountError) throw overrides.unmountError;
         mountCalls.push({ unmount: alias, opts });
       }
@@ -172,6 +174,7 @@ function makeHarness(overrides = {}) {
     secretCalls,
     getSaveCalls: () => saveCalls,
     getState: () => state,
+    setState: (next) => { state = next; },
     async start() {
       await new Promise((resolve) => {
         server = http.createServer((req, res) => deps.app(req, res));
@@ -1249,6 +1252,19 @@ describe('SMB-Routen', () => {
       assert.deepEqual(h.getState().smb, []);
       assert.equal(h.smbCalls.filter((c) => c.fn === 'unmount').length, 0);
       assert.equal((await post('/api/smb/servers/delete', { host: 'nas' })).status, 404);
+    });
+  });
+
+  it('R2: POST /api/smb/servers/delete lehnt ab, solange eine Freigabe des Servers eingehängt ist', async () => {
+    const smb = { list: () => [{ host: 'NAS', share: 'daten', mountpoint: '/r/nas/daten' }] };
+    await withHarness({ smb }, async ({ h, post }) => {
+      const res = await post('/api/smb/servers/delete', { host: 'nas' });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Erst aushängen.', code: 'MOUNTED' });
+      assert.equal(h.getState().smb.length, 1);
+      assert.equal(h.secretCalls.filter((c) => c.fn === 'remove').length, 0);
+      // Ein unbekannter Server bleibt ein 404.
+      assert.equal((await post('/api/smb/servers/delete', { host: 'fremd' })).status, 404);
     });
   });
 
@@ -2992,6 +3008,26 @@ describe('Eigene Mount-Ziele (#9)', () => {
     }
   });
 
+  it('R1: lehnt verschachtelte Ziele mit 400 INVALID ab, das eigene bisherige Ziel zählt nicht', async () => {
+    const { h, post } = await setup();
+    try {
+      const other = { kind: 'ssh', alias: 'docker1' };
+      assert.equal((await post('/api/targets', { entry: folder, target: '~/p/ha', shared: false })).status, 200);
+      for (const target of ['~/p/ha/sub', '~/p', '~/p/ha/a/b']) {
+        const res = await post('/api/targets', { entry: other, target, shared: false });
+        assert.equal(res.status, 400, target);
+        assert.deepEqual(await res.json(), { error: 'Ziel überschneidet sich mit dem Ziel von docker1: /opt/app.', code: 'INVALID' });
+      }
+      assert.equal((await post('/api/targets', { entry: other, target: '~/p/hb', shared: false })).status, 200);
+      assert.equal((await post('/api/targets', { entry: other, target: '~/p/hax', shared: false })).status, 200);
+      // Das eigene bisherige Ziel desselben Eintrags zählt nicht.
+      assert.equal((await post('/api/targets', { entry: folder, target: '~/p/ha/sub', shared: false })).status, 200);
+      assert.deepEqual(h.getState().targets.map((t) => t.target).sort(), ['~/p/ha/sub', '~/p/hax']);
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('übergibt beim Einhängen das aufgelöste Ziel, ohne Ziel keines', async () => {
     const { h, post } = await setup();
     try {
@@ -3112,6 +3148,79 @@ describe('Basisverzeichnis wechseln (#8)', () => {
       assert.equal(res.status, 200);
       assert.deepEqual(await res.json(), { ok: true, results: [], pending: false });
       assert.deepEqual(h.mountCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('R8: zweiter Umzug während eines laufenden → 409 BUSY, Sperre wird danach frei', async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let entered;
+    const started = new Promise((resolve) => { entered = resolve; });
+    const { h, post, opts } = await setup({ onUnmount: async () => { entered(); await gate; } });
+    try {
+      const first = post('/api/mount-base', { mountBase: '~/netz' });
+      await started;
+      for (const route of ['/api/mount-base', '/api/mount-base/retry']) {
+        const res = await post(route, { mountBase: '~/andere' });
+        assert.equal(res.status, 409);
+        assert.deepEqual(await res.json(), { error: 'Umzug läuft bereits.', code: 'BUSY' });
+      }
+      release();
+      assert.equal((await first).status, 200);
+      assert.equal(h.getState().mountBase, '~/netz');
+      // Frei: ein weiterer Aufruf wird angenommen.
+      opts.onUnmount = undefined;
+      assert.equal((await post('/api/mount-base/retry', {})).status, 200);
+    } finally {
+      release();
+      await h.stop();
+    }
+  });
+
+  it('R8: Sperre wird auch nach einem Fehler frei', async () => {
+    let fail = true;
+    const { h, post } = await setup({
+      deps: { readProcMounts: () => { if (fail) { fail = false; throw new Error('kaputt'); } return ''; } }
+    });
+    try {
+      const res = await post('/api/mount-base', { mountBase: '~/netz' });
+      assert.notEqual(res.status, 200);
+      const again = await post('/api/mount-base/retry', {});
+      assert.equal(again.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it('R8: Zustand wird vor dem Speichern neu geladen – parallele Änderungen bleiben erhalten', async () => {
+    let h;
+    let proc = '';
+    let changed = false;
+    // Während der Prüfung des neuen Verzeichnisses (vor dem ersten Speichern) kommt ein Favorit dazu ...
+    const readProcMounts = () => {
+      if (!changed) {
+        changed = true;
+        h.setState({ ...h.getState(), favorites: [{ kind: 'ssh', alias: 'docker1', level: 1 }] });
+      }
+      return proc;
+    };
+    const ctx = await setup({
+      deps: { readProcMounts },
+      // ... und während des Umzugs (zwischen den awaits) ein weiterer.
+      onUnmount: async () => {
+        h.setState({ ...h.getState(), favorites: [...h.getState().favorites, { kind: 'ssh', alias: 'docker2', level: 1 }] });
+      }
+    });
+    h = ctx.h;
+    proc = `docker1:/ ${fs.realpathSync(h.home)}/mnt/docker1 fuse.sshfs rw 0 0\n`;
+    try {
+      const res = await ctx.post('/api/mount-base', { mountBase: '~/netz' });
+      assert.equal(res.status, 200);
+      const st = h.getState();
+      assert.equal(st.mountBase, '~/netz');
+      assert.deepEqual(st.favorites.map((f) => f.alias), ['docker1', 'docker2']);
     } finally {
       await h.stop();
     }
