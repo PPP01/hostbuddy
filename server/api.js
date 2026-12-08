@@ -9,7 +9,7 @@ import { checkMountBase, migrateFrom } from './mountBase.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
 import { makeCodedError } from './errors.js';
-import { HELPER_MISSING, onAccessName } from './onAccess.js';
+import { HELPER_MISSING, onAccessName, remotePathAllowed } from './onAccess.js';
 import {
   seedFromHints,
   pruneState,
@@ -342,8 +342,13 @@ export function createApp(deps) {
     const errors = [];
     for (const { entry, target } of down) {
       const name = onAccessName(entry);
+      // Der Link fällt auch weg, wenn disarm scheitert: Der Eintrag verliert danach seinen Zustand, niemand räumte ihn mehr auf.
       try {
         await onAccess.disarm(name);
+      } catch (err) {
+        errors.push(`${entryLabel(entry)}: ${err.message}`);
+      }
+      try {
         const linkPath = expandTarget(target, home);
         if (linkPath !== null) onAccess.syncLink(linkPath, name, false);
       } catch (err) {
@@ -1283,6 +1288,10 @@ export function createApp(deps) {
       let linkNote;
       if (wanted) {
         const newPath = expandTarget(stored, home);
+        if (!remotePathAllowed(resolved.path ?? '/')) {
+          sendJson(res, 400, { error: 'Dieser Ordner lässt sich nicht bei Zugriff einhängen: Der Pfad enthält Zeichen, die systemd-mount nicht verträgt.', code: 'INVALID' });
+          return;
+        }
         if (!onAccess.available()) {
           sendJson(res, 409, { error: HELPER_MISSING, code: 'UNAVAILABLE' });
           return;
@@ -1328,12 +1337,15 @@ export function createApp(deps) {
           }
         }
       } else {
-        // Abschalten: erst abbauen, dann den Link entfernen; scheitert das Abbauen, bleibt der Zustand.
-        try {
-          await onAccess.disarm(name);
-        } catch (err) {
-          sendCodedError(res, err);
-          return;
+        // Abschalten: erst abbauen, dann den Link entfernen; scheitert das Abbauen, bleibt der Zustand. Ohne Helfer
+        // und ohne scharfen Automount (Zustand »off«) gibt es nichts abzubauen – sonst ließe sich nichts mehr abschalten.
+        if (onAccess.available() || onAccess.state(name) !== 'off') {
+          try {
+            await onAccess.disarm(name);
+          } catch (err) {
+            sendCodedError(res, err);
+            return;
+          }
         }
         try {
           if (oldPath !== null) onAccess.syncLink(oldPath, name, false);

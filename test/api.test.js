@@ -4441,6 +4441,49 @@ describe('Einhängen bei Zugriff (#15)', () => {
       }
     });
 
+    it('Abschalten ohne Helfer: Zustand »off« → kein disarm, Link weg, onAccess entfernt', async () => {
+      const initialState = baseState({ targets: [armedTarget(folder, '~/p/a')] });
+      let { h, post, at } = await setup({ initialState, onAccess: { available: () => false } });
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [['syncLink', at('p/a'), NAME, false]]);
+        assert.deepEqual(h.getState().targets, [{ ...folder, target: '~/p/a', shared: true }]);
+      } finally {
+        await h.stop();
+      }
+
+      // Ohne Helfer, aber nicht »off«: wie bisher disarm versuchen (und scheitern lassen).
+      ({ h, post } = await setup({
+        initialState,
+        onAccessStates: { [NAME]: 'waiting' },
+        onAccess: { available: () => false, disarm: async () => { throw coded('MOUNT_FAILED', 'Dafür fehlt der Helfer: sudo bin/install-automount'); } }
+      }));
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: true });
+        assert.equal(res.status, 502);
+        assert.deepEqual(sideEffects(h), [['disarm', NAME]]);
+        assert.deepEqual(h.getState().targets, initialState.targets);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Einschalten mit unzulässigem entfernten Pfad (Komma) → 400 INVALID, kein Helferaufruf', async () => {
+      const { h, post } = await setup();
+      try {
+        const res = await post('/api/targets', { entry: { ...folder, path: '/opt/a,b' }, target: '~/p/a', shared: true, onAccess: ON });
+        assert.equal(res.status, 400);
+        const body = await res.json();
+        assert.equal(body.code, 'INVALID');
+        assert.match(body.error, /^Dieser Ordner lässt sich nicht bei Zugriff einhängen: /);
+        assert.deepEqual(h.onAccessCalls, []);
+        assert.equal(h.getState().targets, undefined);
+      } finally {
+        await h.stop();
+      }
+    });
+
     it('ohne onAccess vorher und nachher: keine Helferaufrufe, kein Dienstabgleich', async () => {
       const { h, post, syncCalls } = await setup();
       try {
@@ -4490,7 +4533,7 @@ describe('Einhängen bei Zugriff (#15)', () => {
         await h.stop();
       }
 
-      ({ h, post, syncCalls } = await setup({
+      ({ h, post, syncCalls, at } = await setup({
         initialState: armedState(),
         onAccess: { disarm: async () => { throw coded('MOUNT_FAILED', 'abbauen kaputt'); } }
       }));
@@ -4500,6 +4543,23 @@ describe('Einhängen bei Zugriff (#15)', () => {
         const { note } = await res.json();
         assert.match(note, /docker1: abbauen kaputt/);
         assert.match(note, /docker1: \/opt\/app: abbauen kaputt/);
+      } finally {
+        await h.stop();
+      }
+
+      // Scheitert disarm, wird der Link trotzdem entfernt; die Meldung bleibt als note.
+      ({ h, post, at } = await setup({
+        initialState: armedState(),
+        onAccess: { disarm: async () => { throw coded('MOUNT_FAILED', 'abbauen kaputt'); } }
+      }));
+      try {
+        const res = await post('/api/hosts/delete', { alias: 'docker1' });
+        assert.equal(res.status, 200);
+        assert.match((await res.json()).note, /docker1: abbauen kaputt/);
+        assert.deepEqual(h.onAccessCalls.filter(([fn]) => fn === 'syncLink').map((c) => c.slice(1)), [
+          [at('p/h'), WHOLE_NAME, false],
+          [at('p/a'), NAME, false]
+        ]);
       } finally {
         await h.stop();
       }

@@ -7,7 +7,7 @@ import { normalizeRemotePath } from './paths.js';
 import { run as defaultRun } from './run.js';
 import { runFailure } from './runFailure.js';
 import { ALIAS_RE } from './sshconfig.js';
-import { entryKey, onAccessTargets } from './state.js';
+import { entryKey, onAccessTargets, targetUsable } from './state.js';
 import { expandTarget } from './targets.js';
 
 // Einhängen bei Zugriff (#15): systemd-Automounts über den root-Helfer ssm-automount. root hängt nur im eigenen Baum
@@ -48,15 +48,29 @@ export function onAccessName({ alias, path: remotePath }) {
 
 /**
  * Ziele mit Einhängen bei Zugriff für createBackends (`links`): Map Name im Helferbaum → absoluter Linkpfad. Wie
- * onAccessTargets ohne Nur-Konfiguration-Hosts; Ziele, die sich nicht auflösen lassen, fallen weg.
+ * onAccessTargets ohne Nur-Konfiguration-Hosts; unbrauchbare Ziele (wie bei resolveMountTarget) und solche, die sich
+ * nicht auflösen lassen, fallen weg.
  */
 export function onAccessLinks(state, home) {
   const out = new Map();
   for (const { entry, target } of onAccessTargets(state)) {
+    if (!targetUsable(state, target, home)) continue;
     const abs = expandTarget(target, home);
     if (abs !== null) out.set(onAccessName(entry), abs);
   }
   return out;
+}
+
+/**
+ * Ob der Helfer den entfernten Pfad annimmt: absolut, keine Steuerzeichen, kein »\« und kein »,«, kein »..«-Teil.
+ * Spiegelt die Prüfung »Ungültiger entfernter Pfad« in system/ssm-automount (bei Änderung dort hier mitziehen), damit
+ * der Server solche Ordner vorab mit Grund ablehnt, statt erst den Helfer scheitern zu lassen.
+ */
+export function remotePathAllowed(remotePath) {
+  if (typeof remotePath !== 'string' || !remotePath.startsWith('/')) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(remotePath) || /[\\,]/.test(remotePath)) return false;
+  return !`${remotePath}/`.includes('/../');
 }
 
 // Zeichen, die systemd in Unit-Namen unverändert lässt (VALID_CHARS ohne »-« und »\«).
@@ -175,23 +189,34 @@ export function createOnAccess({
     return fstabAutomountAt({ fstabText, procMountsText: readProcMounts(), target });
   }
 
-  /** Ruft den Helfer über sudo; Exit 5 (belegt) → BUSY, alles andere → MOUNT_FAILED mit deutscher Meldung. */
+  /**
+   * Ruft den Helfer über sudo; Exit 5 (belegt) → BUSY, alles andere → MOUNT_FAILED mit deutscher Meldung. Fehlender
+   * Helfer, verweigertes sudo und Exit 2 (falscher Aufruf) sowie 3 (Baum oder Benutzer des Helfers unplausibel)
+   * ändern sich durch Warten nicht und gelten daher als dauerhaft (Login-Lauf, #15); Exit 4, Zeitlimit und BUSY nicht.
+   */
   async function callHelper(args, { action, timeoutMs = HELPER_TIMEOUT_MS }) {
     const res = await runFn('sudo', ['-n', helperPath, ...args], { timeoutMs, env: { LC_ALL: 'C' } });
     // TIMEOUT und NOT_INSTALLED ersetzt der Aufrufer unten; runFailure braucht daher nur den Ersatztext.
     const failure = runFailure(res, { fallback: 'unbekannter Fehler' });
     if (!failure) return;
     if (failure.code === 'TIMEOUT') throw makeCodedError('MOUNT_FAILED', `${action}: Zeitüberschreitung.`);
-    if (failure.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(res.stderr ?? '')) throw makeCodedError('MOUNT_FAILED', HELPER_MISSING);
+    if (failure.code === 'NOT_INSTALLED' || SUDO_DENIED_RE.test(res.stderr ?? '')) throw makePermanentError(HELPER_MISSING);
     // Der Helfer stellt seinen Meldungen »ssm-automount: « voran; die eigene Meldung sagt schon, worum es geht.
     const detail = failure.message.replace(/^ssm-automount: /gm, '');
-    throw makeCodedError(res.code === 5 ? 'BUSY' : 'MOUNT_FAILED', `${action}: ${detail}`);
+    const message = `${action}: ${detail}`;
+    if (res.code === 5) throw makeCodedError('BUSY', message);
+    throw res.code === 2 || res.code === 3 ? makePermanentError(message) : makeCodedError('MOUNT_FAILED', message);
+  }
+
+  /** Agent-Socket für den Helfer: nur unter /run/user/<uid>/ (der Helfer prüft ihn erneut), sonst »-« (kein Agent). */
+  function agentSocket() {
+    const sock = env.SSH_AUTH_SOCK;
+    return typeof sock === 'string' && sock.startsWith(`/run/user/${uid}/`) ? sock : '-';
   }
 
   /** Schaltet scharf; den Agenten gibt es nur als Socket unter /run/user/<uid>/ (der Helfer prüft ihn erneut). */
   function arm({ name, alias, remotePath = '/', idleMinutes = 10, followSymlinks = false }) {
-    const sock = env.SSH_AUTH_SOCK;
-    const agent = typeof sock === 'string' && sock.startsWith(`/run/user/${uid}/`) ? sock : '-';
+    const agent = agentSocket();
     const args = ['arm', name, alias, remotePath, agent, String(idleMinutes * 60), followSymlinks === true ? 'follow' : '-'];
     return callHelper(args, { action: 'Bei Zugriff einhängen ließ sich nicht einrichten' });
   }
@@ -312,5 +337,5 @@ export function createOnAccess({
     }
   }
 
-  return { available, treePath, state, mountedLinks, fstabAt, arm, disarm, unmount, mountNow, syncLink, checkConnection };
+  return { available, agentSocket, treePath, state, mountedLinks, fstabAt, arm, disarm, unmount, mountNow, syncLink, checkConnection };
 }

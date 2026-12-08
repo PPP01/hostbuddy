@@ -255,6 +255,20 @@ describe('createOnAccess: Helferaufrufe', () => {
     });
   });
 
+  it('dauerhafte Helferfehler tragen das Dauerhaft-Kennzeichen, Exit 4, 5 und Zeitlimit nicht (Login-Lauf)', async () => {
+    const call = (res) => setup({ runImpl: () => ({ stdout: '', stderr: '', ...res }) }).onAccess.arm(armEntry);
+    const permanent = [
+      { code: 1, stderr: 'sudo: a password is required\n' },
+      { code: null, spawnError: 'ENOENT' },
+      { code: 2, stderr: 'ssm-automount: Ungültiger Alias: »-x«\n' },
+      { code: 3, stderr: 'ssm-automount: Falscher Eigentümer: »x«\n' }
+    ];
+    for (const res of permanent) await assert.rejects(call(res), { code: 'MOUNT_FAILED', permanent: true }, JSON.stringify(res));
+    for (const res of [{ code: 4, stderr: 'x\n' }, { code: 5, stderr: 'belegt\n' }, { code: null, timedOut: true }]) {
+      await assert.rejects(call(res), (err) => err.permanent !== true, JSON.stringify(res));
+    }
+  });
+
   it('disarm und unmount rufen den Helfer mit Namen (und --lazy)', async () => {
     const { state, onAccess } = setup();
     await onAccess.disarm('ha-1a2b');
@@ -498,5 +512,16 @@ describe('onAccessLinks', () => {
       [onAccessName({ alias: 'ha', path: '/addon_configs' }), '/home/patric/p/addons']
     ]));
     assert.deepEqual(onAccessLinks({}, '/home/patric'), new Map());
+  });
+
+  it('Ziel außerhalb des Home oder im Basisverzeichnis (unbrauchbar) fehlt in der Liste', () => {
+    const state = {
+      targets: [
+        { kind: 'ssh', alias: 'gut', target: '~/p/gut', shared: true, onAccess: { idleMinutes: 10 } },
+        { kind: 'ssh', alias: 'fremd', target: '/etc/fremd', shared: true, onAccess: { idleMinutes: 10 } },
+        { kind: 'ssh', alias: 'basis', target: '~/mnt/basis', shared: true, onAccess: { idleMinutes: 10 } }
+      ]
+    };
+    assert.deepEqual(onAccessLinks(state, '/home/patric'), new Map([[onAccessName({ alias: 'gut' }), '/home/patric/p/gut']]));
   });
 });

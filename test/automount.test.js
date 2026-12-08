@@ -574,6 +574,28 @@ describe('runAutomount: Einhängen bei Zugriff (#15)', () => {
     assert.match(env.notifications[0], /Ziel ist nicht leer/);
   });
 
+  it('fehlender Helfer (dauerhaft): sofortige Meldung, Exit 0 – kein Neustart', async () => {
+    const err = Object.assign(coded('MOUNT_FAILED', 'Dafür fehlt der Helfer: sudo bin/install-automount'), { permanent: true });
+    const env = makeAccessEnv({ arm: async () => { throw err; } });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 0);
+    assert.equal(res.results[0].kind, 'permanent');
+    assert.equal(env.notifications.length, 1);
+    assert.match(env.notifications[0], /fehlt der Helfer/);
+  });
+
+  it('Scharfschalten ohne SSH-Agent: eine Logzeile, sonst unverändert', async () => {
+    const without = makeAccessEnv();
+    without.deps.onAccess.agentSocket = () => '-';
+    const res = await runAutomount(without.deps);
+    assert.deepEqual(res.results.map((r) => r.status), ['armed']);
+    assert.ok(without.logs.some((l) => /scharf ohne SSH-Agent/.test(l)));
+    const withAgent = makeAccessEnv();
+    withAgent.deps.onAccess.agentSocket = () => '/run/user/1000/keyring/ssh';
+    await runAutomount(withAgent.deps);
+    assert.ok(!withAgent.logs.some((l) => /ohne SSH-Agent/.test(l)));
+  });
+
   it('vorübergehender Fehler bei arm: Exit 1, keine Meldung vor Ablauf der Frist', async () => {
     const env = makeAccessEnv({ arm: async () => { throw coded('MOUNT_FAILED', 'Helfer fehlt'); } });
     const res = await runAutomount(env.deps);

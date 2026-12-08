@@ -284,7 +284,7 @@ export function setMountBaseMigration(state, from) {
 }
 
 // Ein Ziel gilt beim Verwenden nur, wenn es (noch) im Home und nicht im Basisverzeichnis liegt (Review M-3 zu #9).
-function targetUsable(state, stored, home) {
+export function targetUsable(state, stored, home) {
   return validateTarget(stored, { home, base: mountBasePath(state, home) }).ok;
 }
 
