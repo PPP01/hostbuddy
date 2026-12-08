@@ -2469,6 +2469,20 @@ describe('Dauerhafte Mounts', () => {
     }
   });
 
+  it('gleicht den Dienst beim Umschalten von »Nur Konfiguration« ab (#18)', async () => {
+    const { h, post, syncCalls } = await setup({ initialState: state({ persistent: [{ kind: 'ssh', alias: 'docker1' }] }) });
+    try {
+      let res = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: true });
+      assert.equal(res.status, 200);
+      res = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: false });
+      assert.equal(res.status, 200);
+      assert.deepEqual(syncCalls, [0, 1], 'gekennzeichnet zählt nicht, danach wieder');
+      assert.deepEqual(h.getState().persistent, [{ kind: 'ssh', alias: 'docker1' }], 'Eintrag bleibt erhalten');
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('antwortet mit 400 und 404 wie bei Favoriten', async () => {
     const { h, post, syncCalls } = await setup();
     try {

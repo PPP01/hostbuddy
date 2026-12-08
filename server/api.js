@@ -296,6 +296,12 @@ export function createApp(deps) {
   }
 
   // Einstellungen und Klappzustand hängen nicht von der SSH-Konfiguration ab.
+  // Nach dem Speichern den Automount-Dienst abgleichen; dessen Hinweis (falls vorhanden) geht an die Oberfläche.
+  async function syncAutomount(next) {
+    const sync = await automountService.sync(activePersistentCount(next));
+    return sync?.note ? { note: sync.note } : {};
+  }
+
   async function mutateStateLocal(res, fn, extra) {
     try {
       const next = fn(stateStore.load());
@@ -964,6 +970,7 @@ export function createApp(deps) {
     }],
 
     // Kennzeichnet einen SSH-Host (auch fremd) als »Nur Konfiguration« oder hebt es auf; ändert nur den Zustand.
+    // Der Automount-Dienst wird abgeglichen, weil gekennzeichnete Hosts nicht mitzählen.
     ['POST /api/hosts/config-only', async (_req, res, body) => {
       if (typeof body.configOnly !== 'boolean') {
         sendJson(res, 400, { error: 'Ungültiger Wert für configOnly.' });
@@ -973,7 +980,7 @@ export function createApp(deps) {
       if (!known) return;
       const { host } = known;
       if (body.configOnly && rejectMounted(res, host)) return;
-      await mutateStateLocal(res, (s) => setConfigOnly(s, host.alias, body.configOnly));
+      await mutateStateLocal(res, (s) => setConfigOnly(s, host.alias, body.configOnly), syncAutomount);
     }],
 
     ['POST /api/groups', async (_req, res, body) => {
@@ -1084,12 +1091,7 @@ export function createApp(deps) {
         return;
       }
       if (body.persistent && entry.kind === KIND.SSH && rejectConfigOnly(res, entry.alias)) return;
-      // Nach dem Speichern den Dienst abgleichen; dessen Hinweis (falls vorhanden) geht an die Oberfläche.
-      const finish = async (next) => {
-        const sync = await automountService.sync(activePersistentCount(next));
-        return sync?.note ? { note: sync.note } : {};
-      };
-      await mutateEntry(res, entry, (s, resolved) => setPersistent(s, resolved, body.persistent), finish);
+      await mutateEntry(res, entry, (s, resolved) => setPersistent(s, resolved, body.persistent), syncAutomount);
     }],
 
     ['POST /api/targets', async (_req, res, body) => {
