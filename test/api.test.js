@@ -4726,12 +4726,12 @@ describe('Einhängen bei Zugriff (#15)', () => {
       }
     });
 
-    it('Aushängen eines eingehängten Automounts über den Helfer, BUSY wie bisher; sonst wie bisher', async () => {
+    it('Aushängen eines eingehängten Automounts über den Helfer und pausieren, BUSY ohne Pause; sonst wie bisher', async () => {
       let { h, post } = await setup({ initialState: mountState(), onAccessStates: { [NAME]: 'mounted' } });
       try {
         let res = await post('/api/unmount', { alias: 'docker1', path: '/opt/app', lazy: true });
         assert.equal(res.status, 200);
-        assert.deepEqual(sideEffects(h), [['unmount', NAME, { lazy: true }]]);
+        assert.deepEqual(sideEffects(h), [['unmount', NAME, { lazy: true }], ['disarm', NAME]]);
         assert.deepEqual(h.mountCalls, []);
 
         // Wartet nur: kein Helferaufruf, das normale Aushängen entscheidet (hier: Fake hängt aus).
@@ -4753,6 +4753,8 @@ describe('Einhängen bei Zugriff (#15)', () => {
         const res = await post('/api/unmount', { alias: 'docker1', path: '/opt/app' });
         assert.equal(res.status, 409);
         assert.deepEqual(await res.json(), { error: 'Aushängen fehlgeschlagen: target is busy', code: 'BUSY' });
+        // Belegt: nichts ausgehängt, also bleibt der Automount scharf.
+        assert.deepEqual(sideEffects(h), [['unmount', NAME, { lazy: false }]]);
       } finally {
         await h.stop();
       }

@@ -56,11 +56,19 @@ const ssh = {
     };
     return mounts.mount(host.alias, Object.keys(opts).length > 0 ? opts : undefined);
   },
-  /** Ein eingehängter Automount (#15) geht an den Helfer, alles andere an fusermount3. */
-  unmount(entry, { lazy }, { mounts, onAccess }) {
+  /**
+   * Ein eingehängter Automount (#15) geht an den Helfer und wird danach pausiert (disarm), sonst hängte ihn der nächste
+   * Zugriff gleich wieder ein; »Einhängen« (mountOnAccess) oder der Login-Dienst schalten ihn wieder scharf. Alles
+   * andere geht an fusermount3.
+   */
+  async unmount(entry, { lazy }, { mounts, onAccess }) {
     const name = onAccessName(entry);
-    if (onAccess.state(name) === 'mounted') return onAccess.unmount(name, { lazy });
-    return mounts.unmount(entry.alias, { lazy, path: entry.path });
+    if (onAccess.state(name) === 'mounted') {
+      await onAccess.unmount(name, { lazy });
+      await onAccess.disarm(name);
+      return;
+    }
+    await mounts.unmount(entry.alias, { lazy, path: entry.path });
   },
   label: entryLabel,
   /** Teilmounts landen nicht im Verlauf; der Verlauf gehört dem Host. */

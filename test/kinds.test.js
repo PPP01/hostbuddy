@@ -152,7 +152,8 @@ function fakeOnAccess(calls, states = {}) {
     arm: async (arg) => { calls.push(['arm', arg]); current.set(arg.name, 'waiting'); },
     syncLink: (...args) => { calls.push(['syncLink', ...args]); },
     mountNow: async (arg) => { calls.push(['mountNow', arg]); current.set(arg.name, 'mounted'); },
-    unmount: async (...args) => { calls.push(['unmount', ...args]); }
+    unmount: async (...args) => { calls.push(['unmount', ...args]); current.set(args[0], 'waiting'); },
+    disarm: async (name) => { calls.push(['disarm', name]); current.delete(name); }
   };
 }
 
@@ -175,7 +176,7 @@ test('ssh: mount mit onAccess-Ziel schaltet bei Bedarf scharf und greift zu, ohn
   ]);
 });
 
-test('ssh: unmount geht bei eingehängtem Automount an den Helfer, sonst an sshfs', async () => {
+test('ssh: unmount hängt einen Automount über den Helfer aus und pausiert ihn, sonst sshfs', async () => {
   const k = MOUNT_KINDS.ssh;
   const calls = [];
   const name = onAccessName({ alias: 'pi', path: '/opt/x' });
@@ -184,6 +185,8 @@ test('ssh: unmount geht bei eingehängtem Automount an den Helfer, sonst an sshf
   await k.unmount({ kind: 'ssh', alias: 'pi' }, { lazy: false }, b);
   assert.deepEqual(calls, [
     ['unmount', name, { lazy: true }],
+    // Pausieren bis zum nächsten Einhängen oder Login: sonst hängt jeder Zugriff gleich wieder ein.
+    ['disarm', name],
     ['ssh.unmount', 'pi', { lazy: false, path: undefined }]
   ]);
 });
