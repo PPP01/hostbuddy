@@ -1,5 +1,6 @@
 import { findHost } from './sshconfig.js';
 import { findMount } from './mounts.js';
+import { onAccessName } from './onAccess.js';
 import { findShare } from './smb.js';
 import { findSmbServer, updateSmbServer } from './state.js';
 import { resolveStoredPassword, resolveSmbCreds } from './credentials.js';
@@ -12,6 +13,21 @@ export const KIND = Object.freeze({ SSH: 'ssh', SMB: 'smb' });
 // Eine Beschreibung je Art. Jede Funktion delegiert an das Backend bzw. an credentials.js.
 // Ganz-Host heißt bei SSH `path === undefined`. Aushängen braucht keine Konfiguration,
 // daher bekommt `unmount` kein Ziel und arbeitet nur mit den Eingaben und /proc/mounts.
+
+/**
+ * Einhängen bei Zugriff (#15): ist der Automount nicht scharf, erst scharf schalten und den Link am Ziel legen, dann
+ * zugreifen. Liefert einen Eintrag wie die Mount-Liste (Mountpunkt = Link).
+ */
+async function mountOnAccess(host, entry, mountTarget, onAccess) {
+  const remotePath = entry.path ?? '/';
+  const name = onAccessName({ alias: host.alias, path: entry.path });
+  if (onAccess.state(name) === 'off') {
+    await onAccess.arm({ name, alias: host.alias, remotePath, ...mountTarget.onAccess });
+    onAccess.syncLink(mountTarget.path, name, true);
+  }
+  await onAccess.mountNow({ name, alias: host.alias });
+  return { alias: host.alias, remotePath, mountpoint: mountTarget.path, partial: entry.path !== undefined, onAccess: true };
+}
 
 const ssh = {
   /** Zustandsänderungen an SSH-Einträgen brauchen die vollständig gelesene SSH-Konfiguration. */
@@ -30,8 +46,9 @@ const ssh = {
   resolveCreds: (host, body, state, secrets) => resolveStoredPassword('ssh', host.alias, body, state, secrets),
   /** Nach einer Anmeldung gibt es bei SSH außer dem Passwort nichts zu merken. */
   loginUpdate: () => null,
-  /** mountTarget: eigenes Ziel ({ path, shared }) oder undefined (#9). */
-  mount(host, entry, creds, { mounts }, mountTarget) {
+  /** mountTarget: eigenes Ziel ({ path, shared, onAccess? }) oder undefined (#9); mit onAccess über den Automount (#15). */
+  mount(host, entry, creds, { mounts, onAccess }, mountTarget) {
+    if (mountTarget?.onAccess) return mountOnAccess(host, entry, mountTarget, onAccess);
     const opts = {
       ...(creds.password !== undefined ? { password: creds.password } : {}),
       ...(entry.path ? { path: entry.path } : {}),
@@ -39,7 +56,12 @@ const ssh = {
     };
     return mounts.mount(host.alias, Object.keys(opts).length > 0 ? opts : undefined);
   },
-  unmount: (entry, { lazy }, { mounts }) => mounts.unmount(entry.alias, { lazy, path: entry.path }),
+  /** Ein eingehängter Automount (#15) geht an den Helfer, alles andere an fusermount3. */
+  unmount(entry, { lazy }, { mounts, onAccess }) {
+    const name = onAccessName(entry);
+    if (onAccess.state(name) === 'mounted') return onAccess.unmount(name, { lazy });
+    return mounts.unmount(entry.alias, { lazy, path: entry.path });
+  },
   label: entryLabel,
   /** Teilmounts landen nicht im Verlauf; der Verlauf gehört dem Host. */
   recentEntry: (entry) => (entry.path === undefined ? { kind: KIND.SSH, alias: entry.alias } : null),

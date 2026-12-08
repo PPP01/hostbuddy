@@ -10,6 +10,7 @@ import { createSmb } from '../server/smb.js';
 import { createMounts } from '../server/mounts.js';
 import { normalizeRemotePath } from '../server/paths.js';
 import { DEFAULT_TRAY } from '../server/state.js';
+import { onAccessName } from '../server/onAccess.js';
 
 const TRAY_KEY = 'k'.repeat(64);
 
@@ -54,6 +55,27 @@ function makeHarness(overrides = {}) {
     },
     ...overrides.secrets
   };
+
+  // Fake für Einhängen bei Zugriff (#15): Zustand je Name (Standard »off«), Aufrufprotokoll in onAccessCalls.
+  // overrides.onAccess ersetzt einzelne Methoden; protokolliert wird trotzdem.
+  const onAccessStates = new Map(Object.entries(overrides.onAccessStates ?? {}));
+  const onAccessCalls = [];
+  const onAccessImpl = {
+    available: () => true,
+    state: (name) => onAccessStates.get(name) ?? 'off',
+    fstabAt: () => null,
+    checkConnection: async () => {},
+    arm: async ({ name }) => { onAccessStates.set(name, 'waiting'); },
+    disarm: async (name) => { onAccessStates.delete(name); },
+    unmount: async (name) => { onAccessStates.set(name, 'waiting'); },
+    mountNow: async ({ name }) => { onAccessStates.set(name, 'mounted'); },
+    syncLink: () => {},
+    ...overrides.onAccess
+  };
+  const onAccess = Object.fromEntries(Object.entries(onAccessImpl).map(([fn, impl]) => [
+    fn,
+    fn === 'available' || fn === 'state' ? impl : (...args) => { onAccessCalls.push([fn, ...args]); return impl(...args); }
+  ]));
 
   const deps = {
     guard: null,
@@ -147,6 +169,7 @@ function makeHarness(overrides = {}) {
       }
     },
     secrets,
+    onAccess,
     listKeys: () => ['id_ed25519'],
     exists: overrides.exists ?? (async () => true),
     uiDir,
@@ -172,6 +195,8 @@ function makeHarness(overrides = {}) {
     smbCalls,
     secretStore,
     secretCalls,
+    onAccessCalls,
+    onAccessStates,
     getSaveCalls: () => saveCalls,
     getState: () => state,
     setState: (next) => { state = next; },
@@ -2948,7 +2973,7 @@ describe('Eigene Mount-Ziele (#9)', () => {
       let res = await post('/api/targets', { entry: folder, target: '~/projekte/app', shared: false });
       assert.equal(res.status, 200);
       assert.deepEqual(h.getState().targets, [{ ...folder, target: '~/projekte/app' }]);
-      assert.deepEqual((await (await get('/api/hosts')).json()).targets, [{ ...folder, target: '~/projekte/app', onAccess: null }]);
+      assert.deepEqual((await (await get('/api/hosts')).json()).targets, [{ ...folder, target: '~/projekte/app', onAccess: null, fstabUnit: null }]);
 
       res = await post('/api/targets', { entry: folder, target: `${h.home}/projekte/app2`, shared: true });
       assert.equal(res.status, 200);
@@ -4152,5 +4177,568 @@ describe('Hosts bearbeiten und löschen', () => {
         await h.stop();
       }
     });
+  });
+});
+
+describe('Einhängen bei Zugriff (#15)', () => {
+  const folder = { kind: 'ssh', alias: 'docker1', path: '/opt/app' };
+  const whole = { kind: 'ssh', alias: 'docker1' };
+  const ON = { idleMinutes: 10, followSymlinks: false };
+  const NAME = onAccessName(folder);
+  const WHOLE_NAME = onAccessName(whole);
+  const managedHost = (alias) => ({
+    alias,
+    sourceFile: '/h/.ssh/hostdock.config',
+    options: [{ key: 'HostName', value: '10.0.0.1' }],
+    block: { file: '/h/.ssh/hostdock.config', start: 2, end: 4 },
+    sharedBlock: false,
+    managed: true
+  });
+  const baseState = (extra = {}) => ({ seeded: true, groups: [], hostGroup: {}, favorites: [], ...extra });
+  // Gespeichertes Ziel mit Einhängen bei Zugriff, wie setTarget es ablegt.
+  const armedTarget = (entry, target, onAccess = { idleMinutes: 10 }) => ({ ...entry, target, shared: true, onAccess });
+  const coded = (code, message) => Object.assign(new Error(message), { code });
+  const busy = (p) => Object.assign(coded('MOUNT_FAILED', `Ziel ist belegt: ${p}`), { permanent: true });
+  // Aufrufe mit Seitenwirkung (ohne Prüfungen wie checkConnection und fstabAt).
+  const sideEffects = (h) => h.onAccessCalls.filter(([fn]) => ['arm', 'disarm', 'syncLink', 'unmount', 'mountNow'].includes(fn));
+
+  async function setup(overrides = {}) {
+    const syncCalls = [];
+    const automountService = { sync: async (count) => { syncCalls.push(count); return {}; } };
+    const h = makeHarness({
+      initialState: baseState(),
+      hostsResult: { hosts: [managedHost('docker1')], groupHints: {}, complete: true },
+      ...overrides,
+      deps: { automountService, ...overrides.deps }
+    });
+    const baseUrl = await h.start();
+    const cookie = await authCookie(baseUrl);
+    const post = (route, body) => fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-SSM': '1' },
+      body: JSON.stringify(body)
+    });
+    const get = (route) => fetch(`${baseUrl}${route}`, { headers: { Cookie: cookie } });
+    const at = (rel) => path.join(h.home, rel);
+    return { h, post, get, syncCalls, at };
+  }
+
+  describe('POST /api/targets', () => {
+    it('lehnt ungültige Angaben, SMB und fehlendes Ziel mit 400 INVALID ab – ohne Helferaufruf', async () => {
+      const { h, post } = await setup({ initialState: baseState({ smb: [{ host: 'nas.local', user: '', domain: '' }] }) });
+      try {
+        const bad = [{ idleMinutes: 0 }, { idleMinutes: 1441 }, { idleMinutes: 1.5 }, { idleMinutes: '10' }, { idleMinutes: 10, followSymlinks: 'ja' }, 'an', [10]];
+        for (const onAccess of bad) {
+          const res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: true, onAccess });
+          assert.equal(res.status, 400, JSON.stringify(onAccess));
+          assert.equal((await res.json()).code, 'INVALID', JSON.stringify(onAccess));
+        }
+        let res = await post('/api/targets', { entry: { kind: 'smb', host: 'nas.local', share: 'F' }, target: '~/f', shared: false, onAccess: ON });
+        assert.equal(res.status, 400);
+        assert.equal((await res.json()).code, 'INVALID');
+        res = await post('/api/targets', { entry: folder, target: null, shared: true, onAccess: ON });
+        assert.equal(res.status, 400);
+        assert.equal((await res.json()).code, 'INVALID');
+        assert.deepEqual(h.onAccessCalls, []);
+        assert.equal(h.getState().targets, undefined);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    for (const [title, overrides, expected] of [
+      ['fehlender Helfer → 409 UNAVAILABLE', { onAccess: { available: () => false } },
+        { error: 'Dafür fehlt der Helfer: sudo bin/install-automount', code: 'UNAVAILABLE' }],
+      ['gemerktes Passwort → 409 PASSWORD', { initialState: baseState({ passwords: ['docker1'] }) },
+        { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD' }],
+      ['fstab-Automount → 409 FSTAB mit Unit', { onAccess: { fstabAt: () => ({ unit: 'home-u-p-app.automount' }) } },
+        { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: 'home-u-p-app.automount' }],
+      ['Verbindungsfehler → 409 MOUNT_FAILED mit dessen Text',
+        { onAccess: { checkConnection: async () => { throw coded('MOUNT_FAILED', 'Permission denied (publickey).'); } } },
+        { error: 'Permission denied (publickey).', code: 'MOUNT_FAILED' }]
+    ]) {
+      it(`lehnt ab: ${title}, ohne arm und ohne Speichern`, async () => {
+        const { h, post } = await setup(overrides);
+        try {
+          const res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: false, onAccess: ON });
+          assert.equal(res.status, 409);
+          assert.deepEqual(await res.json(), expected);
+          assert.deepEqual(sideEffects(h), []);
+          assert.equal(h.getState().targets, undefined);
+        } finally {
+          await h.stop();
+        }
+      });
+    }
+
+    it('lehnt einen eingehängten Automount (409 MOUNTED) und ein doppeltes Ziel im Trockenlauf ab, bevor geprüft wird', async () => {
+      const { h, post } = await setup({
+        initialState: baseState({ targets: [{ ...whole, target: '~/p/app' }] }),
+        mounted: [{ alias: 'docker1', remotePath: '/srv', mountpoint: '/h/p/srv', partial: true, onAccess: true }]
+      });
+      try {
+        let res = await post('/api/targets', { entry: { ...folder, path: '/srv' }, target: '~/p/srv', shared: true, onAccess: ON });
+        assert.equal(res.status, 409);
+        assert.equal((await res.json()).code, 'MOUNTED');
+        res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: true, onAccess: ON });
+        assert.equal(res.status, 400);
+        assert.deepEqual(await res.json(), { error: 'Ziel ist schon vergeben an docker1.', code: 'CONFLICT' });
+        assert.deepEqual(h.onAccessCalls, []);
+        assert.deepEqual(h.getState().targets, [{ ...whole, target: '~/p/app' }]);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('prüft fstab am aufgelösten Ziel (echter Elternordner), damit ein verlinktes Home passt', async () => {
+      const { h, post, at } = await setup();
+      try {
+        fs.mkdirSync(at('echt'));
+        fs.symlinkSync(at('echt'), at('link'));
+        assert.equal((await post('/api/targets', { entry: folder, target: '~/link/app', shared: true, onAccess: ON })).status, 200);
+        const checked = h.onAccessCalls.filter(([fn]) => fn === 'fstabAt');
+        assert.deepEqual(checked, [['fstabAt', path.join(fs.realpathSync(at('echt')), 'app')]]);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Einschalten prüft die Verbindung, ruft arm und dann syncLink, speichert und gleicht den Dienst ab', async () => {
+      const { h, post, syncCalls, at } = await setup();
+      try {
+        let res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: false, onAccess: ON });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true });
+        assert.deepEqual(h.onAccessCalls.map(([fn]) => fn), ['fstabAt', 'checkConnection', 'arm', 'syncLink']);
+        assert.deepEqual(h.onAccessCalls[1], ['checkConnection', 'docker1']);
+        assert.deepEqual(sideEffects(h), [
+          ['arm', { name: NAME, alias: 'docker1', remotePath: '/opt/app', idleMinutes: 10, followSymlinks: false }],
+          ['syncLink', at('p/app'), NAME, true]
+        ]);
+        assert.deepEqual(h.getState().targets, [armedTarget(folder, '~/p/app')]);
+        assert.deepEqual(syncCalls, [1]);
+
+        res = await post('/api/targets', { entry: whole, target: '~/p/host', shared: true, onAccess: { idleMinutes: 5, followSymlinks: true } });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h).slice(2), [
+          ['arm', { name: WHOLE_NAME, alias: 'docker1', remotePath: '/', idleMinutes: 5, followSymlinks: true }],
+          ['syncLink', at('p/host'), WHOLE_NAME, true]
+        ]);
+        assert.deepEqual(h.getState().targets.at(-1), armedTarget(whole, '~/p/host', { idleMinutes: 5, followSymlinks: true }));
+        assert.deepEqual(syncCalls, [1, 2]);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Ziel ist Ordner mit Inhalt: 400 »Ziel ist belegt: …«, disarm, Zustand unverändert', async () => {
+      const { h, post, syncCalls, at } = await setup({
+        onAccess: { syncLink: (p, _name, wanted) => { if (wanted) throw busy(p); } }
+      });
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: true, onAccess: ON });
+        assert.equal(res.status, 400);
+        assert.deepEqual(await res.json(), { error: `Ziel ist belegt: ${at('p/app')}`, code: 'INVALID' });
+        assert.deepEqual(sideEffects(h).map(([fn]) => fn), ['arm', 'syncLink', 'disarm']);
+        assert.deepEqual(sideEffects(h).at(-1), ['disarm', NAME]);
+        assert.equal(h.getState().targets, undefined);
+        assert.deepEqual(syncCalls, []);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Zielwechsel: erst neuer Link, dann alter weg, ohne neues arm; auf belegtes Ziel bleibt alles beim Alten', async () => {
+      const initialState = baseState({ targets: [armedTarget(folder, '~/p/a')] });
+      let { h, post, at } = await setup({ initialState, onAccessStates: { [NAME]: 'waiting' } });
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/b', shared: true, onAccess: ON });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [['syncLink', at('p/b'), NAME, true], ['syncLink', at('p/a'), NAME, false]]);
+        assert.deepEqual(h.getState().targets, [armedTarget(folder, '~/p/b')]);
+      } finally {
+        await h.stop();
+      }
+
+      ({ h, post, at } = await setup({
+        initialState,
+        onAccessStates: { [NAME]: 'waiting' },
+        onAccess: { syncLink: (p, _name, wanted) => { if (wanted) throw busy(p); } }
+      }));
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/b', shared: true, onAccess: ON });
+        assert.equal(res.status, 400);
+        assert.deepEqual(await res.json(), { error: `Ziel ist belegt: ${at('p/b')}`, code: 'INVALID' });
+        // Der alte Link bleibt, der Automount bleibt scharf.
+        assert.deepEqual(sideEffects(h), [['syncLink', at('p/b'), NAME, true]]);
+        assert.deepEqual(h.getState().targets, initialState.targets);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Leerlauf oder Symlink-Haken geändert bzw. nicht scharf → arm erneut', async () => {
+      const { h, post, at } = await setup({
+        initialState: baseState({ targets: [armedTarget(folder, '~/p/a')] }),
+        onAccessStates: { [NAME]: 'waiting' }
+      });
+      try {
+        assert.equal((await post('/api/targets', { entry: folder, target: '~/p/a', shared: true, onAccess: { idleMinutes: 20 } })).status, 200);
+        assert.deepEqual(sideEffects(h), [
+          ['arm', { name: NAME, alias: 'docker1', remotePath: '/opt/app', idleMinutes: 20, followSymlinks: false }],
+          ['syncLink', at('p/a'), NAME, true]
+        ]);
+        assert.deepEqual(h.getState().targets, [armedTarget(folder, '~/p/a', { idleMinutes: 20 })]);
+
+        h.onAccessCalls.length = 0;
+        assert.equal((await post('/api/targets', { entry: folder, target: '~/p/a', shared: true, onAccess: { idleMinutes: 20, followSymlinks: true } })).status, 200);
+        assert.deepEqual(sideEffects(h).map(([fn]) => fn), ['arm', 'syncLink']);
+
+        // Unverändert, aber nicht scharf (z. B. vor dem ersten Login-Lauf): Speichern schaltet scharf.
+        h.onAccessStates.delete(NAME);
+        h.onAccessCalls.length = 0;
+        assert.equal((await post('/api/targets', { entry: folder, target: '~/p/a', shared: true, onAccess: { idleMinutes: 20, followSymlinks: true } })).status, 200);
+        assert.deepEqual(sideEffects(h).map(([fn]) => fn), ['arm', 'syncLink']);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Abschalten und Ziel entfernen: erst disarm, dann Link weg; scheitert disarm, bleibt der Zustand', async () => {
+      const initialState = baseState({ targets: [armedTarget(folder, '~/p/a')] });
+      let { h, post, syncCalls, at } = await setup({ initialState, onAccessStates: { [NAME]: 'waiting' } });
+      try {
+        let res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [['disarm', NAME], ['syncLink', at('p/a'), NAME, false]]);
+        assert.deepEqual(h.getState().targets, [{ ...folder, target: '~/p/a', shared: true }]);
+        assert.deepEqual(syncCalls, [0]);
+
+        h.setState(initialState);
+        h.onAccessCalls.length = 0;
+        res = await post('/api/targets', { entry: folder, target: null, shared: false, onAccess: null });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [['disarm', NAME], ['syncLink', at('p/a'), NAME, false]]);
+        assert.deepEqual(h.getState().targets, []);
+        assert.equal(h.onAccessCalls.some(([fn]) => fn === 'checkConnection'), false);
+      } finally {
+        await h.stop();
+      }
+
+      ({ h, post, syncCalls } = await setup({
+        initialState,
+        onAccess: { disarm: async () => { throw coded('MOUNT_FAILED', 'Bei Zugriff einhängen ließ sich nicht abbauen: kaputt'); } }
+      }));
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: true });
+        assert.equal(res.status, 502);
+        assert.deepEqual(await res.json(), { error: 'Bei Zugriff einhängen ließ sich nicht abbauen: kaputt', code: 'MOUNT_FAILED' });
+        assert.deepEqual(sideEffects(h), [['disarm', NAME]]);
+        assert.deepEqual(h.getState().targets, initialState.targets);
+        assert.deepEqual(syncCalls, []);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('ohne onAccess vorher und nachher: keine Helferaufrufe, kein Dienstabgleich', async () => {
+      const { h, post, syncCalls } = await setup();
+      try {
+        assert.equal((await post('/api/targets', { entry: folder, target: '~/p/a', shared: false })).status, 200);
+        assert.deepEqual(h.onAccessCalls, []);
+        assert.deepEqual(syncCalls, []);
+      } finally {
+        await h.stop();
+      }
+    });
+  });
+
+  it('⚓ einschalten und Passwort merken werden bei onAccess abgelehnt', async () => {
+    const { h, post } = await setup({ initialState: baseState({ targets: [armedTarget(folder, '~/p/a')] }) });
+    try {
+      let res = await post('/api/persistent', { entry: folder, persistent: true });
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { error: 'Wird bei Zugriff eingehängt.', code: 'CONFLICT' });
+      assert.equal(h.getState().persistent, undefined);
+
+      // Auch wenn nur ein Ordner des Hosts bei Zugriff eingehängt wird.
+      res = await post('/api/hosts/password', { alias: 'DOCKER1', password: 'geheim' });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { error: 'Erst »Bei Zugriff einhängen« ausschalten.', code: 'CONFLICT' });
+      assert.deepEqual(h.secretCalls, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  describe('Host löschen, umbenennen, Nur Konfiguration', () => {
+    const armedState = () => baseState({ targets: [armedTarget(whole, '~/p/h'), armedTarget(folder, '~/p/a')] });
+
+    it('Löschen baut nach dem Entfernen ab und gleicht den Dienst ab; Fehler als note', async () => {
+      let { h, post, syncCalls, at } = await setup({ initialState: armedState() });
+      try {
+        const res = await post('/api/hosts/delete', { alias: 'docker1' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true, backupPath: null });
+        assert.deepEqual(h.hostFileCalls.map((c) => c.fn), ['remove']);
+        assert.deepEqual(sideEffects(h), [
+          ['disarm', WHOLE_NAME], ['syncLink', at('p/h'), WHOLE_NAME, false],
+          ['disarm', NAME], ['syncLink', at('p/a'), NAME, false]
+        ]);
+        assert.deepEqual(syncCalls, [0]);
+      } finally {
+        await h.stop();
+      }
+
+      ({ h, post, syncCalls } = await setup({
+        initialState: armedState(),
+        onAccess: { disarm: async () => { throw coded('MOUNT_FAILED', 'abbauen kaputt'); } }
+      }));
+      try {
+        const res = await post('/api/hosts/delete', { alias: 'docker1' });
+        assert.equal(res.status, 200);
+        const { note } = await res.json();
+        assert.match(note, /docker1: abbauen kaputt/);
+        assert.match(note, /docker1: \/opt\/app: abbauen kaputt/);
+      } finally {
+        await h.stop();
+      }
+
+      // Ohne Fehler im Konfigurationsschritt kein Abbau.
+      ({ h, post } = await setup({ initialState: armedState(), hostFileError: Object.assign(new Error('x'), { code: 'EACCES' }) }));
+      try {
+        assert.equal((await post('/api/hosts/delete', { alias: 'docker1' })).status, 500);
+        assert.deepEqual(h.onAccessCalls, []);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Umbenennen baut unter dem alten Namen ab und unter dem neuen auf; Fehler als note', async () => {
+      const NEW = onAccessName({ alias: 'docker2', path: '/opt/app' });
+      let { h, post, at } = await setup({ initialState: baseState({ targets: [armedTarget(folder, '~/p/a')] }) });
+      try {
+        let res = await post('/api/hosts/update', { alias: 'docker1', options: [{ key: 'HostName', value: '10.0.0.2' }] });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.onAccessCalls, [], 'ohne Umbenennen kein Umbau');
+
+        res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker2', options: [{ key: 'HostName', value: '10.0.0.1' }] });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true, backupPath: null });
+        assert.deepEqual(sideEffects(h), [
+          ['disarm', NAME],
+          ['syncLink', at('p/a'), NAME, false],
+          ['arm', { name: NEW, alias: 'docker2', remotePath: '/opt/app', idleMinutes: 10, followSymlinks: false }],
+          ['syncLink', at('p/a'), NEW, true]
+        ]);
+        assert.deepEqual(h.getState().targets, [armedTarget({ ...folder, alias: 'docker2' }, '~/p/a')]);
+      } finally {
+        await h.stop();
+      }
+
+      ({ h, post } = await setup({
+        initialState: baseState({ targets: [armedTarget(folder, '~/p/a')] }),
+        onAccess: { arm: async () => { throw coded('MOUNT_FAILED', 'Bei Zugriff einhängen ließ sich nicht einrichten: kaputt'); } }
+      }));
+      try {
+        const res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker2', options: [{ key: 'HostName', value: '10.0.0.1' }] });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.match(body.note, /docker2: \/opt\/app: Bei Zugriff einhängen ließ sich nicht einrichten: kaputt/);
+        assert.equal(h.getState().targets[0].alias, 'docker2');
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Nur Konfiguration baut ab (und beim Aufheben wieder auf), dann Dienstabgleich; Fehler als note', async () => {
+      let { h, post, syncCalls, at } = await setup({ initialState: baseState({ targets: [armedTarget(folder, '~/p/a')] }) });
+      try {
+        let res = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true });
+        assert.deepEqual(sideEffects(h), [['disarm', NAME], ['syncLink', at('p/a'), NAME, false]]);
+        assert.deepEqual(syncCalls, [0]);
+
+        h.onAccessCalls.length = 0;
+        res = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.onAccessCalls, [], 'unverändert: kein Umbau');
+
+        res = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: false });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [
+          ['arm', { name: NAME, alias: 'docker1', remotePath: '/opt/app', idleMinutes: 10, followSymlinks: false }],
+          ['syncLink', at('p/a'), NAME, true]
+        ]);
+        assert.deepEqual(syncCalls, [0, 0, 1]);
+      } finally {
+        await h.stop();
+      }
+
+      ({ h, post } = await setup({
+        initialState: baseState({ targets: [armedTarget(folder, '~/p/a')] }),
+        onAccess: { disarm: async () => { throw coded('MOUNT_FAILED', 'abbauen kaputt'); } }
+      }));
+      try {
+        const res = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: true });
+        assert.equal(res.status, 200);
+        assert.match((await res.json()).note, /docker1: \/opt\/app: abbauen kaputt/);
+        assert.deepEqual(h.getState().configOnly, ['docker1']);
+      } finally {
+        await h.stop();
+      }
+    });
+  });
+
+  describe('Einhängen, Aushängen, Öffnen', () => {
+    // Gemerktes Passwort samt kaputtem Schlüsselbund: Ein Aufruf von resolveCreds würde 401 liefern.
+    const mountState = () => baseState({ targets: [armedTarget(folder, '~/p/a')], passwords: ['docker1'] });
+
+    it('Einhängen schaltet bei Bedarf scharf und greift zu – ohne Zugangsdaten und sshfs', async () => {
+      const { h, post, at } = await setup({ initialState: mountState(), secretsGetError: new Error('kein Schlüsselbund') });
+      try {
+        let res = await post('/api/mount', { alias: 'docker1', path: '/opt/app' });
+        assert.equal(res.status, 200);
+        assert.equal((await res.json()).ok, true);
+        assert.deepEqual(sideEffects(h), [
+          ['arm', { name: NAME, alias: 'docker1', remotePath: '/opt/app', idleMinutes: 10, followSymlinks: false }],
+          ['syncLink', at('p/a'), NAME, true],
+          ['mountNow', { name: NAME, alias: 'docker1' }]
+        ]);
+        assert.deepEqual(h.secretCalls, []);
+        assert.deepEqual(h.mountCalls, []);
+
+        h.onAccessStates.set(NAME, 'waiting');
+        h.onAccessCalls.length = 0;
+        res = await post('/api/mount', { alias: 'docker1', path: '/opt/app' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [['mountNow', { name: NAME, alias: 'docker1' }]]);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Zeitlimit beim Einhängen liefert die Meldung und blockiert andere Routen nicht', async () => {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const { h, post, get } = await setup({
+        initialState: mountState(),
+        onAccessStates: { [NAME]: 'waiting' },
+        onAccess: {
+          mountNow: async () => {
+            await gate;
+            throw coded('TIMEOUT', 'Server antwortet nicht (Zeitlimit beim Einhängen).');
+          }
+        }
+      });
+      try {
+        const pending = post('/api/mount', { alias: 'docker1', path: '/opt/app' });
+        const started = () => h.onAccessCalls.some(([fn]) => fn === 'mountNow');
+        for (let i = 0; i < 200 && !started(); i++) await new Promise((r) => setTimeout(r, 5));
+        assert.ok(started(), 'mountNow läuft');
+        // Während das Einhängen hängt, antworten andere Routen.
+        assert.equal((await get('/api/hosts')).status, 200);
+        release();
+        const res = await pending;
+        assert.equal(res.status, 504);
+        assert.deepEqual(await res.json(), { error: 'Server antwortet nicht (Zeitlimit beim Einhängen).', code: 'TIMEOUT' });
+      } finally {
+        release();
+        await h.stop();
+      }
+    });
+
+    it('Anmeldefehler beim Einhängen wird kein 401', async () => {
+      const { h, post } = await setup({
+        initialState: mountState(),
+        onAccessStates: { [NAME]: 'waiting' },
+        onAccess: { mountNow: async () => { throw coded('MOUNT_FAILED', 'Permission denied (publickey).'); } }
+      });
+      try {
+        const res = await post('/api/mount', { alias: 'docker1', path: '/opt/app' });
+        assert.equal(res.status, 502);
+        assert.deepEqual(await res.json(), { error: 'Permission denied (publickey).', code: 'MOUNT_FAILED' });
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Aushängen eines eingehängten Automounts über den Helfer, BUSY wie bisher; sonst wie bisher', async () => {
+      let { h, post } = await setup({ initialState: mountState(), onAccessStates: { [NAME]: 'mounted' } });
+      try {
+        let res = await post('/api/unmount', { alias: 'docker1', path: '/opt/app', lazy: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), [['unmount', NAME, { lazy: true }]]);
+        assert.deepEqual(h.mountCalls, []);
+
+        // Wartet nur: kein Helferaufruf, das normale Aushängen entscheidet (hier: Fake hängt aus).
+        h.onAccessCalls.length = 0;
+        res = await post('/api/unmount', { alias: 'docker1', path: '/opt/app' });
+        assert.equal(res.status, 200);
+        assert.deepEqual(sideEffects(h), []);
+        assert.deepEqual(h.mountCalls, [{ unmount: 'docker1', opts: { lazy: false, path: '/opt/app' } }]);
+      } finally {
+        await h.stop();
+      }
+
+      ({ h, post } = await setup({
+        initialState: mountState(),
+        onAccessStates: { [NAME]: 'mounted' },
+        onAccess: { unmount: async () => { throw coded('BUSY', 'Aushängen fehlgeschlagen: target is busy'); } }
+      }));
+      try {
+        const res = await post('/api/unmount', { alias: 'docker1', path: '/opt/app' });
+        assert.equal(res.status, 409);
+        assert.deepEqual(await res.json(), { error: 'Aushängen fehlgeschlagen: target is busy', code: 'BUSY' });
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('POST /api/open mit code öffnet den Linkpfad eines eingehängten Automounts', async () => {
+      const link = '/home/u/p/a';
+      const { h, post } = await setup({
+        initialState: mountState(),
+        mounted: [{ alias: 'docker1', remotePath: '/opt/app', mountpoint: link, partial: true, onAccess: true }]
+      });
+      try {
+        const res = await post('/api/open', { alias: 'docker1', path: '/opt/app', kind: 'code' });
+        assert.equal(res.status, 200);
+        assert.equal((await res.json()).path, link);
+        assert.deepEqual(h.workspaceCalls, [{ folder: link, mode: 'replace' }]);
+      } finally {
+        await h.stop();
+      }
+    });
+  });
+
+  it('Ansicht liefert waiting, fstabUnit je Ziel und onAccessAvailable', async () => {
+    const targets = [armedTarget(whole, '~/p/h'), armedTarget(folder, '~/p/a'), { ...folder, path: '/srv', target: '~/p/s' }];
+    let { h, get, at } = await setup({
+      initialState: baseState({ targets }),
+      onAccessStates: { [WHOLE_NAME]: 'waiting', [NAME]: 'mounted' },
+      onAccess: { fstabAt: (p) => (p.endsWith('/p/s') ? { unit: 'home-u-p-s.automount' } : null) }
+    });
+    try {
+      const view = await (await get('/api/hosts')).json();
+      const host = view.groups.flatMap((g) => g.hosts).find((x) => x.alias === 'docker1');
+      assert.equal(host.onAccess, true);
+      assert.equal(host.waiting, true);
+      assert.deepEqual(host.onAccessPaths, ['/opt/app']);
+      assert.deepEqual(host.waitingPaths, []);
+      assert.deepEqual(view.targets.map((t) => [t.target, t.fstabUnit]), [['~/p/h', null], ['~/p/a', null], ['~/p/s', 'home-u-p-s.automount']]);
+      assert.deepEqual(h.onAccessCalls.filter(([fn]) => fn === 'fstabAt').map(([, p]) => p), [at('p/h'), at('p/a'), at('p/s')]);
+      assert.equal(view.onAccessAvailable, true);
+    } finally {
+      await h.stop();
+    }
+
+    ({ h, get } = await setup({ onAccess: { available: () => false } }));
+    try {
+      assert.equal((await (await get('/api/hosts')).json()).onAccessAvailable, false);
+    } finally {
+      await h.stop();
+    }
   });
 });

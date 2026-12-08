@@ -831,6 +831,16 @@ describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Zie
     assert.deepEqual(makeMounts(async () => result()).list(), []);
   });
 
+  it('unmount lässt eingehängte Automounts (#15) in Ruhe: kein fusermount3 auf den Link', async () => {
+    const calls = [];
+    const automount = { alias: 'ha', remotePath: '/config', mountpoint: '/home/u/p/cfg', partial: true, onAccess: true };
+    const mounts = makeMounts(async (cmd, args) => { calls.push({ cmd, args }); return result(); }, {
+      onAccessMounts: () => [automount]
+    });
+    await assert.rejects(() => mounts.unmount('ha', { path: '/config' }), { code: 'NOT_MOUNTED' });
+    assert.deepEqual(calls, []);
+  });
+
   it('sshfsArgs hängt allow_other nur auf Wunsch an', () => {
     assert.ok(sshfsArgs('a', '/m/a', { allowOther: true })[3].endsWith(',allow_other'));
     assert.ok(!sshfsArgs('a', '/m/a')[3].includes('allow_other'));

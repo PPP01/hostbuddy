@@ -353,7 +353,8 @@ export function createMounts(deps) {
     return unmountWith({
       queue,
       key: alias,
-      findMounted: () => findMount(list(), alias, partialPath),
+      // Automounts (#15) hängt nur der Helfer aus; fusermount3 auf ihren Link darf nie laufen.
+      findMounted: () => findMount(list().filter((m) => !m.onAccess), alias, partialPath),
       notMountedMessage: partialPath === undefined
         ? `Host "${alias}" ist nicht eingehängt.`
         : `Ordner "${partialPath}" von "${alias}" ist nicht eingehängt.`,

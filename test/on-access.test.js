@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createOnAccess, fstabAutomountAt, onAccessName, systemdPathUnit } from '../server/onAccess.js';
+import { createOnAccess, fstabAutomountAt, onAccessLinks, onAccessName, systemdPathUnit } from '../server/onAccess.js';
 import { makeTempHome } from './helpers.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -168,8 +168,8 @@ describe('createOnAccess: Zustand und Erkennung', () => {
       ['nas-55555555', '/home/patric/projekte/fremd']
     ]);
     assert.deepEqual(onAccess.mountedLinks(links), [
-      { alias: 'ha', remotePath: '/', mountpoint: '/home/patric/projekte/ha', partial: false },
-      { alias: 'ha', remotePath: '/addon_configs', mountpoint: '/home/patric/projekte/addons', partial: true }
+      { alias: 'ha', remotePath: '/', mountpoint: '/home/patric/projekte/ha', partial: false, onAccess: true },
+      { alias: 'ha', remotePath: '/addon_configs', mountpoint: '/home/patric/projekte/addons', partial: true, onAccess: true }
     ]);
     assert.deepEqual(onAccess.mountedLinks(new Map()), []);
   });
@@ -479,5 +479,24 @@ describe('createOnAccess: mountNow und checkConnection', () => {
     });
     await onAccess.mountNow({ name: NAME, alias: 'ha' });
     assert.deepEqual(state.calls, []);
+  });
+});
+
+describe('onAccessLinks', () => {
+  it('Name im Helferbaum → absoluter Linkpfad, nur Ziele mit onAccess und ohne Nur-Konfiguration-Hosts', () => {
+    const state = {
+      configOnly: ['aus'],
+      targets: [
+        { kind: 'ssh', alias: 'ha', target: '~/p/ha', shared: true, onAccess: { idleMinutes: 10 } },
+        { kind: 'ssh', alias: 'ha', path: '/addon_configs', target: '/home/patric/p/addons', shared: true, onAccess: { idleMinutes: 5 } },
+        { kind: 'ssh', alias: 'ohne', target: '~/p/ohne', shared: true },
+        { kind: 'ssh', alias: 'aus', target: '~/p/aus', shared: true, onAccess: { idleMinutes: 10 } }
+      ]
+    };
+    assert.deepEqual(onAccessLinks(state, '/home/patric'), new Map([
+      [onAccessName({ alias: 'ha' }), '/home/patric/p/ha'],
+      [onAccessName({ alias: 'ha', path: '/addon_configs' }), '/home/patric/p/addons']
+    ]));
+    assert.deepEqual(onAccessLinks({}, '/home/patric'), new Map());
   });
 });

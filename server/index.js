@@ -9,6 +9,7 @@ import { createAutomountService } from './automountService.js';
 import { createLauncher } from './launch.js';
 import { acquireLock, createIdleWatcher } from './lifecycle.js';
 import { createBackends } from './backends.js';
+import { onAccessLinks } from './onAccess.js';
 import { createBrowser } from './browser.js';
 import { endpointPath, removeEndpoint, writeEndpoint } from './endpoint.js';
 import { createGuard } from './security.js';
@@ -192,9 +193,11 @@ export async function main() {
 
     const launcher = createLauncher();
     // Eigene SMB-Ziele (#9) aus dem Zustand, damit Links an Zielen statt unter ~/mnt entstehen.
-    const { mounts, smb, mountRoot } = createBackends({
+    const { mounts, smb, mountRoot, onAccess } = createBackends({
       home,
       linkTargets: () => smbLinkTargets(loadState(statePath), home),
+      // Einhängen bei Zugriff (#15): eingehängte Automounts stehen mit ihrem Link in der Mount-Liste.
+      links: () => onAccessLinks(loadState(statePath), home),
       // Basisverzeichnis (#8) und alte Verzeichnisse eines offenen Umzugs, bei jedem Zugriff aus dem Zustand.
       mountBase: () => mountBasePath(loadState(statePath), home),
       ownBases: () => (loadState(statePath).mountBaseMigration?.from ?? []).map((f) => expandTarget(f, home)).filter(Boolean)
@@ -216,6 +219,7 @@ export async function main() {
       workspace: createWorkspace({ file: path.join(cacheDir, `${APP_ID}.code-workspace`), launcher }),
       remote: createRemote(),
       smb,
+      onAccess,
       automountService,
       loadHosts: () => parseSshConfig(sshConfigPath, { home, managedPath: hostFile.managedPath }),
       hostFile,

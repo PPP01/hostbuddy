@@ -7,7 +7,8 @@ import { normalizeRemotePath } from './paths.js';
 import { run as defaultRun } from './run.js';
 import { runFailure } from './runFailure.js';
 import { ALIAS_RE } from './sshconfig.js';
-import { entryKey } from './state.js';
+import { entryKey, onAccessTargets } from './state.js';
+import { expandTarget } from './targets.js';
 
 // Einhängen bei Zugriff (#15): systemd-Automounts über den root-Helfer ssm-automount. root hängt nur im eigenen Baum
 // <root>/<benutzer>/<name> ein; am Ziel im Home liegt ein Symlink dorthin, den HostDock als Benutzer verwaltet.
@@ -25,7 +26,8 @@ const HELPER_TIMEOUT_MS = 25000;
 const UNMOUNT_TIMEOUT_MS = 15000;
 const CHECK_TIMEOUT_MS = 15000;
 
-const HELPER_MISSING = 'Dafür fehlt der Helfer: sudo bin/install-automount';
+/** Sperrgrund, solange der Helfer fehlt. */
+export const HELPER_MISSING = 'Dafür fehlt der Helfer: sudo bin/install-automount';
 const TIMEOUT_TEXT = 'Server antwortet nicht (Zeitlimit beim Einhängen).';
 
 // Wie in smb.js: sudo verweigert (Regel fehlt oder verlangt ein Passwort).
@@ -42,6 +44,19 @@ export function onAccessName({ alias, path: remotePath }) {
   if (!/^[a-z0-9]/.test(slug)) slug = `x${slug}`.slice(0, NAME_SLUG_MAX);
   const hash = crypto.createHash('sha1').update(entryKey({ kind: 'ssh', alias, path: remotePath })).digest('hex');
   return `${slug}-${hash.slice(0, 8)}`;
+}
+
+/**
+ * Ziele mit Einhängen bei Zugriff für createBackends (`links`): Map Name im Helferbaum → absoluter Linkpfad. Wie
+ * onAccessTargets ohne Nur-Konfiguration-Hosts; Ziele, die sich nicht auflösen lassen, fallen weg.
+ */
+export function onAccessLinks(state, home) {
+  const out = new Map();
+  for (const { entry, target } of onAccessTargets(state)) {
+    const abs = expandTarget(target, home);
+    if (abs !== null) out.set(onAccessName(entry), abs);
+  }
+  return out;
 }
 
 // Zeichen, die systemd in Unit-Namen unverändert lässt (VALID_CHARS ohne »-« und »\«).
@@ -131,7 +146,8 @@ export function createOnAccess({
 
   /**
    * Eingehängte Automounts mit bekanntem Namen als Einträge wie externalSshfsMounts, Mountpunkt = Link im Home.
-   * Alias und Pfad kommen aus der Quelle <alias>:<pfad>/, die der Helfer selbst gebaut hat.
+   * Alias und Pfad kommen aus der Quelle <alias>:<pfad>/, die der Helfer selbst gebaut hat. `onAccess: true` kennzeichnet
+   * sie: Aushängen geht über den Helfer, nie über fusermount3 auf den Link.
    */
   function mountedLinks(links) {
     const result = [];
@@ -144,7 +160,7 @@ export function createOnAccess({
       const alias = source.slice(0, colonIdx);
       const remotePath = normalizeRemotePath(source.slice(colonIdx + 1));
       if (!ALIAS_RE.test(alias) || remotePath === null) continue;
-      result.push({ alias, remotePath, mountpoint: linkPath, partial: remotePath !== '' && remotePath !== '/' });
+      result.push({ alias, remotePath, mountpoint: linkPath, partial: remotePath !== '' && remotePath !== '/', onAccess: true });
     }
     return result;
   }

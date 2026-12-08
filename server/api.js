@@ -9,6 +9,7 @@ import { checkMountBase, migrateFrom } from './mountBase.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
 import { makeCodedError } from './errors.js';
+import { HELPER_MISSING, onAccessName } from './onAccess.js';
 import {
   seedFromHints,
   pruneState,
@@ -49,6 +50,9 @@ import {
   normalizeFavorites,
   normalizePinned,
   setTarget,
+  findTarget,
+  findOnAccess,
+  onAccessTargets,
   resolveMountTarget,
   mountBasePath,
   setMountBase,
@@ -57,7 +61,7 @@ import {
   targetsView,
   DEFAULT_MOUNT_BASE
 } from './state.js';
-import { expandTarget, validateBase, validateTarget } from './targets.js';
+import { entryLabel, expandTarget, validateBase, validateTarget } from './targets.js';
 import { buildTrayMenu } from './trayMenu.js';
 import { buildSmbView, buildSmbHosts, findShare, isValidPassword, isValidCredField } from './smb.js';
 
@@ -226,6 +230,28 @@ async function runHostFile(res, fn) {
   }
 }
 
+// Hinweise mehrerer Schritte als ein `note`-Feld (leer → kein Feld).
+function notes(...list) {
+  const text = list.filter(Boolean).join(' ');
+  return text ? { note: text } : {};
+}
+
+// Ziel mit echtem Elternordner: so steht es in /proc/mounts und /etc/fstab, auch bei verlinktem Home (#15).
+function realParentPath(p) {
+  try {
+    return path.join(fs.realpathSync(path.dirname(p)), path.basename(p));
+  } catch {
+    return p;
+  }
+}
+
+// »Bei Zugriff einhängen« im Body (#15): fehlt oder null = aus; sonst ein Objekt, followSymlinks nur als Boolean.
+// Minuten und Art prüft setTarget im Trockenlauf.
+function onAccessInputOk(raw) {
+  if (raw === undefined || raw === null) return true;
+  return typeof raw === 'object' && !Array.isArray(raw) && (raw.followSymlinks === undefined || typeof raw.followSymlinks === 'boolean');
+}
+
 // Eingehängt ist ein Host auch dann, wenn nur ein Ordner von ihm eingehängt ist.
 function isAliasMounted(mounted, alias) {
   const lower = alias.toLowerCase();
@@ -265,10 +291,12 @@ export function createApp(deps) {
     home,
     mountRoot,
     // /proc/mounts lesen (#8: Prüfen und Umziehen des Basisverzeichnisses).
-    readProcMounts = () => ''
+    readProcMounts = () => '',
+    // Einhängen bei Zugriff (#15): createOnAccess aus createBackends.
+    onAccess
   } = deps;
   // Die Adapter in kinds.js erwarten die Backends als ein Objekt.
-  const backends = { mounts, smb };
+  const backends = { mounts, smb, onAccess };
 
   function requireComplete(res) {
     const data = loadHosts();
@@ -301,6 +329,45 @@ export function createApp(deps) {
   async function syncAutomount(next) {
     const sync = await automountService.sync(loginRunCount(next));
     return sync?.note ? { note: sync.note } : {};
+  }
+
+  // Einträge mit Einhängen bei Zugriff (#15) eines Hosts, wie der Automount-Dienst sie bedient (onAccessTargets).
+  const hostOnAccess = (state, alias) => onAccessTargets(state).filter((t) => t.entry.alias.toLowerCase() === alias.toLowerCase());
+
+  /**
+   * Baut Automounts (#15) ab (`down`: disarm, Link weg) und danach auf (`up`: arm, Link; Ziel wie beim Einhängen aus
+   * `state`). Läuft nach einem gespeicherten Konfigurationsschritt: Fehler brechen nichts ab, sie kommen als ein Hinweis.
+   */
+  async function rebuildOnAccess(down, up, state) {
+    const errors = [];
+    for (const { entry, target } of down) {
+      const name = onAccessName(entry);
+      try {
+        await onAccess.disarm(name);
+        const linkPath = expandTarget(target, home);
+        if (linkPath !== null) onAccess.syncLink(linkPath, name, false);
+      } catch (err) {
+        errors.push(`${entryLabel(entry)}: ${err.message}`);
+      }
+    }
+    for (const { entry, idleMinutes, followSymlinks } of up) {
+      const name = onAccessName(entry);
+      const mountTarget = resolveMountTarget(state, entry, home);
+      if (!mountTarget) continue;
+      try {
+        await onAccess.arm({ name, alias: entry.alias, remotePath: entry.path ?? '/', idleMinutes, followSymlinks });
+        onAccess.syncLink(mountTarget.path, name, true);
+      } catch (err) {
+        errors.push(`${entryLabel(entry)}: ${err.message}`);
+      }
+    }
+    return errors.length > 0 ? `Bei Zugriff einhängen: ${errors.join(' ')}` : undefined;
+  }
+
+  // Automount aus /etc/fstab an einem gespeicherten Ziel (#15): Name der Unit oder null.
+  function fstabUnitOf(stored) {
+    const abs = expandTarget(stored, home);
+    return abs === null ? null : (onAccess.fstabAt(realParentPath(abs))?.unit ?? null);
   }
 
   async function mutateStateLocal(res, fn, extra) {
@@ -508,6 +575,21 @@ export function createApp(deps) {
     const kind = entry.kind;
     const adapter = MOUNT_KINDS[kind];
     const canonical = adapter.targetEntry(target, entry);
+    const mountTarget = resolveMountTarget(stateStore.load(), canonical, home);
+    // Einhängen bei Zugriff (#15): kein Passwortweg – also keine Zugangsdaten, nichts zu merken und nie 401.
+    if (mountTarget?.onAccess) {
+      let mount;
+      try {
+        mount = await adapter.mount(target, canonical, {}, backends, mountTarget);
+      } catch (err) {
+        sendCodedError(res, err);
+        return;
+      }
+      const recent = adapter.recentEntry(canonical);
+      if (recent) rememberRecent(recent);
+      sendJson(res, 200, { ok: true, mount });
+      return;
+    }
     let creds;
     try {
       creds = await adapter.resolveCreds(target, body, stateStore.load(), secrets);
@@ -521,7 +603,7 @@ export function createApp(deps) {
 
     let mount;
     try {
-      mount = await adapter.mount(target, canonical, creds, backends, resolveMountTarget(stateStore.load(), canonical, home));
+      mount = await adapter.mount(target, canonical, creds, backends, mountTarget);
     } catch (err) {
       sendAuthError(res, err, creds.source);
       return;
@@ -624,7 +706,9 @@ export function createApp(deps) {
     }
     // Die Blockgrenzen (`block`) braucht nur der Server.
     const sent = hosts.map(({ block: _block, ...host }) => host);
-    const view = buildView(sent, state, mountedList, buildSmbHosts(state.smb ?? [], smbMounted));
+    // Zustand »wartet« je Eintrag aus /proc/mounts (#15).
+    const access = (entry) => onAccess.state(onAccessName(entry));
+    const view = buildView(sent, state, mountedList, buildSmbHosts(state.smb ?? [], smbMounted), { access });
     return { state, complete, smbMounted, view };
   }
 
@@ -744,7 +828,8 @@ export function createApp(deps) {
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
       const { state, complete, view } = loadView();
-      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets: targetsView(state, home), mountBase: state.mountBase ?? DEFAULT_MOUNT_BASE, mountBaseMigration: state.mountBaseMigration ?? null, complete, codeOpened: workspace.hasOpened() });
+      const targets = targetsView(state, home).map((t) => ({ ...t, fstabUnit: fstabUnitOf(t.target) }));
+      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets, mountBase: state.mountBase ?? DEFAULT_MOUNT_BASE, mountBaseMigration: state.mountBaseMigration ?? null, complete, codeOpened: workspace.hasOpened(), onAccessAvailable: onAccess.available() });
     }],
 
     ['GET /api/tray', async (_req, res) => {
@@ -923,8 +1008,9 @@ export function createApp(deps) {
           // Zustand erst nach dem Schreiben laden, damit zwischenzeitliche Änderungen erhalten bleiben.
           const loaded = stateStore.load();
           const renamed = alias !== host.alias;
+          let state;
           try {
-            let state = renamed ? renameSshAlias(loaded, host.alias, alias) : loaded;
+            state = renamed ? renameSshAlias(loaded, host.alias, alias) : loaded;
             if (!keepGroup) state = applyGroupChoice(state, alias, group);
             if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
             if (body.configOnly !== undefined) state = setConfigOnly(state, alias, body.configOnly);
@@ -937,14 +1023,22 @@ export function createApp(deps) {
             sendJson(res, 500, { error, code: 'STATE_FAILED' });
             return null;
           }
-          return { result, hadPassword: hasPasswordFlag(loaded, passwordKey(KIND.SSH, host.alias)) };
+          // Automounts (#15) hängen am Alias: nach Umbenennen oder geänderter Kennzeichnung neu aufbauen.
+          const rebuild = renamed || isConfigOnly(loaded, host.alias) !== isConfigOnly(state, alias);
+          return {
+            result,
+            hadPassword: hasPasswordFlag(loaded, passwordKey(KIND.SSH, host.alias)),
+            onAccessChange: rebuild ? { down: hostOnAccess(loaded, host.alias), up: hostOnAccess(state, alias), state } : null
+          };
         });
         if (!outcome) return;
 
         // Der Schlüsselbund unterscheidet keine Groß- und Kleinschreibung: nur bei neuem Schlüssel umziehen.
         const keyChanged = alias.toLowerCase() !== host.alias.toLowerCase();
         const note = keyChanged && outcome.hadPassword ? await movePassword(host.alias, alias) : undefined;
-        sendJson(res, 200, { ok: true, backupPath: outcome.result?.backupPath ?? null, ...(note ? { note } : {}) });
+        const change = outcome.onAccessChange;
+        const onAccessNote = change ? await rebuildOnAccess(change.down, change.up, change.state) : undefined;
+        sendJson(res, 200, { ok: true, backupPath: outcome.result?.backupPath ?? null, ...notes(note, onAccessNote) });
       });
     }],
 
@@ -954,8 +1048,9 @@ export function createApp(deps) {
       const { host } = known;
       if (rejectMounted(res, host)) return;
       await withAliases(writingAliases, [host.alias], async () => {
-        // Vor dem Entfernen lesen: Danach darf loadView das Merkzeichen jederzeit wegräumen.
+        // Vor dem Entfernen lesen: Danach darf loadView Merkzeichen und Ziele jederzeit wegräumen.
         const hadPassword = hasPasswordFlag(stateStore.load(), passwordKey(KIND.SSH, host.alias));
+        const armed = hostOnAccess(stateStore.load(), host.alias);
 
         // Fremde Hosts verlieren nur ihren Block in ihrer Datei; der Rest der Datei bleibt unberührt.
         const removed = await runHostFile(res, () => (host.managed ? hostFile.remove(host.alias) : hostFile.removeForeign(host)));
@@ -970,7 +1065,15 @@ export function createApp(deps) {
         } catch (err) {
           if (hadPassword) note = `Passwort konnte nicht entfernt werden: ${err.message}`;
         }
-        sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null, ...(note ? { note } : {}) });
+        // Automounts (#15) des Hosts abbauen; der Dienst zählt den Zustand so, wie pruneState ihn gleich aufräumt.
+        let onAccessNote;
+        let syncNote;
+        if (armed.length > 0) {
+          onAccessNote = await rebuildOnAccess(armed, [], null);
+          const remaining = known.data.hosts.map((h) => h.alias).filter((a) => a !== host.alias);
+          syncNote = (await syncAutomount(pruneState(stateStore.load(), remaining))).note;
+        }
+        sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null, ...notes(note, onAccessNote, syncNote) });
       });
     }],
 
@@ -1000,7 +1103,20 @@ export function createApp(deps) {
       if (!known) return;
       const { host } = known;
       if (body.configOnly && rejectMounted(res, host)) return;
-      await mutateStateLocal(res, (s) => setConfigOnly(s, host.alias, body.configOnly), syncAutomount);
+      // Automounts (#15): beim Kennzeichnen abbauen, beim Aufheben wieder aufbauen – nur bei echter Änderung.
+      let down = [];
+      let up = [];
+      await mutateStateLocal(res, (s) => {
+        const next = setConfigOnly(s, host.alias, body.configOnly);
+        if (isConfigOnly(s, host.alias) !== body.configOnly) {
+          down = hostOnAccess(s, host.alias);
+          up = hostOnAccess(next, host.alias);
+        }
+        return next;
+      }, async (next) => {
+        const onAccessNote = await rebuildOnAccess(down, up, next);
+        return notes(onAccessNote, (await syncAutomount(next)).note);
+      });
     }],
 
     ['POST /api/groups', async (_req, res, body) => {
@@ -1115,10 +1231,11 @@ export function createApp(deps) {
     }],
 
     ['POST /api/targets', async (_req, res, body) => {
-      // Eigenes Mount-Ziel (#9) setzen oder entfernen (target null oder leer); nur solange nicht eingehängt.
+      // Eigenes Mount-Ziel (#9) setzen oder entfernen (target null oder leer); nur solange nicht eingehängt. Dazu
+      // »Bei Zugriff einhängen« (#15): fehlt `onAccess`, ist es aus (setTarget entfernt ein bestehendes).
       const entry = normalizeEntry(body.entry);
       const targetOk = body.target === null || typeof body.target === 'string';
-      if (!entry || !targetOk || typeof body.shared !== 'boolean') {
+      if (!entry || !targetOk || typeof body.shared !== 'boolean' || !onAccessInputOk(body.onAccess)) {
         sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
         return;
       }
@@ -1145,7 +1262,89 @@ export function createApp(deps) {
         }
         stored = checked.stored;
       }
-      await mutateStateLocal(res, (s) => setTarget(s, resolved, stored, { shared: body.shared }));
+      const wanted = body.onAccess ? { idleMinutes: body.onAccess.idleMinutes, followSymlinks: body.onAccess.followSymlinks === true } : null;
+      const apply = (s) => setTarget(s, resolved, stored, { shared: body.shared, onAccess: wanted });
+      // Trockenlauf: Zustandsfehler (vergebenes oder verschachteltes Ziel, Minuten, Art) vor jeder Seitenwirkung.
+      const before = stateStore.load();
+      try {
+        apply(before);
+      } catch (err) {
+        sendStateError(res, err);
+        return;
+      }
+      const had = findOnAccess(before, resolved);
+      if (!wanted && !had) {
+        await mutateStateLocal(res, apply);
+        return;
+      }
+      const name = onAccessName(resolved);
+      const oldStored = findTarget(before, resolved)?.target;
+      const oldPath = oldStored === undefined ? null : expandTarget(oldStored, home);
+      let linkNote;
+      if (wanted) {
+        const newPath = expandTarget(stored, home);
+        if (!onAccess.available()) {
+          sendJson(res, 409, { error: HELPER_MISSING, code: 'UNAVAILABLE' });
+          return;
+        }
+        if (hasPasswordFlag(before, passwordKey(KIND.SSH, resolved.alias))) {
+          sendJson(res, 409, { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD' });
+          return;
+        }
+        const fstab = onAccess.fstabAt(realParentPath(newPath));
+        if (fstab) {
+          sendJson(res, 409, { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: fstab.unit });
+          return;
+        }
+        try {
+          await onAccess.checkConnection(resolved.alias);
+        } catch (err) {
+          sendJson(res, 409, { error: err.message, code: 'MOUNT_FAILED' });
+          return;
+        }
+        // Neu scharf schalten bei geänderten Einstellungen – oder wenn der Automount (noch) nicht scharf ist.
+        const changed = !had || had.idleMinutes !== wanted.idleMinutes || had.followSymlinks !== wanted.followSymlinks;
+        try {
+          if (changed || onAccess.state(name) === 'off') {
+            await onAccess.arm({ name, alias: resolved.alias, remotePath: resolved.path ?? '/', ...wanted });
+          }
+        } catch (err) {
+          sendCodedError(res, err);
+          return;
+        }
+        try {
+          onAccess.syncLink(newPath, name, true);
+        } catch (err) {
+          // Neu eingeschaltet: wieder abbauen. Sonst bleiben der bisherige Link und der scharfe Automount.
+          if (!had) await onAccess.disarm(name).catch(() => {});
+          sendJson(res, 400, { error: err.message, code: 'INVALID' });
+          return;
+        }
+        if (had && oldPath !== null && oldPath !== newPath) {
+          try {
+            onAccess.syncLink(oldPath, name, false);
+          } catch (err) {
+            linkNote = err.message;
+          }
+        }
+      } else {
+        // Abschalten: erst abbauen, dann den Link entfernen; scheitert das Abbauen, bleibt der Zustand.
+        try {
+          await onAccess.disarm(name);
+        } catch (err) {
+          sendCodedError(res, err);
+          return;
+        }
+        try {
+          if (oldPath !== null) onAccess.syncLink(oldPath, name, false);
+        } catch (err) {
+          linkNote = err.message;
+        }
+      }
+      await mutateStateLocal(res, apply, async (next) => {
+        const sync = await syncAutomount(next);
+        return notes(linkNote, sync.note);
+      });
     }],
 
     ['POST /api/mount-base', (_req, res, body) => withMigrationLock(res, async () => {
@@ -1271,6 +1470,11 @@ export function createApp(deps) {
         return;
       }
       if (rejectConfigOnly(res, host.alias)) return;
+      // Beim Zugriff kann niemand nach dem Passwort fragen (#15): auch ein Ordner des Hosts sperrt.
+      if (hostOnAccess(stateStore.load(), host.alias).length > 0) {
+        sendJson(res, 409, { error: 'Erst »Bei Zugriff einhängen« ausschalten.', code: 'CONFLICT' });
+        return;
+      }
       await storePassword(res, entry, host, body.password);
     }],
 

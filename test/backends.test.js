@@ -148,7 +148,7 @@ describe('createBackends', () => {
     assert.equal(onAccess.available(), true);
     assert.equal(onAccess.treePath('x'), '/a/patric/x');
     assert.deepEqual(onAccess.fstabAt(path.join(home, 'alt')), { unit: systemdPathUnit(path.join(home, 'alt'), 'automount') });
-    assert.deepEqual(mounts.list(), [{ alias: 'ha', remotePath: '/config', mountpoint: link, partial: true }]);
+    assert.deepEqual(mounts.list(), [{ alias: 'ha', remotePath: '/config', mountpoint: link, partial: true, onAccess: true }]);
     await onAccess.arm({ name: 'ha-1', alias: 'ha', idleMinutes: 10 });
     await onAccess.mountNow({ name: 'ha.config-1a2b3c4d', alias: 'ha' });
     assert.deepEqual(calls, [
