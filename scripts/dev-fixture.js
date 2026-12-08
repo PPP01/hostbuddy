@@ -5,14 +5,20 @@ import { createFixtureHome } from './fixture-home.js';
 import { endpointPath, readEndpoint } from '../server/endpoint.js';
 import { request } from '../server/client.js';
 
-const { home, procFile, busyFile, launchLog, keyringDir, mountRoot, binDir, runtimeDir, automountRoot, fstabFile } = createFixtureHome();
+const { home, busyFile, launchLog, keyringDir, binDir, runtimeDir, env } = createFixtureHome();
 
 process.stdout.write(`Simulierter Mount: busyFile anlegen → Aushängen meldet »belegt«: ${busyFile}\n`);
 process.stdout.write(`Gestartete Programme (wezterm, code, xdg-open) werden protokolliert: ${launchLog}\n`);
 process.stdout.write(`systemctl und notify-send werden protokolliert: ${launchLog}\n`);
-process.stdout.write(
-  `Einhängen beim Login simulieren: HOME=${home} XDG_RUNTIME_DIR=${runtimeDir} PATH=${binDir}:$PATH SSM_PROC_MOUNTS=${procFile} SSM_CIFS_HELPER=${path.join(binDir, 'ssm-cifs')} SSM_CIFS_MOUNT_ROOT=${mountRoot} SSM_SMB_PROBE=0 SSM_AUTOMOUNT_HELPER=${path.join(binDir, 'ssm-automount')} SSM_AUTOMOUNT_ROOT=${automountRoot} SSM_AUTOMOUNT_TRIGGER=${path.join(binDir, 'ssm-automount-trigger')} SSM_FSTAB=${fstabFile} bin/hostdock --automount\n`
-);
+// Dieselben Variablen wie für den Server (ohne die interne SSM_FAKE_MOUNT_ROOT); PATH bleibt als $PATH zum Einsetzen im Terminal.
+const loginEnv = {
+  HOME: home,
+  XDG_RUNTIME_DIR: runtimeDir,
+  PATH: `${binDir}:$PATH`,
+  ...Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('SSM_') && key !== 'SSM_FAKE_MOUNT_ROOT'))
+};
+const loginVars = Object.entries(loginEnv).map(([key, value]) => `${key}=${value}`).join(' ');
+process.stdout.write(`Einhängen beim Login simulieren: ${loginVars} bin/hostdock --automount\n`);
 process.stdout.write('SMB in der Fixture:\n');
 process.stdout.write('  nas.test   – Passwort »geheim«; Freigaben: Filme, Meine Fotos, Musik, admin$.\n');
 process.stdout.write('  gast.test  – ohne Passwort (-U guest -N); gleiche Freigaben.\n');
@@ -34,18 +40,8 @@ fs.writeFileSync(fakeBrowser, `#!/bin/sh\nfor a in "$@"; do case "$a" in --app=*
 const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
-    HOME: home,
+    ...env,
     HOSTDOCK_BROWSER: fakeBrowser,
-    SSM_PROC_MOUNTS: procFile,
-    SSM_CIFS_HELPER: path.join(binDir, 'ssm-cifs'),
-    SSM_CIFS_MOUNT_ROOT: mountRoot,
-    SSM_FAKE_MOUNT_ROOT: mountRoot,
-    SSM_SMB_PROBE: '0',
-    SSM_AUTOMOUNT_HELPER: path.join(binDir, 'ssm-automount'),
-    SSM_AUTOMOUNT_ROOT: automountRoot,
-    SSM_AUTOMOUNT_TRIGGER: path.join(binDir, 'ssm-automount-trigger'),
-    SSM_FSTAB: fstabFile,
-    PATH: `${binDir}:${process.env.PATH}`,
     SSM_IDLE_GRACE_MS: '600000',
     SSM_STARTUP_MS: '600000'
   },

@@ -23,6 +23,7 @@ fi
 die() { echo "ssm-automount: $1" >&2; exit "$2"; }
 
 # Prüft eine Baum-Komponente: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755.
+# Bewusst eine Kopie (root-Helfer sourcen nichts): gleich wie in ssm-cifs – Änderungen dort mitziehen.
 check_tree_dir() {
   local dir="$1"
   if [[ -L "$dir" ]]; then
