@@ -2988,6 +2988,28 @@ describe('Eigene Mount-Ziele (#9)', () => {
     return { h, post, get };
   }
 
+  it('lehnt einen Ordner mit Inhalt schon beim Speichern ab (409 NOT_EMPTY am Feld), leer und neu geht', async () => {
+    const { h, post } = await setup();
+    try {
+      fs.mkdirSync(path.join(h.home, 'Dokumente/alt'), { recursive: true });
+      fs.mkdirSync(path.join(h.home, 'leer'));
+      let res = await post('/api/targets', { entry: folder, target: '~/Dokumente', shared: false });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), {
+        error: '~/Dokumente ist nicht leer: Ein Mount würde den Inhalt verdecken. Einen leeren oder neuen Ordner angeben, etwa einen Unterordner davon.',
+        code: 'NOT_EMPTY',
+        field: 'target'
+      });
+      assert.deepEqual(h.getState().targets ?? [], []);
+      res = await post('/api/targets', { entry: folder, target: '~/leer', shared: false });
+      assert.equal(res.status, 200);
+      res = await post('/api/targets', { entry: folder, target: '~/Dokumente/neu', shared: false });
+      assert.equal(res.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('setzt ein Ziel, liefert es in GET /api/hosts und entfernt es mit null oder leer', async () => {
     const { h, post, get } = await setup();
     try {

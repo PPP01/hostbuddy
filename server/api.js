@@ -7,6 +7,7 @@ import { ALIAS_RE, findHost } from './sshconfig.js';
 import { validateHostInput } from './hostfile.js';
 import { checkMountBase, migrateFrom } from './mountBase.js';
 import { listLocalDirs } from './localDirs.js';
+import { procMountEntries } from './procmounts.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
 import { makeCodedError } from './errors.js';
@@ -62,7 +63,7 @@ import {
   targetsView,
   DEFAULT_MOUNT_BASE
 } from './state.js';
-import { entryLabel, expandTarget, validateBase, validateTarget } from './targets.js';
+import { entryLabel, expandTarget, isFilledFolder, validateBase, validateTarget } from './targets.js';
 import { buildTrayMenu } from './trayMenu.js';
 import { buildSmbView, buildSmbHosts, findShare, isValidPassword, isValidCredField } from './smb.js';
 
@@ -409,6 +410,15 @@ export function createApp(deps) {
       const checked = validateTarget(body.target, { home, base: mountBasePath(stateStore.load(), home) });
       if (!checked.ok) {
         sendJson(res, 400, { error: checked.message, code: 'INVALID', field: 'target' });
+        return null;
+      }
+      const mountpoints = new Set(procMountEntries(onAccess.readProcMounts()).map((e) => e.mountpoint));
+      if (isFilledFolder(checked.path, mountpoints)) {
+        sendJson(res, 409, {
+          error: `${checked.stored} ist nicht leer: Ein Mount würde den Inhalt verdecken. Einen leeren oder neuen Ordner angeben, etwa einen Unterordner davon.`,
+          code: 'NOT_EMPTY',
+          field: 'target'
+        });
         return null;
       }
       stored = checked.stored;

@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandTarget, validateTarget, validateBase, entryLabel } from '../server/targets.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeTempHome } from './helpers.js';
+import { expandTarget, isFilledFolder, validateTarget, validateBase, entryLabel } from '../server/targets.js';
 
 const home = '/home/u';
 const base = '/home/u/mnt';
@@ -61,5 +64,28 @@ describe('validateBase', () => {
     assert.equal(validateBase('/etc/x', { home }).message, 'Das Basisverzeichnis muss im Home-Verzeichnis liegen.');
     assert.equal(validateBase('~', { home }).message, 'Das Home-Verzeichnis selbst ist kein Basisverzeichnis.');
     assert.equal(validateBase('rel', { home }).message, 'Ungültiger Pfad.');
+  });
+});
+
+describe('isFilledFolder', () => {
+  it('erkennt Ordner mit Inhalt; leere, fehlende, Links und Mountpunkte zählen nicht', () => {
+    const { home: dir, cleanup } = makeTempHome();
+    try {
+      const real = fs.realpathSync(dir);
+      const at = (rel) => path.join(dir, rel);
+      fs.mkdirSync(at('voll/sub'), { recursive: true });
+      fs.mkdirSync(at('leer'));
+      fs.writeFileSync(at('datei'), 'x');
+      fs.symlinkSync(at('voll'), at('link'));
+      fs.mkdirSync(at('mount'));
+      fs.writeFileSync(at('mount/inhalt'), 'x');
+      const mountpoints = new Set([path.join(real, 'mount')]);
+      assert.equal(isFilledFolder(at('voll'), mountpoints), true);
+      for (const rel of ['leer', 'fehlt', 'fehlt/tiefer', 'datei', 'link', 'mount']) {
+        assert.equal(isFilledFolder(at(rel), mountpoints), false, rel);
+      }
+    } finally {
+      cleanup();
+    }
   });
 });

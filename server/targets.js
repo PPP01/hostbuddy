@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { CONTROL_CHARS_RE } from './paths.js';
+import { CONTROL_CHARS_RE, realParentPath } from './paths.js';
 
 // Eigene Mount-Ziele (#9): ein Pfad im Home, an dem ein Eintrag statt unter ~/mnt eingehängt (SSH) bzw. verlinkt
 // (SMB) wird. Gespeichert wird die Form mit »~«, aufgelöst erst bei Verwendung.
@@ -22,6 +23,21 @@ export function expandTarget(raw, home) {
 }
 
 const isInside = (child, parent) => child.startsWith(`${parent}/`);
+
+/**
+ * Ordner mit Inhalt am Ziel? Darüber hängt die App nicht ein, weil der Mount den Inhalt verdecken würde; der Dialog
+ * soll das schon beim Speichern sagen. Fehlende Pfade, Dateien und Links (etwa ein eigener Link) zählen nicht, ebenso
+ * Mountpunkte (`mountpoints`: echte Pfade aus /proc/mounts): deren Inhalt gehört dem Mount, und ein Blick hinein
+ * würde einen Automount auslösen.
+ */
+export function isFilledFolder(abs, mountpoints, fsImpl = fs) {
+  if (mountpoints.has(abs) || mountpoints.has(realParentPath(abs, fsImpl))) return false;
+  try {
+    return fsImpl.lstatSync(abs).isDirectory() && fsImpl.readdirSync(abs).length > 0;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Prüft ein eingegebenes Ziel: im Home, nicht das Home selbst, nicht in oder unter `base` (~/mnt).
