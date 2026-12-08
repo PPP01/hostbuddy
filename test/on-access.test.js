@@ -561,3 +561,23 @@ describe('remotePathAllowed: spiegelt die Prüfung in system/ssm-automount', () 
     for (const p of refused) assert.equal(remotePathAllowed(p), false, JSON.stringify(p));
   });
 });
+
+describe('createOnAccess: vorab gelesene Texte', () => {
+  it('state, mountedLinks und fstabAt nehmen übergebene Texte statt selbst zu lesen', () => {
+    const { onAccess } = setup({ proc: '', fstab: '' });
+    assert.equal(onAccess.state('ha-22222222'), 'off');
+    assert.equal(onAccess.state('ha-22222222', PROC), 'mounted');
+    assert.equal(onAccess.mountedLinks(new Map([['ha-22222222', '/home/patric/ha']]), PROC).length, 1);
+    const target = '/home/patric/projekte/homeassistant/config';
+    assert.equal(onAccess.fstabAt(target), null);
+    assert.deepEqual(onAccess.fstabAt(target, { fstabText: PATRIC_FSTAB, procMountsText: '' }), { unit: 'home-patric-projekte-homeassistant-config.automount' });
+  });
+
+  it('readProcMounts und readFstabText liefern die Quellen; eine unlesbare fstab ist leer', () => {
+    const { onAccess } = setup({ proc: PROC, fstab: PATRIC_FSTAB });
+    assert.equal(onAccess.readProcMounts(), PROC);
+    assert.equal(onAccess.readFstabText(), PATRIC_FSTAB);
+    const broken = createOnAccess({ user: 'patric', uid: 1000, readProcMounts: () => '', readFstab: () => { throw new Error('weg'); } });
+    assert.equal(broken.readFstabText(), '');
+  });
+});

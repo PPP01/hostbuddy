@@ -67,7 +67,7 @@ export function createBackends({
     uid,
     readProcMounts,
     run,
-    onAccessMounts: () => onAccess.mountedLinks(links())
+    onAccessMounts: (procMountsText) => onAccess.mountedLinks(links(), procMountsText)
   });
   const smb = createSmb({
     base: mountsBase,

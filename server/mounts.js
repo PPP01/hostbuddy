@@ -242,8 +242,9 @@ export function createMounts(deps) {
     return [...toSshfsMounts(parseProcMounts(text, current)), ...externalSshfsMounts(text, current, owner)];
   }
 
-  function list() {
-    return [...sshfsMountsOf(readProcMounts()), ...onAccessMounts()];
+  // procMountsText: schon gelesener Text von /proc/mounts (sonst liest list ihn selbst, einmal für beide Quellen).
+  function list(procMountsText = readProcMounts()) {
+    return [...sshfsMountsOf(procMountsText), ...onAccessMounts(procMountsText)];
   }
 
   // Nur Ordner, die die App unter base selbst anlegt, räumt sie wieder weg – ein eigenes Ziel bleibt stehen.

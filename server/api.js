@@ -368,9 +368,9 @@ export function createApp(deps) {
   }
 
   // Automount aus /etc/fstab an einem gespeicherten Ziel (#15): Name der Unit oder null.
-  function fstabUnitOf(stored) {
+  function fstabUnitOf(stored, texts) {
     const abs = expandTarget(stored, home);
-    return abs === null ? null : (onAccess.fstabAt(realParentPath(abs))?.unit ?? null);
+    return abs === null ? null : (onAccess.fstabAt(realParentPath(abs), texts)?.unit ?? null);
   }
 
   // Eingabe von POST /api/targets prüfen und auflösen (sendet bei Fehler selbst): { resolved, stored, wanted } oder null.
@@ -783,7 +783,9 @@ export function createApp(deps) {
     const { hosts, groupHints, complete } = loadHosts();
     const loaded = stateStore.load();
     const before = JSON.stringify(loaded);
-    const mountedList = mounts.list();
+    // /proc/mounts einmal je Anfrage: für die Mounts und den Zustand »wartet« aller Einträge.
+    const procMountsText = onAccess.readProcMounts();
+    const mountedList = mounts.list(procMountsText);
     let state = migrateSmbGroups(loaded);
     if (complete) {
       const aliases = hosts.map((h) => h.alias);
@@ -812,9 +814,9 @@ export function createApp(deps) {
     // Die Blockgrenzen (`block`) braucht nur der Server.
     const sent = hosts.map(({ block: _block, ...host }) => host);
     // Zustand »wartet« je Eintrag aus /proc/mounts (#15).
-    const access = (entry) => onAccess.state(onAccessName(entry));
+    const access = (entry) => onAccess.state(onAccessName(entry), procMountsText);
     const view = buildView(sent, state, mountedList, buildSmbHosts(state.smb ?? [], smbMounted), { access });
-    return { state, complete, smbMounted, view };
+    return { state, complete, smbMounted, view, procMountsText };
   }
 
   // Zahl laufender Host-Schreibvorgänge (Konfiguration und Zustand); solange > 0, räumt loadView nicht auf.
@@ -932,8 +934,11 @@ export function createApp(deps) {
 
   const routes = new Map([
     ['GET /api/hosts', async (_req, res) => {
-      const { state, complete, view } = loadView();
-      const targets = targetsView(state, home).map((t) => ({ ...t, fstabUnit: fstabUnitOf(t.target) }));
+      const { state, complete, view, procMountsText } = loadView();
+      const targetList = targetsView(state, home);
+      // fstab nur lesen, wenn es Ziele gibt, und dann einmal für alle.
+      const texts = { procMountsText, ...(targetList.length > 0 ? { fstabText: onAccess.readFstabText() } : {}) };
+      const targets = targetList.map((t) => ({ ...t, fstabUnit: fstabUnitOf(t.target, texts) }));
       sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets, mountBase: state.mountBase ?? DEFAULT_MOUNT_BASE, mountBaseMigration: state.mountBaseMigration ?? null, complete, codeOpened: workspace.hasOpened(), onAccessAvailable: onAccess.available() });
     }],
 

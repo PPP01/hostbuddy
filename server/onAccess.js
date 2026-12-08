@@ -148,8 +148,8 @@ export function createOnAccess({
   }
 
   /** mounted: fuse.sshfs am Baumpfad (auch neben dem autofs); waiting: nur autofs; sonst off. */
-  function state(name) {
-    const at = procMountEntries(readProcMounts()).filter((e) => e.mountpoint === treePath(name));
+  function state(name, procMountsText = readProcMounts()) {
+    const at = procMountEntries(procMountsText).filter((e) => e.mountpoint === treePath(name));
     if (at.some((e) => e.fstype === 'fuse.sshfs')) return 'mounted';
     return at.some((e) => e.fstype === 'autofs') ? 'waiting' : 'off';
   }
@@ -159,9 +159,9 @@ export function createOnAccess({
    * Alias und Pfad kommen aus der Quelle <alias>:<pfad>/, die der Helfer selbst gebaut hat. `onAccess: true` kennzeichnet
    * sie: Aushängen geht über den Helfer, nie über fusermount3 auf den Link.
    */
-  function mountedLinks(links) {
+  function mountedLinks(links, procMountsText = readProcMounts()) {
     const result = [];
-    for (const { source, mountpoint, fstype } of procMountEntries(readProcMounts())) {
+    for (const { source, mountpoint, fstype } of procMountEntries(procMountsText)) {
       if (fstype !== 'fuse.sshfs' || path.dirname(mountpoint) !== userDir) continue;
       const linkPath = links.get(path.basename(mountpoint));
       if (linkPath === undefined) continue;
@@ -175,14 +175,18 @@ export function createOnAccess({
     return result;
   }
 
-  function fstabAt(target) {
-    let fstabText = '';
+  // /etc/fstab als Text; ohne lesbare fstab zählt nur /proc/mounts.
+  function readFstabText() {
     try {
-      fstabText = readFstab();
+      return readFstab();
     } catch {
-      // Ohne lesbare fstab zählt nur /proc/mounts.
+      return '';
     }
-    return fstabAutomountAt({ fstabText, procMountsText: readProcMounts(), target });
+  }
+
+  // Die Texte darf ein Aufrufer vorab lesen (einmal je Anfrage, statt je Eintrag).
+  function fstabAt(target, { fstabText = readFstabText(), procMountsText = readProcMounts() } = {}) {
+    return fstabAutomountAt({ fstabText, procMountsText, target });
   }
 
   /**
@@ -333,5 +337,5 @@ export function createOnAccess({
     }
   }
 
-  return { available, agentSocket, treePath, state, mountedLinks, fstabAt, arm, disarm, unmount, mountNow, syncLink, checkConnection };
+  return { available, agentSocket, treePath, readProcMounts, readFstabText, state, mountedLinks, fstabAt, arm, disarm, unmount, mountNow, syncLink, checkConnection };
 }

@@ -63,6 +63,8 @@ function makeHarness(overrides = {}) {
   const onAccessImpl = {
     available: () => true,
     state: (name) => onAccessStates.get(name) ?? 'off',
+    readProcMounts: () => '',
+    readFstabText: () => '',
     fstabAt: () => null,
     checkConnection: async () => {},
     arm: async ({ name }) => { onAccessStates.set(name, 'waiting'); },
@@ -74,7 +76,7 @@ function makeHarness(overrides = {}) {
   };
   const onAccess = Object.fromEntries(Object.entries(onAccessImpl).map(([fn, impl]) => [
     fn,
-    fn === 'available' || fn === 'state' ? impl : (...args) => { onAccessCalls.push([fn, ...args]); return impl(...args); }
+    ['available', 'state', 'readProcMounts', 'readFstabText'].includes(fn) ? impl : (...args) => { onAccessCalls.push([fn, ...args]); return impl(...args); }
   ]));
 
   const deps = {
