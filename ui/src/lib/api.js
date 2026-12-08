@@ -56,6 +56,8 @@ export function createApi(fetchImpl = fetch) {
     // Nur-Konfiguration (#18): kennzeichnet einen SSH-Host als »kein Server« bzw. hebt es auf (auch für fremde Hosts).
     setConfigOnly: (alias, configOnly) => request('/api/hosts/config-only', 'POST', { alias, configOnly }),
     adoptHost: (alias) => request('/api/hosts/adopt', 'POST', { alias }),
+    // Unterordner im Home für die Ordnerauswahl im Ziel-Dialog (path relativ, '' = Home).
+    localDirs: (path) => request('/api/local-dirs', 'POST', { path }),
     deleteHost: (alias) => request('/api/hosts/delete', 'POST', { alias }),
     createGroup: (name) => request('/api/groups', 'POST', { name }),
     renameGroup: (name, newName) => request('/api/groups/rename', 'POST', { name, newName }),

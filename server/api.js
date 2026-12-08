@@ -6,6 +6,7 @@ import { MODES as OPEN_MODES } from './workspace.js';
 import { ALIAS_RE, findHost } from './sshconfig.js';
 import { validateHostInput } from './hostfile.js';
 import { checkMountBase, migrateFrom } from './mountBase.js';
+import { listLocalDirs } from './localDirs.js';
 import { resolveSmbCreds } from './credentials.js';
 import { KIND, MOUNT_KINDS } from './kinds.js';
 import { makeCodedError } from './errors.js';
@@ -946,7 +947,7 @@ export function createApp(deps) {
       // fstab nur lesen, wenn es Ziele gibt, und dann einmal für alle.
       const texts = { procMountsText, ...(targetList.length > 0 ? { fstabText: onAccess.readFstabText() } : {}) };
       const targets = targetList.map((t) => ({ ...t, fstabUnit: fstabUnitOf(t.target, texts) }));
-      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets, mountBase: state.mountBase ?? DEFAULT_MOUNT_BASE, mountBaseMigration: state.mountBaseMigration ?? null, complete, codeOpened: workspace.hasOpened(), onAccessAvailable: onAccess.available() });
+      sendJson(res, 200, { ...view, favorites: state.favorites, recent: state.recent, persistent: state.persistent ?? [], targets, mountBase: state.mountBase ?? DEFAULT_MOUNT_BASE, mountBaseMigration: state.mountBaseMigration ?? null, complete, codeOpened: workspace.hasOpened(), onAccessAvailable: onAccess.available(), home });
     }],
 
     ['GET /api/tray', async (_req, res) => {
@@ -1290,6 +1291,19 @@ export function createApp(deps) {
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, mapBrowseErrorStatus(err.code), { error: err.message, code: err.code });
+      }
+    }],
+
+    // Ordnerauswahl und Tab-Ergänzung im Ziel-Dialog: Unterordner im Home (path relativ, '' = Home).
+    ['POST /api/local-dirs', async (_req, res, body) => {
+      try {
+        sendJson(res, 200, await listLocalDirs(body.path ?? '', {
+          home,
+          base: mountBasePath(stateStore.load(), home),
+          procMountsText: onAccess.readProcMounts()
+        }));
+      } catch (err) {
+        sendStateError(res, err);
       }
     }],
 

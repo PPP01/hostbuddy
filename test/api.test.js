@@ -4821,6 +4821,24 @@ describe('Einhängen bei Zugriff (#15)', () => {
     });
   });
 
+  it('POST /api/local-dirs listet Ordner im Home, sperrt das Basisverzeichnis und weist Fremdes ab', async () => {
+    const { h, post } = await setup();
+    try {
+      fs.mkdirSync(path.join(h.home, 'projekte'), { recursive: true });
+      fs.mkdirSync(path.join(h.home, 'mnt'), { recursive: true });
+      const res = await post('/api/local-dirs', { path: '' });
+      assert.equal(res.status, 200);
+      const { dirs } = await res.json();
+      assert.equal(dirs.find((d) => d.name === 'projekte').blocked, false);
+      assert.equal(dirs.find((d) => d.name === 'mnt').blocked, true);
+      const bad = await post('/api/local-dirs', { path: '../..' });
+      assert.equal(bad.status, 400);
+      assert.equal((await bad.json()).code, 'INVALID');
+    } finally {
+      await h.stop();
+    }
+  });
+
   it('Ansicht liefert waiting, fstabUnit je Ziel und onAccessAvailable', async () => {
     const targets = [armedTarget(whole, '~/p/h'), armedTarget(folder, '~/p/a'), { ...folder, path: '/srv', target: '~/p/s' }];
     let { h, get, at } = await setup({
@@ -4838,6 +4856,8 @@ describe('Einhängen bei Zugriff (#15)', () => {
       assert.deepEqual(view.targets.map((t) => [t.target, t.fstabUnit]), [['~/p/h', null], ['~/p/a', null], ['~/p/s', 'home-u-p-s.automount']]);
       assert.deepEqual(h.onAccessCalls.filter(([fn]) => fn === 'fstabAt').map(([, p]) => p), [at('p/h'), at('p/a'), at('p/s')]);
       assert.equal(view.onAccessAvailable, true);
+      // Home-Verzeichnis für den Ziel-Dialog: er korrigiert eingegebene Pfade zu »~/…«.
+      assert.equal(view.home, h.home);
     } finally {
       await h.stop();
     }

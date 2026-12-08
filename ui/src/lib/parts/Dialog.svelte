@@ -12,8 +12,9 @@
   // Fuß mit den Knöpfen (Hauptknopf rechts). Hintergrundklick schließt nicht. Mit `onsubmit` bilden Inhalt und
   // Fuß ein Formular, damit ein Submit-Knopf im Fuß funktioniert. `busy` sperrt Escape und das Schließen-Symbol,
   // solange eine Aktion läuft. `initialFocus`: CSS-Selektor des ersten
-  // Fokus; ohne Angabe das erste Feld, sonst der erste Knopf im Inhalt oder Fuß.
-  let { open = false, title, onClose, onsubmit, initialFocus, width = 440, busy = false, footer, children } = $props();
+  // Fokus; ohne Angabe das erste Feld, sonst der erste Knopf im Inhalt oder Fuß. `novalidate`: keine Prüfung durch
+  // den Browser (Sprechblasen), wenn der Dialog Fehler selbst unter den Feldern zeigt.
+  let { open = false, title, onClose, onsubmit, initialFocus, width = 440, busy = false, novalidate = false, footer, children } = $props();
 
   const titleId = `dialog-title-${Math.random().toString(36).slice(2, 9)}`;
   const token = {};
@@ -92,7 +93,7 @@
       bind:this={dialogEl}
       onkeydown={onDialogKeydown}
     >
-      <svelte:element this={onsubmit ? 'form' : 'div'} class="frame" {onsubmit}>
+      <svelte:element this={onsubmit ? 'form' : 'div'} class="frame" {onsubmit} novalidate={onsubmit && novalidate ? true : undefined}>
         <div class="head">
           <h2 id={titleId}>{title}</h2>
           <Button variant="ghost" icon="close" iconOnly label="Schließen" disabled={busy} onclick={onClose} />

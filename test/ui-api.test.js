@@ -166,6 +166,16 @@ describe('createApi SMB', () => {
     );
   });
 
+  it('localDirs fragt Unterordner relativ zum Home ab', async () => {
+    const calls = [];
+    const api = createApi(async (url, init) => {
+      calls.push({ url, body: init.body });
+      return { status: 200, json: async () => ({ dirs: [] }) };
+    });
+    await api.localDirs('projekte');
+    assert.deepEqual(calls, [{ url: '/api/local-dirs', body: JSON.stringify({ path: 'projekte' }) }]);
+  });
+
   it('ApiError trägt die Unit einer FSTAB-Ablehnung', async () => {
     const api = createApi(async () => ({ status: 409, json: async () => ({ error: 'fstab', code: 'FSTAB', unit: 'home-p.automount' }) }));
     await assert.rejects(

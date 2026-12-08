@@ -16,6 +16,7 @@ import {
   findHostInGroups,
   homeDir,
   tildePath,
+  homeRelative,
   isFavoritePath,
   isKeyboardTriggered,
   friendlyError,
@@ -72,7 +73,8 @@ import {
   targetInfo,
   onAccessBlock,
   mountResultText,
-  fieldError
+  fieldError,
+  targetDialogCheck
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -1176,6 +1178,20 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
     assert.equal(onAccessBlock({ available: true, hasPassword: false }), null);
   });
 
+  it('targetDialogCheck: vor dem Absenden, Fehler am Feld (Ziel bei Zugriff, Minuten 1–1440)', () => {
+    assert.equal(targetDialogCheck({ target: '', onAccess: false, idleMinutes: 'x' }), null);
+    assert.equal(targetDialogCheck({ target: '~/a', onAccess: true, idleMinutes: '10' }), null);
+    assert.deepEqual(targetDialogCheck({ target: '  ', onAccess: true, idleMinutes: '10' }), {
+      field: 'target', message: 'Für »Bei Zugriff einhängen« ein Ziel angeben.'
+    });
+    for (const idle of ['', '0', '1441', '2.5', 'abc']) {
+      assert.deepEqual(targetDialogCheck({ target: '~/a', onAccess: true, idleMinutes: idle }), {
+        field: 'idleMinutes', message: 'Ganze Minuten von 1 bis 1440 angeben.'
+      }, idle);
+    }
+    assert.equal(targetDialogCheck({ target: '~/a', onAccess: true, idleMinutes: '1440' }), null);
+  });
+
   it('fieldError: Feld des Servers, sonst allgemein; Ersatztext ohne Meldung', () => {
     assert.deepEqual(fieldError({ message: 'Ziel ist belegt', field: 'target' }), { field: 'target', message: 'Ziel ist belegt' });
     assert.deepEqual(fieldError({ message: 'Erst aushängen.' }), { field: null, message: 'Erst aushängen.' });
@@ -1359,6 +1375,26 @@ describe('homeDir und tildePath', () => {
   it('tildePath kürzt Pfade unter dem Home-Verzeichnis', () => {
     assert.equal(tildePath('/home/p/.ssh/config', '/home/p'), '~/.ssh/config');
     assert.equal(tildePath('/home/p', '/home/p'), '~');
+  });
+
+  it('homeRelative: Eingabe im Ziel-Dialog als Pfad unter ~/ (ohne das ~/)', () => {
+    const home = '/home/p';
+    assert.equal(homeRelative('projekte/x', home), 'projekte/x');
+    assert.equal(homeRelative('~/projekte/x', home), 'projekte/x');
+    assert.equal(homeRelative('/home/p/tmp/blablub123', home), 'tmp/blablub123');
+    // Absoluter Pfad außerhalb des Home: gemeint ist derselbe Pfad unter ~/.
+    assert.equal(homeRelative('/tmp/blablub123', home), 'tmp/blablub123');
+    assert.equal(homeRelative('  ./a/b/  ', home), 'a/b');
+    assert.equal(homeRelative('//a', home), 'a');
+    // Ein anderer Benutzer mit gleichem Anfang ist nicht das eigene Home.
+    assert.equal(homeRelative('/home/pp/x', home), 'home/pp/x');
+  });
+
+  it('homeRelative: Home selbst, ~ und leere Eingabe ergeben leer (Standard)', () => {
+    for (const raw of ['', '   ', '~', '~/', '/', '/home/p', '/home/p/']) assert.equal(homeRelative(raw, '/home/p'), '', raw);
+    // Ohne bekanntes Home wird nur ~/ bzw. / vorn entfernt.
+    assert.equal(homeRelative('/home/p/x', null), 'home/p/x');
+    assert.equal(homeRelative('~/x', null), 'x');
   });
 
   it('tildePath lässt andere Pfade und fehlendes Home unverändert', () => {

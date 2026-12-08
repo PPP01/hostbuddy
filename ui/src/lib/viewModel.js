@@ -79,6 +79,17 @@ export function persistAction(target) {
 // Felder des Dialogs »Ziel ändern«, unter denen ein Fehler stehen kann; andere Fehler stehen unten.
 const TARGET_DIALOG_FIELDS = new Set(['target', 'onAccess', 'idleMinutes']);
 
+// Prüfung vor dem Absenden: { field, message } oder null. Der Server prüft dasselbe, meldet beides aber in einem Satz.
+export function targetDialogCheck({ target, onAccess, idleMinutes }) {
+  if (!onAccess) return null;
+  if (target.trim() === '') return { field: 'target', message: 'Für »Bei Zugriff einhängen« ein Ziel angeben.' };
+  const minutes = Number(idleMinutes);
+  if (String(idleMinutes).trim() === '' || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    return { field: 'idleMinutes', message: 'Ganze Minuten von 1 bis 1440 angeben.' };
+  }
+  return null;
+}
+
 // Fehler beim Speichern als { field, message }: Feld aus der Antwort des Servers, sonst null (unten im Dialog).
 export function fieldError(err, fields = TARGET_DIALOG_FIELDS, fallback = 'Ziel konnte nicht gespeichert werden.') {
   return {
@@ -264,6 +275,18 @@ export function tildePath(file, home) {
   if (!home) return file;
   if (file === home) return '~';
   return file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
+}
+
+/**
+ * Eingabe im Ziel-Dialog als Pfad unter ~/ (ohne das ~/): das Feld meint immer das Home-Verzeichnis. Ein Pfad im
+ * Home verliert dessen Anfang, »~/« und führende »/« bzw. »./« entfallen; so wird auch »/tmp/x« zu »tmp/x«.
+ * Leer heißt Standard (auch für das Home selbst).
+ */
+export function homeRelative(raw, home) {
+  let rest = String(raw ?? '').trim();
+  if (home && (rest === home || rest.startsWith(`${home}/`))) rest = rest.slice(home.length);
+  else if (rest === '~' || rest.startsWith('~/')) rest = rest.slice(1);
+  return rest.replace(/^(\.?\/)+/, '').replace(/\/+$/, '');
 }
 
 export function resolveTheme(setting, prefersDark) {
