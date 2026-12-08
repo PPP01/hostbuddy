@@ -1130,6 +1130,11 @@ export function migrateSmbGroups(state) {
   return { ...state, ...carry(state), groups, hostGroup, smb, smbGrouped: true };
 }
 
+// Felder eines Nur-Konfiguration-Hosts: ausgeblendet, daher ohne Favoriten, Pins, Login- und Zugriffs-Einhängen.
+const emptyAccessFields = () => ({
+  favorites: [], pinnedPaths: [], persistentPaths: [], onAccessPaths: [], waitingPaths: [], pinned: false, persistent: false, onAccess: false, waiting: false
+});
+
 /**
  * Erzeugt das gruppierte Ansichtsmodell für die Oberfläche.
  */
@@ -1168,11 +1173,14 @@ export function buildView(hosts, state, mounted, smbHosts = [], { access = () =>
   for (const host of [...hosts, ...smbHosts]) {
     const groupKey = findKeyInsensitive(state.hostGroup, host.alias);
     const groupName = groupKey !== undefined ? state.hostGroup[groupKey] : '';
-    const ownFolders = sshFolders.filter((e) => e.alias.toLowerCase() === host.alias.toLowerCase());
-    const mount = mountMap.get(host.alias.toLowerCase());
-    const ownOnAccess = onAccessEntries.filter((e) => e.path !== undefined && e.alias.toLowerCase() === host.alias.toLowerCase());
+    const lower = host.alias.toLowerCase();
+    const sshKey = entryKey({ kind: 'ssh', alias: host.alias });
+    const hostOnAccess = onAccessSshKeys.has(sshKey);
+    const ownFolders = sshFolders.filter((e) => e.alias.toLowerCase() === lower);
+    const mount = mountMap.get(lower);
+    const ownOnAccess = onAccessEntries.filter((e) => e.path !== undefined && e.alias.toLowerCase() === lower);
 
-    const isCfgOnly = host.kind !== 'smb-server' && configOnlySet.has(host.alias.toLowerCase());
+    const isCfgOnly = host.kind !== 'smb-server' && configOnlySet.has(lower);
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
     // SMB-Server bringen mounted selbst mit.
     const viewEntry = host.kind === 'smb-server'
@@ -1188,26 +1196,26 @@ export function buildView(hosts, state, mounted, smbHosts = [], { access = () =>
           group: inGroup ? groupName : '',
           mounted: Boolean(mount),
           ...(mount ? { mountpoint: mount.mountpoint } : {}),
-          mounts: (partialMap.get(host.alias.toLowerCase()) ?? []).sort((a, b) => a.path.localeCompare(b.path)),
+          mounts: (partialMap.get(lower) ?? []).sort((a, b) => a.path.localeCompare(b.path)),
           persistentPaths: persistentEntries
-            .filter((e) => e.path !== undefined && e.alias.toLowerCase() === host.alias.toLowerCase())
+            .filter((e) => e.path !== undefined && e.alias.toLowerCase() === lower)
             .map((e) => e.path),
           onAccessPaths: ownOnAccess.map((e) => e.path),
           waitingPaths: ownOnAccess.filter((e) => access(e) === 'waiting').map((e) => e.path),
           favorites: ownFolders.map((e) => e.path).sort((a, b) => a.localeCompare(b, 'de')),
           pinnedPaths: ownFolders.filter((e) => e.level === 1).map((e) => e.path),
-          pinned: pinnedKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
-          persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
-          onAccess: onAccessSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
-          waiting: onAccessSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })) && access({ kind: 'ssh', alias: host.alias }) === 'waiting',
+          pinned: pinnedKeys.has(sshKey),
+          persistent: persistentSshKeys.has(sshKey),
+          onAccess: hostOnAccess,
+          waiting: hostOnAccess && access({ kind: 'ssh', alias: host.alias }) === 'waiting',
           configOnly: isCfgOnly,
           hasPassword: passwordSet.has(passwordKey('ssh', host.alias)),
-          remote: !noRemoteSet.has(host.alias.toLowerCase())
+          remote: !noRemoteSet.has(lower)
         };
 
     if (isCfgOnly) {
       // Ausgeblendet, nicht gelöscht: Favoriten, Pins und Login-Einhängen bleiben im Zustand.
-      configOnlyHosts.push({ ...viewEntry, favorites: [], pinnedPaths: [], persistentPaths: [], onAccessPaths: [], waitingPaths: [], pinned: false, persistent: false, onAccess: false, waiting: false });
+      configOnlyHosts.push({ ...viewEntry, ...emptyAccessFields() });
     } else if (inGroup) {
       buckets.get(groupName).push(viewEntry);
     } else {
