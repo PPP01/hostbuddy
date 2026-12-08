@@ -4,13 +4,15 @@
   import StatusDot from './StatusDot.svelte';
 
   // Art-Symbol mit Zustand statt Statuspunkt: Umriss gedämpft (nicht eingehängt), gefüllt grün (eingehängt),
-  // linke Hälfte gefüllt (teilweise), grüner gestrichelter Umriss (wartet auf Zugriff, #15).
+  // linke Hälfte gefüllt (teilweise), grüner gestrichelter Umriss (wartet auf Zugriff, #15). info.outline (offene
+  // Formen wie ⏻): nie gefüllt, eingehängt und teilweise nur grün.
   // icon ersetzt das Symbol der Art, wo ein anderes schon eingeführt ist (Kacheln im Überblick: Freigabe als SMB).
-  let { target, size = 16, icon = undefined } = $props();
+  // markIcon: Blitz statt Art-Symbol bei Einhängen bei Zugriff (#15); die Detailseite schaltet es ab.
+  let { target, size = 16, icon = undefined, markIcon = true } = $props();
 
   const uid = $props.id();
-  const info = $derived(statusIconOf(target));
-  const elements = $derived(info ? (ICONS[icon ?? info.icon] ?? []) : []);
+  const info = $derived(statusIconOf(target, { markIcon, kindIcon: icon }));
+  const elements = $derived(info ? (ICONS[info.icon] ?? []) : []);
 </script>
 
 {#if info}
@@ -37,7 +39,7 @@
       {#each elements as el, i (i)}
         <svelte:element this={el.tag} {...el.attrs} fill="none" stroke-dasharray={info.state === 'waiting' ? '3 2.5' : undefined} />
       {/each}
-      {#if info.state === 'mounted' || info.state === 'partial'}
+      {#if (info.state === 'mounted' || info.state === 'partial') && !info.outline}
         {#if info.state === 'partial'}
           <clipPath id={`${uid}-half`}><rect x="0" y="0" width="12" height="24" /></clipPath>
         {/if}

@@ -71,7 +71,6 @@ import {
   canSetTarget,
   targetInfo,
   onAccessBlock,
-  persistReason,
   mountResultText
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
@@ -1176,12 +1175,10 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
     assert.equal(onAccessBlock({ available: true, hasPassword: false }), null);
   });
 
-  it('Bei Zugriff sperrt Login im Menü und liefert den Sperrgrund für den Schalter', () => {
+  it('Bei Zugriff sperrt Login im Menü', () => {
     const target = mountTarget({ alias: 'web1', onAccess: true, waiting: true });
     const item = targetMenuItems(target, () => {}).find((i) => i.label === 'Beim Login einhängen');
     assert.equal(item.disabled, true);
-    assert.equal(persistReason(target), 'Wird bei Zugriff eingehängt.');
-    assert.equal(persistReason(mountTarget({ alias: 'web1' })), undefined);
     const plain = targetMenuItems(mountTarget({ alias: 'web1' }), () => {}).find((i) => i.label === 'Beim Login einhängen');
     assert.notEqual(plain.disabled, true);
   });

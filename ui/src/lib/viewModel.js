@@ -76,11 +76,6 @@ export function persistAction(target) {
   return target.canPersist ? ['persist', { persistent: !target.persistent, mounted: target.mounted }] : null;
 }
 
-// Sperrgrund des Schalters »Beim Login einhängen«: Einhängen bei Zugriff (#15) schließt ihn aus; sonst undefined.
-export function persistReason(target) {
-  return target.onAccess ? 'Wird bei Zugriff eingehängt.' : undefined;
-}
-
 // Sperrgrund für »Bei Zugriff einhängen« im Ziel-Dialog (#15): fehlender Helfer vor gemerktem Passwort; sonst null.
 export function onAccessBlock({ available, hasPassword }) {
   if (!available) return 'Dafür fehlt der Helfer: sudo bin/install-automount';

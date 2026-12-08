@@ -9,6 +9,8 @@ const FOLDER = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0
 
 export const ICONS = {
   host: [rect(3, 4, 18, 7, 2), rect(3, 13, 18, 7, 2)],
+  // Blitz: Kennzeichen »Einhängen bei Zugriff« (#15), neben dem Anker (login).
+  onAccess: [p('M13 2 4 14h7l-1 8 9-12h-7z')],
   smb: [rect(3, 4, 18, 12, 2), p('M8 20h8M12 16v4')],
   folder: [p(FOLDER)],
   favorite: [p('M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z')],

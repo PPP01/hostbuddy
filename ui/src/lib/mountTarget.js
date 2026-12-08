@@ -201,10 +201,39 @@ export function statusText(target) {
 }
 
 // Art-Symbol mit Zustand für die Zeile; Nur-Konfiguration (#18) hat keins und behält den Statuspunkt (null).
-export function statusIconOf(target) {
+// Dauerhafte Eingriffe ersetzen in Listen das Art-Symbol (markIcon): Blitz bei Einhängen bei Zugriff (#15), Anker bei
+// Beim Login einhängen; beides zugleich gibt es nicht. Die Detailseite behält Host bzw. Ordner (markIcon: false) und
+// zeigt daneben Kennzeichen bzw. Schalter. Die Beschriftung ergänzt es. kindIcon ersetzt das Art-Symbol, wo ein
+// anderes eingeführt ist (Kacheln: Freigabe als SMB), aber nie Blitz oder Anker. outline: ⏻ ist eine offene Form und
+// würde gefüllt zum Klecks; es bleibt daher auch eingehängt ein (grüner) Umriss.
+export function statusIconOf(target, { markIcon = true, kindIcon = undefined } = {}) {
   if (target.configOnly) return null;
   const entry = KIND_TABLE[target.kind];
-  return { icon: entry.statusIcon, state: mountState(target), label: `${entry.kindLabel}: ${statusText(target)}` };
+  const state = mountState(target);
+  const label = `${entry.kindLabel}: ${statusText(target)}`;
+  const kind = kindIcon ?? entry.statusIcon;
+  if (target.onAccess) {
+    // »Wartet auf Zugriff« sagt es schon.
+    const access = { waiting: '', unmounted: ' · Einhängen bei Zugriff pausiert' }[state] ?? ' · Einhängen bei Zugriff';
+    return { icon: markIcon ? 'onAccess' : kind, state, label: `${label}${access}` };
+  }
+  if (target.persistent) {
+    const loginLabel = `${label} · Wird beim Login eingehängt`;
+    return markIcon ? { icon: 'login', state, outline: true, label: loginLabel } : { icon: kind, state, label: loginLabel };
+  }
+  return { icon: kind, state, label };
+}
+
+// Kennzeichen »Einhängen bei Zugriff« (#15) neben dem Anker; weder scharf noch eingehängt heißt pausiert (nach dem
+// Aushängen). Ohne Einstellung oder bei Nur-Konfiguration null.
+export function accessMarkOf(target) {
+  if (!target.onAccess || target.configOnly) return null;
+  if (mountState(target) !== 'unmounted') return { paused: false, text: 'bei Zugriff', title: 'Wird bei Zugriff eingehängt' };
+  return {
+    paused: true,
+    text: 'bei Zugriff pausiert',
+    title: 'Einhängen bei Zugriff pausiert – »Einhängen« oder die nächste Anmeldung schaltet es wieder scharf'
+  };
 }
 
 // Beschriftung in zwei Teilen: Name des Servers und gedämpfter Rest (»ha« + »/opt/fhem«, »nas« + »Filme«).

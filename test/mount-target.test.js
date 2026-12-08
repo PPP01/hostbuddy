@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { KIND, KIND_TABLE, kindOf, labelParts, mountTarget, openSlots, statusIconOf, statusText } from '../ui/src/lib/mountTarget.js';
+import { KIND, KIND_TABLE, accessMarkOf, kindOf, labelParts, mountTarget, openSlots, statusIconOf, statusText } from '../ui/src/lib/mountTarget.js';
 import { canSetTarget, mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
 import { buildSmbHosts } from '../server/smb.js';
 
@@ -411,7 +411,9 @@ describe('statusText und statusIconOf (#24)', () => {
     const folder = mountTarget({ alias: 'web', mounted: false }, '/etc');
     assert.deepEqual(statusIconOf(folder), { icon: 'folder', state: 'unmounted', label: 'Ordner: Nicht eingehängt' });
     const share = mountTarget(smbShareHost(nasData, 'Filme'));
-    assert.deepEqual(statusIconOf(share), { icon: 'folder', state: 'mounted', label: 'Freigabe: Eingehängt' });
+    // »Filme« wird beim Login eingehängt: Anker statt Ordner, die Detailseite behält den Ordner.
+    assert.deepEqual(statusIconOf(share), { icon: 'login', state: 'mounted', outline: true, label: 'Freigabe: Eingehängt · Wird beim Login eingehängt' });
+    assert.equal(statusIconOf(share, { markIcon: false }).icon, 'folder');
     const server = mountTarget(nasServer);
     assert.equal(statusIconOf(server).icon, 'smb');
     assert.match(statusIconOf(server).label, /^SMB-Server: /);
@@ -426,6 +428,45 @@ describe('statusText und statusIconOf (#24)', () => {
     assert.equal(statusText({ mounted: true }), 'Eingehängt');
     assert.equal(statusText({ mounted: false }), 'Nicht eingehängt');
     assert.equal(statusIconOf({ kind: KIND.SMB_SERVER, partial: true }).label, 'SMB-Server: Teilweise eingehängt');
+  });
+
+  it('Einhängen bei Zugriff: Blitz statt Art-Symbol, außer auf Wunsch (Detailseite); Beschriftung ergänzt es', () => {
+    assert.equal(statusIconOf({ kind: KIND.SSH_FOLDER, onAccess: true }).icon, 'onAccess');
+    assert.equal(statusIconOf({ kind: KIND.SSH, onAccess: true, mounted: true }).icon, 'onAccess');
+    assert.equal(statusIconOf({ kind: KIND.SSH_FOLDER, onAccess: true }, { markIcon: false }).icon, 'folder');
+    assert.equal(statusIconOf({ kind: KIND.SSH, onAccess: true }, { markIcon: false }).icon, 'host');
+    assert.equal(statusIconOf({ kind: KIND.SSH_FOLDER }).icon, 'folder');
+    // Ein vorgegebenes Art-Symbol (Kacheln) gilt nur ohne Blitz.
+    assert.equal(statusIconOf({ kind: KIND.SSH, onAccess: true }, { kindIcon: 'host' }).icon, 'onAccess');
+    assert.equal(statusIconOf({ kind: KIND.SMB_SHARE }, { kindIcon: 'smb' }).icon, 'smb');
+    assert.equal(statusIconOf({ kind: KIND.SSH_FOLDER, onAccess: true, waiting: true }).label, 'Ordner: Wartet auf Zugriff');
+    assert.equal(statusIconOf({ kind: KIND.SSH, onAccess: true, mounted: true }).label, 'SSH-Server: Eingehängt · Einhängen bei Zugriff');
+    assert.equal(statusIconOf({ kind: KIND.SSH_FOLDER, onAccess: true }).label, 'Ordner: Nicht eingehängt · Einhängen bei Zugriff pausiert');
+  });
+
+  it('Beim Login einhängen: Anker statt Art-Symbol, außer auf Wunsch (Detailseite); Beschriftung ergänzt es', () => {
+    // ⏻ ist eine offene Form: gefüllt wird es zum Klecks, daher eingehängt nur grüner Umriss (outline).
+    assert.deepEqual(statusIconOf({ kind: KIND.SSH_FOLDER, persistent: true, mounted: true }), {
+      icon: 'login', state: 'mounted', outline: true, label: 'Ordner: Eingehängt · Wird beim Login eingehängt'
+    });
+    assert.equal(statusIconOf({ kind: KIND.SSH, persistent: true, mounted: true }, { markIcon: false }).outline, undefined);
+    assert.equal(statusIconOf({ kind: KIND.SSH, onAccess: true, mounted: true }).outline, undefined);
+    assert.equal(statusIconOf({ kind: KIND.SSH, persistent: true }).icon, 'login');
+    assert.equal(statusIconOf({ kind: KIND.SSH, persistent: true }, { markIcon: false }).icon, 'host');
+    // Auch vor einem vorgegebenen Art-Symbol (Kacheln: Freigabe als SMB).
+    assert.equal(statusIconOf({ kind: KIND.SMB_SHARE, persistent: true }, { kindIcon: 'smb' }).icon, 'login');
+    assert.equal(statusIconOf({ kind: KIND.SMB_SHARE, persistent: true }, { kindIcon: 'smb', markIcon: false }).icon, 'smb');
+  });
+
+  it('accessMarkOf: Kennzeichen wie der Anker, pausiert ohne scharf und ohne Mount', () => {
+    assert.equal(accessMarkOf({ kind: KIND.SSH }), null);
+    assert.equal(accessMarkOf({ kind: KIND.SSH, onAccess: true, configOnly: true }), null);
+    const active = { paused: false, text: 'bei Zugriff', title: 'Wird bei Zugriff eingehängt' };
+    assert.deepEqual(accessMarkOf({ kind: KIND.SSH, onAccess: true, waiting: true }), active);
+    assert.deepEqual(accessMarkOf({ kind: KIND.SSH, onAccess: true, mounted: true }), active);
+    assert.deepEqual(accessMarkOf({ kind: KIND.SSH_FOLDER, onAccess: true }), {
+      paused: true, text: 'bei Zugriff pausiert', title: 'Einhängen bei Zugriff pausiert – »Einhängen« oder die nächste Anmeldung schaltet es wieder scharf'
+    });
   });
 
   it('Wartet auf Zugriff: eigener Zustand mit Vorrang nach partial und mounted', () => {

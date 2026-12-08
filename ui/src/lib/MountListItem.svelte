@@ -5,7 +5,6 @@
   import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
   import StatusIcon from './parts/StatusIcon.svelte';
-  import PersistMark from './parts/PersistMark.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
   // Seitenleistenzeile der Spaltenansicht für alle Arten; Aktionen laufen am target (eine Teilmount-Zeile mit
@@ -40,9 +39,8 @@
     <span class="alias"
       >{parts.name}{#if parts.sub}{' '}<span class="sub" class:mono={target.kind === KIND.SSH_FOLDER}>{parts.sub}</span>{/if}</span
     >
-    <!-- Kennzeichen rechts: Pinned, beim Login, Fehler -->
+    <!-- Kennzeichen rechts: Pinned, Fehler (beim Login und bei Zugriff zeigt das Symbol selbst) -->
     {#if pinMark && target.pinned}<span class="pin"><Icon name="pinned" size={16} filled label="Pinned" /></span>{/if}
-    {#if target.persistent}<PersistMark />{/if}
     <ErrorMark text={error?.text} />
   </button>
   {#if target.toggle}

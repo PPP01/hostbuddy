@@ -2,12 +2,14 @@
   import { KIND } from '../mountTarget.js';
   import { canSetTarget, configLocked, defaultMountPath, targetChangeBlocked } from '../viewModel.js';
   import ActionButton from '../ActionButton.svelte';
+  import AccessMark from './AccessMark.svelte';
   import FstabHint from './FstabHint.svelte';
   import LoginSwitch from './LoginSwitch.svelte';
   import StatusIcon from './StatusIcon.svelte';
 
   // Mount-Balken der Detailansicht: Zustand mit einer Pfadangabe (eingehängt: wo; sonst: Ziel), Textlink zum Dialog
-  // »Ziel ändern« (nur Arten mit eigenem Ziel), Schalter »Beim Login einhängen« und Ein- bzw. Aushängen.
+  // »Ziel ändern« (nur Arten mit eigenem Ziel), Kennzeichen »bei Zugriff« (#15), Schalter »Beim Login einhängen« und
+  // Ein- bzw. Aushängen.
   // disabled: SSH-Konfiguration unvollständig – sperrt wie in den Zeilen nur Login und Ziel eines SSH-Ziels.
   let { target, actions, disabled = false } = $props();
 
@@ -24,7 +26,7 @@
 </script>
 
 <div class="mount-bar">
-  <StatusIcon {target} />
+  <StatusIcon {target} markIcon={false} />
   <div class="text">
     {#if target.mounted}
       Eingehängt unter <span class="mono">{target.mountLocation}</span>
@@ -51,6 +53,7 @@
       <FstabHint unit={info.fstabUnit} />
     {/if}
   </div>
+  <AccessMark {target} />
   <LoginSwitch {target} {actions} disabled={locked} />
   {#if target.toggle}
     <ActionButton

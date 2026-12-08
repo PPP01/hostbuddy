@@ -6,7 +6,6 @@
   import HostActions from './HostActions.svelte';
   import Button from './parts/Button.svelte';
   import MarkButton from './parts/MarkButton.svelte';
-  import PersistMark from './parts/PersistMark.svelte';
   import StatusIcon from './parts/StatusIcon.svelte';
 
   // Eine Zeile für Favoriten-Ordner, eingehängte Ordner und SMB-Freigaben; Aktionen laufen am target.
@@ -38,7 +37,6 @@
         {:else}
           <span class="label" class:mono>{label}</span>
         {/if}
-        {#if target.persistent}<PersistMark labeled />{/if}
       </span>
       <MarkButton {target} {actions} disabled={locked} size="sm" />
       <div class="acts">
