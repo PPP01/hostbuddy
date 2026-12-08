@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { KIND } from './mountTarget.js';
   import { onAccessBlock } from './viewModel.js';
+  import FstabHint from './parts/FstabHint.svelte';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
 
@@ -15,8 +16,10 @@
   let value = $state('');
   let shared = $state(false);
   let error = $state('');
+  // Name der fstab-Unit, wenn der Server mit FSTAB ablehnt (#15); dann zeigt der Dialog die Umstiegsbefehle.
+  let fstabUnit = $state(null);
   let busy = $state(false);
-  // Einhängen bei Zugriff (#15): Haken, Leerlauf in Minuten (Textfeld, der Server prüft 1–1440), Symlinks folgen.
+  // Einhängen bei Zugriff (#15): Haken, Leerlauf in Minuten (Zahlenfeld, der Server prüft 1–1440), Symlinks folgen.
   let onAccess = $state(false);
   let idleMinutes = $state('10');
   let followSymlinks = $state(false);
@@ -42,6 +45,7 @@
       idleMinutes = String(request.current?.onAccess?.idleMinutes ?? 10);
       followSymlinks = request.current?.onAccess?.followSymlinks === true;
       error = '';
+      fstabUnit = null;
       busy = false;
     });
   });
@@ -52,11 +56,13 @@
     const same = () => request?.no === no;
     busy = true;
     error = '';
+    fstabUnit = null;
     try {
       await api.setTarget(request.entry, target, withShared, withAccess);
       onDone(true, no);
     } catch (err) {
-      if (same()) error = err.message || 'Ziel konnte nicht gespeichert werden.';
+      if (same() && err.code === 'FSTAB' && err.unit) fstabUnit = err.unit;
+      else if (same()) error = err.message || 'Ziel konnte nicht gespeichert werden.';
     } finally {
       if (same()) busy = false;
     }
@@ -128,7 +134,9 @@
         oder <code>--userns=keep-id</code>). Jeder Prozess auf diesem Rechner erhält dann die Rechte des SSH-Benutzers.
       </p>
     {/if}
-    {#if error}
+    {#if fstabUnit}
+      <div class="error" role="alert"><FstabHint unit={fstabUnit} /></div>
+    {:else if error}
       <p class="error" role="alert">{error}</p>
     {/if}
   {/if}

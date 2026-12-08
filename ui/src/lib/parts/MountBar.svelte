@@ -2,6 +2,7 @@
   import { KIND } from '../mountTarget.js';
   import { canSetTarget, configLocked, defaultMountPath, targetChangeBlocked } from '../viewModel.js';
   import ActionButton from '../ActionButton.svelte';
+  import FstabHint from './FstabHint.svelte';
   import LoginSwitch from './LoginSwitch.svelte';
   import StatusIcon from './StatusIcon.svelte';
 
@@ -28,7 +29,8 @@
     {#if target.mounted}
       Eingehängt unter <span class="mono">{target.mountLocation}</span>
     {:else if target.waiting}
-      Wartet auf Zugriff · <span class="muted">Ziel</span> <span class="mono">{path}</span>
+      Wartet auf Zugriff
+      {#if ownTarget}· <span class="muted">Ziel</span> <span class="mono">{path}</span>{/if}
     {:else}
       {wholeHost ? 'Ganzer Host nicht eingehängt' : 'Nicht eingehängt'}
       {#if ownTarget}· <span class="muted">Ziel</span> <span class="mono">{path}</span>{/if}
@@ -49,11 +51,7 @@
       {#if target.mounted}<span class="muted reason" id={reasonId}>Zum Ändern erst aushängen</span>{/if}
     {/if}
     {#if info?.fstabUnit}
-      <p class="fstab">
-        Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.<br />
-        <span class="mono">sudo systemctl daemon-reload</span><br />
-        <span class="mono">sudo systemctl stop {info.fstabUnit}</span> <span class="muted">oder neu starten</span>
-      </p>
+      <FstabHint unit={info.fstabUnit} />
     {/if}
   </div>
   <LoginSwitch {target} {actions} disabled={locked} />
@@ -99,11 +97,6 @@
   .reason {
     font-size: 12.5px;
     white-space: nowrap;
-  }
-
-  .fstab {
-    margin: 6px 0 0;
-    font-size: 12.5px;
   }
 
   .invalid {

@@ -1,8 +1,10 @@
 export class ApiError extends Error {
-  constructor(message, code) {
+  // unit: Name der fstab-Unit bei code FSTAB (#15).
+  constructor(message, code, unit) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
+    if (unit !== undefined) this.unit = unit;
   }
 }
 
@@ -35,7 +37,7 @@ export function createApi(fetchImpl = fetch) {
     const res = await fetchImpl(url, init);
     const data = await res.json().catch(() => ({}));
     if (res.status >= 400) {
-      throw new ApiError(data.error || `Fehler ${res.status}`, data.code);
+      throw new ApiError(data.error || `Fehler ${res.status}`, data.code, data.unit);
     }
     return data;
   }

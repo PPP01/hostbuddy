@@ -148,6 +148,18 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[2].body), { entry, target: '~/p/fhem', shared: true, onAccess });
   });
 
+  it('ApiError trägt die Unit einer FSTAB-Ablehnung', async () => {
+    const api = createApi(async () => ({ status: 409, json: async () => ({ error: 'fstab', code: 'FSTAB', unit: 'home-p.automount' }) }));
+    await assert.rejects(
+      () => api.setTarget({ kind: 'ssh', alias: 'a' }, '~/p', false, { idleMinutes: 10, followSymlinks: false }),
+      (err) => err instanceof ApiError && err.code === 'FSTAB' && err.unit === 'home-p.automount'
+    );
+    await assert.rejects(
+      () => createApi(async () => ({ status: 409, json: async () => ({ error: 'x', code: 'BUSY' }) })).hosts(),
+      (err) => !('unit' in err)
+    );
+  });
+
   it('setFavoriteLevel, setFavoritesOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {
     const { calls, api } = recorder();
     const entry = { kind: 'smb', host: 'nas', share: 'Filme' };

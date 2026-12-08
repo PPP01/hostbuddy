@@ -139,7 +139,7 @@ Ein SSH-Host oder -Ordner kann statt dauerhaft eingehängt zu sein erst beim ers
 - **Installation:** Dafür ist ein Helfer mit sudoers-Regel nötig: `sudo bin/install-automount`. Ohne ihn bleibt der Haken im Dialog »Ziel ändern« gesperrt, mit dem Hinweis auf diesen Befehl.
 - **Einschalten:** Im Dialog »Ziel ändern« den Haken »Bei Zugriff einhängen« setzen und die Minuten ohne Zugriff bis zum Aushängen wählen (1 bis 1440, Standard 10). Das Einschalten schaltet »Beim Login einhängen« aus; beides zugleich geht nicht.
 - **Nur SSH mit Schlüssel:** Es gibt keine SMB-Freigaben, und ein gemerktes Passwort ist nicht möglich, denn beim Zugriff kann niemand nachfragen. Der Schlüssel muss ohne Rückfrage nutzbar sein, also etwa über einen laufenden SSH-Agenten.
-- **Erst nach der Anmeldung:** Den Automount richtet die App erst ein, wenn sie nach der Anmeldung gestartet ist – vorher wartet nichts auf Zugriff.
+- **Erst nach der Anmeldung:** Die Automounts leben nur bis zum Neustart; der Login-Dienst `hostdock-automount.service` schaltet sie nach der Anmeldung wieder scharf, auch ohne dass die App geöffnet wird – vorher wartet nichts auf Zugriff.
 - **Für alle lesbar:** Beim Zugriff hängt root ein. Damit du die Dateien siehst, sind sie für alle Benutzer dieses Rechners lesbar (`allow_other`); der Haken »Auch für andere Benutzer und Container freigeben« ist deshalb gesetzt und gesperrt.
 - **Symlinks:** Der Haken »Symlinks auf dem Server folgen« ist standardmäßig aus. Eingeschaltet erscheinen verlinkte Ordner als echte Ordner; wer darin löscht, löscht am Linkziel auf dem Server, und Link-Schleifen können Suchen endlos laufen lassen.
 - **Ziel wird Symlink:** Das Ziel ist danach ein Symlink auf den Einhängepunkt des Helfers (`/run/ssm-automount/<benutzer>/<name>`). Ein leerer Zielordner wird dabei durch den Symlink ersetzt; ein belegter Ziel-Pfad wird abgelehnt.
@@ -150,7 +150,7 @@ Ein SSH-Host oder -Ordner kann statt dauerhaft eingehängt zu sein erst beim ers
   sudo systemctl stop <unit>
   ```
 
-  Den Namen der Unit zeigt die Detailansicht im Hinweis zum fstab-Automount.
+  Den Namen der Unit nennt die Ablehnung im Dialog »Ziel ändern«, bei einem schon gespeicherten Ziel auch die Detailansicht.
 
 ## Passwörter
 
