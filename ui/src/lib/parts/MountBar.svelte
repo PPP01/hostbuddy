@@ -1,6 +1,6 @@
 <script>
   import { KIND } from '../mountTarget.js';
-  import { canSetTarget, configLocked, defaultMountPath } from '../viewModel.js';
+  import { canSetTarget, configLocked, defaultMountPath, targetChangeBlocked } from '../viewModel.js';
   import ActionButton from '../ActionButton.svelte';
   import LoginSwitch from './LoginSwitch.svelte';
   import StatusIcon from './StatusIcon.svelte';
@@ -17,8 +17,9 @@
   const ownTarget = $derived(canSetTarget(target));
   const info = $derived(ownTarget ? actions.mountTargetOf(target) : null);
   const path = $derived(info?.target ?? defaultMountPath(target, actions.mountBase()));
-  // Ein Ziel ändert sich nur im ausgehängten Zustand (der Server lehnt sonst ab).
-  const targetBlocked = $derived(locked || target.mounted);
+  // Ein Ziel ändert sich nur im ausgehängten Zustand (der Server lehnt sonst ab); dieselbe Bedingung wie im Kontextmenü.
+  const targetBlocked = $derived(targetChangeBlocked(target, disabled));
+  const reasonId = $props.id();
 </script>
 
 <div class="mount-bar">
@@ -39,9 +40,11 @@
         class="link"
         aria-label="Ziel ändern"
         aria-disabled={targetBlocked ? 'true' : undefined}
+        aria-describedby={target.mounted ? reasonId : undefined}
         title={target.mounted ? 'Zum Ändern erst aushängen' : undefined}
         onclick={() => !targetBlocked && actions.runAt(target, 'target')}>{target.mounted ? 'Ziel ändern' : 'ändern'}</button
       >
+      {#if target.mounted}<span class="muted reason" id={reasonId}>Zum Ändern erst aushängen</span>{/if}
     {/if}
   </div>
   <LoginSwitch {target} {actions} disabled={locked} />
@@ -81,6 +84,10 @@
 
   .muted {
     color: var(--gedaempft);
+  }
+
+  .reason {
+    font-size: 12.5px;
   }
 
   .invalid {

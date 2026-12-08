@@ -61,6 +61,7 @@ import {
   pinnedNotMounted,
   targetMenuItems,
   targetManageItems,
+  targetChangeBlocked,
   recentMenuExtra,
   mutateAndRefresh,
   configLocked,
@@ -952,10 +953,12 @@ describe('targetMenuItems', () => {
       'Beim Login einhängen', 'Ziel ändern …', 'Nicht gemerkt', 'Favorit', 'Pinned'
     ]);
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem, '/'), () => {}, lockedOpts)), ['Beim Login einhängen']);
-    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(share), () => {}, lockedOpts)), []);
+    // SMB-Freigabe: die Konfiguration sperrt nichts; nur »Ziel ändern …« ist gesperrt, weil sie eingehängt ist (#16).
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(share), () => {}, lockedOpts)), ['Ziel ändern …']);
     assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(server), () => {}, lockedOpts)), []);
-    // Vollständige Konfiguration: kein Eintrag trägt disabled.
-    assert.ok(targetMenuItems(mountTarget(fhem), () => {}).every((i) => !('disabled' in i)));
+    // Vollständige Konfiguration: nur »Ziel ändern …« ist gesperrt, weil der Host eingehängt ist (#16).
+    assert.deepEqual(lockedLabels(targetMenuItems(mountTarget(fhem), () => {})), ['Ziel ändern …']);
+    assert.ok(targetMenuItems(mountTarget({ ...fhem, mounted: false }), () => {}).every((i) => !('disabled' in i)));
   });
 
   it('targetManageItems: »⋯« der Detailansicht – Passwort, Ziel ändern, extra; ohne Öffnen, Mount und Merken', () => {
@@ -1116,6 +1119,26 @@ describe('Eigene Mount-Ziele (#9)', () => {
     assert.ok(!targetMenuItems(mountTarget(host, '/'), run).some((i) => i.label === 'Ziel ändern …'));
     // Bei unvollständiger SSH-Konfiguration gesperrt wie Stern, Pin und Anker.
     assert.equal(targetMenuItems(mountTarget(host), run, { disabled: true }).find((i) => i.label === 'Ziel ändern …').disabled, true);
+  });
+});
+
+describe('Ziel ändern bei eingehängtem Eintrag (#16)', () => {
+  const unmounted = { alias: 'fhem', mounted: false, mounts: [], favorites: ['/opt/fhem'] };
+  const mountedHost = { ...unmounted, mounted: true };
+  const changeItem = (items) => items.find((i) => i.label === 'Ziel ändern …');
+
+  it('targetChangeBlocked: eingehängt oder Konfiguration unvollständig (nur SSH)', () => {
+    assert.equal(targetChangeBlocked(mountTarget(unmounted), false), false);
+    assert.equal(targetChangeBlocked(mountTarget(mountedHost), false), true);
+    assert.equal(targetChangeBlocked(mountTarget(unmounted), true), true);
+    assert.equal(targetChangeBlocked(mountTarget(unmounted, '/opt/fhem'), false), false);
+  });
+
+  it('Kontextmenü und »⋯« sperren »Ziel ändern …« bei eingehängtem Eintrag, ausgehängt nicht', () => {
+    for (const items of [targetMenuItems, targetManageItems]) {
+      assert.equal(changeItem(items(mountTarget(mountedHost), () => {})).disabled, true);
+      assert.ok(!('disabled' in changeItem(items(mountTarget(unmounted), () => {}))));
+    }
   });
 });
 

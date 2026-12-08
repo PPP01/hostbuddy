@@ -83,13 +83,25 @@ export function configLocked(target, disabled) {
   return Boolean(disabled) && target.needsCompleteConfig === true;
 }
 
+// Ist »Ziel ändern« gesperrt? Bei unvollständiger Konfiguration (configLocked) und solange der Eintrag eingehängt
+// ist – der Server lehnt das Ändern im eingehängten Zustand ab. Eine Bedingung für Zielzeile und Kontextmenü.
+export function targetChangeBlocked(target, disabled) {
+  return configLocked(target, disabled) || Boolean(target.mounted);
+}
+
 // Kontextmenü eines Ziels in Gruppen mit Trennern: Öffnen · Einhängen (Aktion, Login, Ziel) · Merken ·
 // Verwaltung (Passwort, danach `extra`, z. B. »Aus Verlauf entfernen«). `run(key, opts?)` führt die Aktion für
 // das Ziel aus; `disabled` wie bei configLocked sperrt Login, Ziel und Merken.
 const OPEN_KEYS = ['code', 'files', 'remote', 'terminal'];
 
 // Einträge »Ziel ändern …« und »Passwort …«, die Kontextmenü und »⋯« der Detailansicht teilen; false, wo es sie nicht gibt.
-const targetItem = (target, run, lock) => canSetTarget(target) && { icon: 'folder', label: 'Ziel ändern …', ...lock, onSelect: () => run('target') };
+const targetItem = (target, run, disabled) =>
+  canSetTarget(target) && {
+    icon: 'folder',
+    label: 'Ziel ändern …',
+    ...(targetChangeBlocked(target, disabled) ? { disabled: true } : {}),
+    onSelect: () => run('target')
+  };
 const passwordItem = (target, run) =>
   target.actions.includes('password') && { icon: ACTIONS.password.icon, label: 'Passwort …', onSelect: () => run('password') };
 const lockOf = (target, disabled) => (configLocked(target, disabled) ? { disabled: true } : {});
@@ -103,7 +115,7 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
   const mount = [
     ...target.actions.filter((key) => key === 'mount' || key === 'unmount').map(action),
     persist && { icon: 'login', label: 'Beim Login einhängen', checked: target.persistent, ...lock, onSelect: () => run(...persist) },
-    targetItem(target, run, lock)
+    targetItem(target, run, disabled)
   ];
 
   const { mode, level } = markState(target);
@@ -133,7 +145,7 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
 // »⋯« im Kopf der Detailansicht: nur die Verwaltung (Passwort …, Ziel ändern …, danach `extra`) – Öffnen, Ein-/Aushängen,
 // Login und Merken stehen dort als eigene Knöpfe. Einträge und Sperre wie im Kontextmenü.
 export function targetManageItems(target, run, { extra = [], disabled = false } = {}) {
-  return [passwordItem(target, run), targetItem(target, run, lockOf(target, disabled)), ...extra].filter(Boolean);
+  return [passwordItem(target, run), targetItem(target, run, disabled), ...extra].filter(Boolean);
 }
 
 // Eigenes Mount-Ziel (#9): für SSH-Hosts, SSH-Ordner (nicht »/«, das ist der Host) und SMB-Freigaben.
