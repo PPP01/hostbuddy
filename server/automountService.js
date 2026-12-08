@@ -38,7 +38,7 @@ Description=${APP_NAME}: Hinweis bei fehlgeschlagenen dauerhaften Mounts
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/notify-send ${APP_NAME} "Nicht alle dauerhaften Mounts konnten eingehängt werden – Details: journalctl --user -u ${unitPrefix()}"
+ExecStart=/usr/bin/notify-send ${APP_NAME} "Nicht alle Einträge konnten beim Login eingehängt oder scharf geschaltet werden – Details: journalctl --user -u ${unitPrefix()}"
 `;
   return { main, failed };
 }
