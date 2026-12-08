@@ -31,7 +31,8 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="tile" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
     <button type="button" class="top" onclick={() => onSelect(target)}>
-      <span class="ico"><Icon name={target.icon} size={16} /></span>
+      <!-- Die Kachel trägt Art und Zustand selbst (#24); ein zweites kleines Symbol rechts würde doppeln. -->
+      <span class="ico"><StatusIcon {target} icon={target.icon} /></span>
       <span class="text">
         <span class="name"
           >{parts.name}{#if parts.sub}{' '}<span class="sub" class:mono={target.kind === KIND.SSH_FOLDER}>{parts.sub}</span
@@ -42,7 +43,6 @@
         >
       </span>
       <ErrorMark text={error?.text} />
-      <StatusIcon {target} />
     </button>
     <!-- Reihenfolge wie Kombi: erst die Öffnen-Aktionen, Ein-/Aushängen zuletzt als Symbolknopf wie in den
          Favoritenzeilen (MountRow) – mit Text passten fünf Knöpfe bei 1280 px nicht in eine Reihe. -->

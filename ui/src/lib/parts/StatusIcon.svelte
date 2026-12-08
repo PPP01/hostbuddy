@@ -5,11 +5,12 @@
 
   // Art-Symbol mit Zustand statt Statuspunkt: Umriss gedämpft (nicht eingehängt), gefüllt grün (eingehängt),
   // linke Hälfte gefüllt (teilweise). Nur-Konfiguration-Hosts (#18) haben kein Art-Symbol und behalten den Punkt.
-  let { target, size = 16 } = $props();
+  // icon ersetzt das Symbol der Art, wo ein anderes schon eingeführt ist (Kacheln im Überblick: Freigabe als SMB).
+  let { target, size = 16, icon = undefined } = $props();
 
   const uid = $props.id();
   const info = $derived(statusIconOf(target));
-  const elements = $derived(info ? (ICONS[info.icon] ?? []) : []);
+  const elements = $derived(info ? (ICONS[icon ?? info.icon] ?? []) : []);
 </script>
 
 {#if info}
@@ -48,7 +49,8 @@
     </svg>
   </span>
 {:else}
-  <StatusDot mounted={target.mounted} partial={target.partial} />
+  <!-- Punkt mittig in Symbolbreite, damit die Namen mit den Zeilen darüber fluchten. -->
+  <span class="dot-slot" style:width={`${size}px`}><StatusDot mounted={target.mounted} partial={target.partial} /></span>
 {/if}
 
 <style>
@@ -56,6 +58,12 @@
     display: inline-flex;
     flex-shrink: 0;
     color: var(--gedaempft);
+  }
+
+  .dot-slot {
+    display: inline-flex;
+    justify-content: center;
+    flex-shrink: 0;
   }
 
   .status-icon.mounted,
