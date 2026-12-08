@@ -59,6 +59,10 @@ import {
   targetsView,
   DEFAULT_MOUNT_BASE,
   renameSshAlias,
+  isConfigOnly,
+  setConfigOnly,
+  isConfigOnlyCandidate,
+  presetConfigOnly,
   setRemoteEnabled,
   editSmbServer
 } from '../server/state.js';
@@ -83,7 +87,7 @@ describe('loadState & saveState', () => {
     try {
       const statePath = path.join(home, '.config/hostdock/state.json');
       const empty = loadState(statePath);
-      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [] });
+      assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [], configOnly: [], presetChecked: [] });
 
       const sample = {
         seeded: true,
@@ -99,14 +103,16 @@ describe('loadState & saveState', () => {
         smb: [{ host: 'nas', user: 'max', domain: '' }],
         smbGrouped: false,
         passwords: [],
-        noRemote: []
+        noRemote: [],
+        configOnly: [],
+        presetChecked: []
       };
       saveState(statePath, sample);
       assert.deepEqual(loadState(statePath), sample);
 
       fs.writeFileSync(statePath, '{kaputt', 'utf8');
       const recovered = loadState(statePath, () => new Date('2026-11-14T12:00:00.000Z'));
-      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [] });
+      assert.deepEqual(recovered, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [], configOnly: [], presetChecked: [] });
       const files = fs.readdirSync(path.dirname(statePath));
       assert.ok(files.some((f) => f.startsWith('state.json.corrupt-')));
     } finally {
@@ -1052,7 +1058,7 @@ describe('smb als Server', () => {
 describe('Merkzeichen (passwords)', () => {
   const baseState = (extra = {}) => ({
     seeded: false, groups: [], hostGroup: {}, favorites: [], settings: { ...DEFAULT_SETTINGS },
-    collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [], ...extra
+    collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [], configOnly: [], presetChecked: [], ...extra
   });
 
   it('normalisiert passwords', () => {
@@ -1715,5 +1721,95 @@ describe('noRemote: VS Code Remote je Host', () => {
     assert.equal(by.Web1.remote, false);
     assert.equal(by.web2.remote, true);
     assert.equal('remote' in by['smb:nas'], false);
+  });
+});
+
+describe('configOnly: Nur-Konfiguration-Hosts', () => {
+  const base = { seeded: true, groups: [], hostGroup: {}, favorites: [] };
+
+  it('normalisiert wie noRemote (klein, eindeutig, ohne smb:)', () => {
+    const s = normalizeState({ configOnly: ['A', 'a', '', 5, 'smb:nas', 'b'], presetChecked: ['X', 'x', 'smb:y'] });
+    assert.deepEqual(s.configOnly, ['a', 'b']);
+    assert.deepEqual(s.presetChecked, ['x']);
+    assert.deepEqual(normalizeState({}).configOnly, []);
+    assert.deepEqual(normalizeState({}).presetChecked, []);
+  });
+
+  it('setConfigOnly/isConfigOnly setzen, entfernen und tragen presetChecked ein', () => {
+    const on = setConfigOnly(base, 'GitHub.com', true);
+    assert.deepEqual(on.configOnly, ['github.com']);
+    assert.deepEqual(on.presetChecked, ['github.com']);
+    assert.equal(isConfigOnly(on, 'github.COM'), true);
+    assert.equal(isConfigOnly(base, 'github.com'), false);
+    const off = setConfigOnly(on, 'github.com', false);
+    assert.deepEqual(off.configOnly, []);
+    assert.deepEqual(off.presetChecked, ['github.com']);
+    assert.equal(isConfigOnly(off, 'github.com'), false);
+  });
+
+  it('isConfigOnlyCandidate: Alias, HostName und User', () => {
+    assert.equal(isConfigOnlyCandidate({ alias: 'github.com' }), true);
+    assert.equal(isConfigOnlyCandidate({ alias: 'gl', hostName: 'GitLab.com' }), true);
+    assert.equal(isConfigOnlyCandidate({ alias: 'bb', hostName: 'bitbucket.org' }), true);
+    assert.equal(isConfigOnlyCandidate({ alias: 'cb', hostName: 'codeberg.org' }), true);
+    assert.equal(isConfigOnlyCandidate({ alias: 'x', hostName: 'h.example', user: 'GIT' }), true);
+    assert.equal(isConfigOnlyCandidate({ alias: 'web1', hostName: 'h.example', user: 'root' }), false);
+    assert.equal(isConfigOnlyCandidate({ alias: 'web1' }), false);
+    // HostName vorhanden: der Alias allein zählt dann nicht
+    assert.equal(isConfigOnlyCandidate({ alias: 'github.com', hostName: 'h.example' }), true);
+  });
+
+  it('presetConfigOnly wirkt einmalig, respektiert skip und merkt Nicht-Kandidaten', () => {
+    const hosts = [{ alias: 'github.com' }, { alias: 'web1', hostName: 'h.example' }, { alias: 'Gitlab.com' }];
+    const s1 = presetConfigOnly(base, hosts, { skip: (a) => a === 'Gitlab.com' });
+    assert.deepEqual(s1.configOnly, ['github.com']);
+    assert.deepEqual([...s1.presetChecked].sort(), ['github.com', 'web1']);
+    assert.deepEqual(base.configOnly ?? [], []);
+    // manuell ausschalten, zweiter Lauf setzt nicht wieder
+    const s2 = setConfigOnly(s1, 'github.com', false);
+    const s3 = presetConfigOnly(s2, hosts, { skip: (a) => a === 'Gitlab.com' });
+    assert.deepEqual(s3.configOnly, []);
+    assert.equal(JSON.stringify(s3), JSON.stringify(s2));
+    // der übersprungene Host wird später erfasst
+    assert.deepEqual(presetConfigOnly(s3, hosts).configOnly, ['gitlab.com']);
+  });
+
+  it('pruneState entfernt unbekannte Aliase', () => {
+    const s = setConfigOnly(setConfigOnly(base, 'web1', true), 'weg', true);
+    const p = pruneState(s, ['web1']);
+    assert.deepEqual(p.configOnly, ['web1']);
+    assert.deepEqual(p.presetChecked, ['web1']);
+    assert.deepEqual(pruneState(s, ['andere']).configOnly, []);
+  });
+
+  it('renameSshAlias zieht beide Felder mit', () => {
+    const s = setConfigOnly(base, 'web1', true);
+    const r = renameSshAlias(s, 'web1', 'web2');
+    assert.deepEqual(r.configOnly, ['web2']);
+    assert.deepEqual(r.presetChecked, ['web2']);
+    assert.deepEqual(renameSshAlias(s, 'other', 'x').configOnly, ['web1']);
+  });
+
+  it('buildView trennt gekennzeichnete Hosts, behält leere Gruppen und leert Favoriten', () => {
+    let s = { ...base, groups: ['Git'], hostGroup: { 'github.com': 'Git' }, favorites: [{ kind: 'ssh', alias: 'github.com', path: '/x', level: 1 }], persistent: [{ kind: 'ssh', alias: 'github.com' }] };
+    s = setConfigOnly(s, 'github.com', true);
+    const hosts = [{ alias: 'web1', sourceFile: 'c' }, { alias: 'github.com', sourceFile: 'c' }, { alias: 'Aber', sourceFile: 'c' }];
+    const s2 = setConfigOnly(s, 'Aber', true);
+    const view = buildView(hosts, s2, []);
+    assert.deepEqual(view.groups.map((g) => g.name), ['Git', '']);
+    assert.deepEqual(view.groups[0].hosts, []);
+    assert.deepEqual(view.groups[1].hosts.map((h) => h.alias), ['web1']);
+    assert.equal(view.groups[1].hosts[0].configOnly, false);
+    assert.deepEqual(view.configOnly.map((h) => h.alias), ['Aber', 'github.com']);
+    const gh = view.configOnly[1];
+    assert.equal(gh.configOnly, true);
+    assert.equal(gh.kind, 'ssh');
+    assert.equal(gh.group, 'Git');
+    assert.deepEqual(gh.favorites, []);
+    assert.deepEqual(gh.pinnedPaths, []);
+    assert.deepEqual(gh.persistentPaths, []);
+    assert.equal(gh.pinned, false);
+    assert.equal(gh.persistent, false);
+    assert.deepEqual(buildView(hosts, base, []).configOnly, []);
   });
 });

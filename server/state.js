@@ -346,6 +346,51 @@ export function setRemoteEnabled(state, alias, enabled) {
   return { ...state, noRemote: normalizeNoRemote(enabled ? others : [...others, alias]) };
 }
 
+// Aliase, die als »Nur Konfiguration« gekennzeichnet sind, und Aliase, für die die Vorbelegung schon lief. Nur SSH-Aliase.
+const normalizeConfigOnly = (raw) => normalizeKeyList(raw, (k) => !k.startsWith('smb:'));
+const normalizePresetChecked = normalizeConfigOnly;
+
+/** Ist der SSH-Alias als »Nur Konfiguration« gekennzeichnet? Schreibweise egal. */
+export function isConfigOnly(state, alias) {
+  return normalizeConfigOnly(state?.configOnly).includes(alias.toLowerCase());
+}
+
+/** Kennzeichnet einen SSH-Alias als »Nur Konfiguration« oder hebt es auf; trägt ihn immer in presetChecked ein. */
+export function setConfigOnly(state, alias, flag) {
+  const lower = alias.toLowerCase();
+  const others = normalizeConfigOnly(state.configOnly).filter((k) => k !== lower);
+  return {
+    ...state,
+    configOnly: normalizeConfigOnly(flag ? [...others, lower] : others),
+    presetChecked: normalizePresetChecked([...normalizePresetChecked(state.presetChecked), lower])
+  };
+}
+
+const CONFIG_ONLY_HOSTS = new Set(['github.com', 'gitlab.com', 'bitbucket.org', 'codeberg.org']);
+
+/** Sieht der Host nach einem reinen Konfigurationseintrag aus (Git-Dienst als Alias oder HostName, oder User »git«)? */
+export function isConfigOnlyCandidate(host) {
+  const target = String(host.hostName ?? host.alias ?? '').toLowerCase();
+  if (CONFIG_ONLY_HOSTS.has(String(host.alias ?? '').toLowerCase()) || CONFIG_ONLY_HOSTS.has(target)) return true;
+  return typeof host.user === 'string' && host.user.toLowerCase() === 'git';
+}
+
+/**
+ * Einmalige Vorbelegung: Hosts, die noch nicht in presetChecked stehen (und für die `skip(alias)` falsch ist),
+ * kommen dort hinein; Kandidaten werden zusätzlich gekennzeichnet. Rein; gibt einen neuen Zustand zurück.
+ */
+export function presetConfigOnly(state, hosts, { skip = () => false } = {}) {
+  const checked = new Set(normalizePresetChecked(state.presetChecked));
+  const configOnly = new Set(normalizeConfigOnly(state.configOnly));
+  for (const host of hosts) {
+    const lower = host.alias.toLowerCase();
+    if (checked.has(lower) || skip(host.alias)) continue;
+    checked.add(lower);
+    if (isConfigOnlyCandidate(host)) configOnly.add(lower);
+  }
+  return { ...state, configOnly: normalizeConfigOnly([...configOnly]), presetChecked: normalizePresetChecked([...checked]) };
+}
+
 /** Erstellt den Passwort-Schlüssel für einen SSH-Alias (`kind === 'ssh'`) oder SMB-Server (`kind === 'smb'`). */
 export function passwordKey(kind, hostOrAlias) {
   if (kind === 'smb') return smbKey(hostOrAlias);
@@ -389,7 +434,9 @@ export const STATE_FIELDS = {
   smb: normalizeSmbServers,
   smbGrouped: (raw) => raw === true,
   passwords: normalizePasswords,
-  noRemote: normalizeNoRemote
+  noRemote: normalizeNoRemote,
+  configOnly: normalizeConfigOnly,
+  presetChecked: normalizePresetChecked
 };
 
 // Felder, die Mutationen nicht neu berechnen, sondern selbst setzen.
@@ -560,7 +607,9 @@ export function pruneState(state, aliases) {
     collapsed: carried.collapsed.filter((n) => n === '' || state.groups.includes(n)),
     order: pruneOrder(carried.order, allowed, state.groups),
     passwords: carried.passwords.filter((k) => allowed.has(k)),
-    noRemote: carried.noRemote.filter((k) => allowed.has(k))
+    noRemote: carried.noRemote.filter((k) => allowed.has(k)),
+    configOnly: carried.configOnly.filter((k) => allowed.has(k)),
+    presetChecked: carried.presetChecked.filter((k) => allowed.has(k))
   };
 }
 
@@ -923,7 +972,9 @@ function rekey(state, { isOld, renamed, oldKey, newKey }) {
   }
   const passwords = normalizePasswords(normalizePasswords(state.passwords).map((k) => (k === oldLower ? newKey : k)));
   const noRemote = normalizeNoRemote(carried.noRemote.map((k) => (k === oldLower ? newKey : k)));
-  return { ...out, hostGroup, order, passwords, noRemote };
+  const configOnly = normalizeConfigOnly(carried.configOnly.map((k) => (k === oldLower ? newKey : k)));
+  const presetChecked = normalizePresetChecked(carried.presetChecked.map((k) => (k === oldLower ? newKey : k)));
+  return { ...out, hostGroup, order, passwords, noRemote, configOnly, presetChecked };
 }
 
 /** Benennt einen SSH-Alias im Zustand um (Schreibweise egal); SMB-Einträge und `smb:`-Schlüssel bleiben unberührt. */
@@ -1040,12 +1091,14 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   const persistentSshKeys = new Set(persistentEntries.filter((e) => e.path === undefined).map(entryKey));
   const passwordSet = new Set(normalizePasswords(state.passwords));
   const noRemoteSet = new Set(normalizeNoRemote(state.noRemote));
+  const configOnlySet = new Set(normalizeConfigOnly(state.configOnly));
   const groupSet = new Set(state.groups);
   const buckets = new Map();
   for (const g of state.groups) {
     buckets.set(g, []);
   }
   const ungrouped = [];
+  const configOnlyHosts = [];
 
   for (const host of [...hosts, ...smbHosts]) {
     const groupKey = findKeyInsensitive(state.hostGroup, host.alias);
@@ -1053,6 +1106,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
     const ownFolders = sshFolders.filter((e) => e.alias.toLowerCase() === host.alias.toLowerCase());
     const mount = mountMap.get(host.alias.toLowerCase());
 
+    const isCfgOnly = host.kind !== 'smb-server' && configOnlySet.has(host.alias.toLowerCase());
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
     // SMB-Server bringen mounted selbst mit.
     const viewEntry = host.kind === 'smb-server'
@@ -1076,11 +1130,15 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
           pinnedPaths: ownFolders.filter((e) => e.level === 1).map((e) => e.path),
           pinned: pinnedKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
+          configOnly: isCfgOnly,
           hasPassword: passwordSet.has(passwordKey('ssh', host.alias)),
           remote: !noRemoteSet.has(host.alias.toLowerCase())
         };
 
-    if (inGroup) {
+    if (isCfgOnly) {
+      // Ausgeblendet, nicht gelöscht: Favoriten, Pins und Login-Einhängen bleiben im Zustand.
+      configOnlyHosts.push({ ...viewEntry, favorites: [], pinnedPaths: [], persistentPaths: [], pinned: false, persistent: false });
+    } else if (inGroup) {
       buckets.get(groupName).push(viewEntry);
     } else {
       ungrouped.push(viewEntry);
@@ -1122,7 +1180,8 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
     });
   }
 
-  return { groups, settings: normalizeSettings(state.settings) };
+  configOnlyHosts.sort((a, b) => a.alias.localeCompare(b.alias, 'de'));
+  return { groups, configOnly: configOnlyHosts, settings: normalizeSettings(state.settings) };
 }
 
 /**

@@ -1071,7 +1071,7 @@ describe('HTTP-Schnittstelle', () => {
       const g2 = await (await fetch(`${baseUrl}/api/hosts`, { headers: { Cookie: cookie } })).json();
       assert.equal(g2.groups.find((g) => g.name === 'Docker').collapsed, true);
 
-      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY.map((e) => ({ ...e })) }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], noRemote: [], persistent: [], targets: [], recent: [] };
+      const expected = { ...SETTINGS_STATE(), settings: { view: 'columns', buttons: 'both', theme: 'dark', codeOpen: 'replace', recentLimit: 10, tray: DEFAULT_TRAY.map((e) => ({ ...e })) }, collapsed: ['Docker'], order: {}, smb: [], smbGrouped: true, passwords: [], noRemote: [], configOnly: [], presetChecked: [], persistent: [], targets: [], recent: [] };
       expected.favorites = [];
       assert.deepEqual(h.getState(), expected);
     } finally {
