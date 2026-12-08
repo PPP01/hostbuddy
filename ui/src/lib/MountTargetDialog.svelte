@@ -1,22 +1,36 @@
 <script>
   import { untrack } from 'svelte';
   import { KIND } from './mountTarget.js';
+  import { onAccessBlock } from './viewModel.js';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
 
   // Eigenes Mount-Ziel (#9) setzen oder auf den Standard zurückstellen.
-  // request: { entry, label, current: { target, shared } | null, kind, mounted } oder null (geschlossen).
+  // request: { entry, label, current: { target, shared, onAccess, fstabUnit } | null, kind, mounted, hasPassword }
+  // oder null (geschlossen). onAccessAvailable: der Automount-Helfer (#15) ist installiert.
   // request.no: Nummer der Öffnung (#16). onDone(saved, no): Dialog dieser Öffnung schließen; nach Erfolg lädt der
   // Aufrufer neu. Ein spätes »fertig« einer früheren Öffnung darf einen neu geöffneten Dialog nicht schließen.
-  let { request = null, api, onDone } = $props();
+  let { request = null, api, onAccessAvailable = false, onDone } = $props();
 
   let value = $state('');
   let shared = $state(false);
   let error = $state('');
   let busy = $state(false);
-  const hintId = $props.id();
+  // Einhängen bei Zugriff (#15): Haken, Leerlauf in Minuten (Textfeld, der Server prüft 1–1440), Symlinks folgen.
+  let onAccess = $state(false);
+  let idleMinutes = $state('10');
+  let followSymlinks = $state(false);
+  const uid = $props.id();
+  const hintId = `${uid}-hint`;
+  const accessHintId = `${uid}-access`;
+  const accessReasonId = `${uid}-access-reason`;
+  const followWarnId = `${uid}-follow`;
 
   const isSsh = $derived(request?.kind === KIND.SSH || request?.kind === KIND.SSH_FOLDER);
+
+  // Ein schon eingeschalteter Haken bleibt bedienbar, damit man ihn ausschalten kann.
+  const accessBlock = $derived(onAccessBlock({ available: onAccessAvailable, hasPassword: request?.hasPassword === true }));
+  const accessDisabled = $derived(accessBlock !== null && !onAccess);
 
   // Beim Öffnen vorbelegen.
   $effect(() => {
@@ -24,19 +38,22 @@
     untrack(() => {
       value = request.current?.target ?? '';
       shared = request.current?.shared ?? false;
+      onAccess = request.current?.onAccess != null;
+      idleMinutes = String(request.current?.onAccess?.idleMinutes ?? 10);
+      followSymlinks = request.current?.onAccess?.followSymlinks === true;
       error = '';
       busy = false;
     });
   });
 
-  async function save(target, withShared) {
+  async function save(target, withShared, withAccess = null) {
     const no = request.no;
     // Der Dialog zeigt noch dieselbe Öffnung? Sonst gehören Fehler und Zustand nicht mehr hierher.
     const same = () => request?.no === no;
     busy = true;
     error = '';
     try {
-      await api.setTarget(request.entry, target, withShared);
+      await api.setTarget(request.entry, target, withShared, withAccess);
       onDone(true, no);
     } catch (err) {
       if (same()) error = err.message || 'Ziel konnte nicht gespeichert werden.';
@@ -47,7 +64,8 @@
 
   function onSubmit(e) {
     e.preventDefault();
-    save(value.trim() === '' ? null : value.trim(), isSsh && shared);
+    const access = isSsh && onAccess ? { idleMinutes: Number(idleMinutes), followSymlinks } : null;
+    save(value.trim() === '' ? null : value.trim(), isSsh && (shared || onAccess), access);
   }
 </script>
 
@@ -59,7 +77,50 @@
     </label>
     {#if isSsh}
       <label class="check">
-        <input type="checkbox" bind:checked={shared} aria-describedby={hintId} />
+        <input
+          type="checkbox"
+          checked={onAccess}
+          disabled={accessDisabled}
+          aria-describedby={accessDisabled ? accessReasonId : accessHintId}
+          onchange={(e) => {
+            onAccess = e.currentTarget.checked;
+            if (!onAccess) followSymlinks = false;
+          }}
+        />
+        <span>Bei Zugriff einhängen</span>
+      </label>
+      {#if accessDisabled}
+        <p class="hint" id={accessReasonId}>{accessBlock}</p>
+      {:else}
+        <p class="hint" id={accessHintId}>
+          Bei Zugriff hängt root ein. Damit du die Dateien siehst, sind sie für alle Benutzer dieses Rechners lesbar (allow_other).
+          Schaltet »Beim Login einhängen« aus.
+        </p>
+      {/if}
+      <label class="field">
+        <span>Aushängen nach (Minuten ohne Zugriff)</span>
+        <input type="number" min="1" max="1440" step="1" bind:value={idleMinutes} disabled={!onAccess} />
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          bind:checked={followSymlinks}
+          disabled={!onAccess}
+          aria-describedby={followSymlinks ? followWarnId : undefined}
+        />
+        <span>Symlinks auf dem Server folgen</span>
+      </label>
+      <!-- Dauerhaft im DOM, damit Screenreader die Warnung beim Einschalten vorlesen. -->
+      <div aria-live="polite">
+        {#if followSymlinks}
+          <p class="note-warn" id={followWarnId}>
+            Achtung: Verlinkte Ordner erscheinen hier als echte Ordner. Wer darin löscht, löscht am Linkziel auf dem Server.
+            Link-Schleifen können Suchen endlos laufen lassen.
+          </p>
+        {/if}
+      </div>
+      <label class="check">
+        <input type="checkbox" checked={shared || onAccess} disabled={onAccess} onchange={(e) => (shared = e.currentTarget.checked)} aria-describedby={hintId} />
         <span>Auch für andere Benutzer und Container freigeben</span>
       </label>
       <p class="hint" id={hintId}>
@@ -88,7 +149,8 @@
     font-size: 0.9rem;
   }
 
-  input[type='text'] {
+  input[type='text'],
+  input[type='number'] {
     padding: 0.45rem 0.6rem;
     border: 1px solid var(--linie);
     border-radius: 4px;

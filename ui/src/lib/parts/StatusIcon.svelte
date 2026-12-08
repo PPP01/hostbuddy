@@ -4,7 +4,7 @@
   import StatusDot from './StatusDot.svelte';
 
   // Art-Symbol mit Zustand statt Statuspunkt: Umriss gedämpft (nicht eingehängt), gefüllt grün (eingehängt),
-  // linke Hälfte gefüllt (teilweise). Nur-Konfiguration-Hosts (#18) haben kein Art-Symbol und behalten den Punkt.
+  // linke Hälfte gefüllt (teilweise), grüner gestrichelter Umriss (wartet auf Zugriff, #15). Nur-Konfiguration-Hosts (#18) haben kein Art-Symbol und behalten den Punkt.
   // icon ersetzt das Symbol der Art, wo ein anderes schon eingeführt ist (Kacheln im Überblick: Freigabe als SMB).
   let { target, size = 16, icon = undefined } = $props();
 
@@ -18,6 +18,7 @@
     class="status-icon"
     class:mounted={info.state === 'mounted'}
     class:partial={info.state === 'partial'}
+    class:waiting={info.state === 'waiting'}
     role="img"
     title={info.label}
     aria-label={info.label}
@@ -34,9 +35,9 @@
       aria-hidden="true"
     >
       {#each elements as el, i (i)}
-        <svelte:element this={el.tag} {...el.attrs} fill="none" />
+        <svelte:element this={el.tag} {...el.attrs} fill="none" stroke-dasharray={info.state === 'waiting' ? '3 2.5' : undefined} />
       {/each}
-      {#if info.state !== 'unmounted'}
+      {#if info.state === 'mounted' || info.state === 'partial'}
         {#if info.state === 'partial'}
           <clipPath id={`${uid}-half`}><rect x="0" y="0" width="12" height="24" /></clipPath>
         {/if}
@@ -67,7 +68,8 @@
   }
 
   .status-icon.mounted,
-  .status-icon.partial {
+  .status-icon.partial,
+  .status-icon.waiting {
     color: var(--status-ok);
   }
 </style>

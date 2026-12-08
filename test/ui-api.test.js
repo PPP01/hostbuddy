@@ -140,9 +140,12 @@ describe('createApi SMB', () => {
     await api.setTarget(entry, '~/p/fhem', true);
     assert.equal(calls[0].url, '/api/targets');
     assert.equal(calls[0].method, 'POST');
-    assert.deepEqual(JSON.parse(calls[0].body), { entry, target: '~/p/fhem', shared: true });
+    assert.deepEqual(JSON.parse(calls[0].body), { entry, target: '~/p/fhem', shared: true, onAccess: null });
     await api.setTarget(entry, null, false);
-    assert.deepEqual(JSON.parse(calls[1].body), { entry, target: null, shared: false });
+    assert.deepEqual(JSON.parse(calls[1].body), { entry, target: null, shared: false, onAccess: null });
+    const onAccess = { idleMinutes: 5, followSymlinks: true };
+    await api.setTarget(entry, '~/p/fhem', true, onAccess);
+    assert.deepEqual(JSON.parse(calls[2].body), { entry, target: '~/p/fhem', shared: true, onAccess });
   });
 
   it('setFavoriteLevel, setFavoritesOrder, deleteRecent und clearRecent senden an die Favoriten-Routen', async () => {

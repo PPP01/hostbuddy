@@ -1,21 +1,40 @@
 <script>
-  // Allgemeiner Schalter (role="switch") mit Beschriftung.
-  let { checked = false, label, disabled = false, onToggle } = $props();
+  // Allgemeiner Schalter (role="switch") mit Beschriftung. reason: sichtbarer Sperrgrund neben dem Schalter,
+  // per aria-describedby mit ihm verknüpft.
+  let { checked = false, label, disabled = false, reason = undefined, onToggle } = $props();
+
+  const reasonId = $props.id();
 </script>
 
-<button
-  type="button"
-  class="switch"
-  class:on={checked}
-  role="switch"
-  aria-checked={!!checked}
-  aria-disabled={disabled ? 'true' : undefined}
-  onclick={() => !disabled && onToggle()}
->
-  <span class="trk" aria-hidden="true"></span>{label}
-</button>
+<span class="wrap">
+  <button
+    type="button"
+    class="switch"
+    class:on={checked}
+    role="switch"
+    aria-checked={!!checked}
+    aria-disabled={disabled ? 'true' : undefined}
+    aria-describedby={reason ? reasonId : undefined}
+    onclick={() => !disabled && onToggle()}
+  >
+    <span class="trk" aria-hidden="true"></span>{label}
+  </button>
+  {#if reason}<span class="reason" id={reasonId}>{reason}</span>{/if}
+</span>
 
 <style>
+  .wrap {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .reason {
+    font-size: 12.5px;
+    color: var(--gedaempft);
+  }
+
   .switch {
     display: inline-flex;
     align-items: center;

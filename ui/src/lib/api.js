@@ -61,8 +61,9 @@ export function createApi(fetchImpl = fetch) {
     setFavoriteLevel: (entry, level) => request('/api/favorites', 'POST', { entry, level }),
     setFavoritesOrder: (entries) => request('/api/favorites/order', 'POST', { entries }),
     setPersistent: (entry, persistent) => request('/api/persistent', 'POST', { entry, persistent }),
-    // Eigenes Mount-Ziel (#9): target null entfernt es; shared = Haken »für andere freigeben« (nur SSH).
-    setTarget: (entry, target, shared) => request('/api/targets', 'POST', { entry, target, shared }),
+    // Eigenes Mount-Ziel (#9): target null entfernt es; shared = Haken »für andere freigeben« (nur SSH);
+    // onAccess = { idleMinutes, followSymlinks } schaltet Einhängen bei Zugriff (#15) ein, null (oder fehlend) aus.
+    setTarget: (entry, target, shared, onAccess = null) => request('/api/targets', 'POST', { entry, target, shared, onAccess }),
     // Basisverzeichnis wechseln bzw. offenen Umzug erneut versuchen (#8).
     setMountBase: (mountBase) => request('/api/mount-base', 'POST', { mountBase }),
     retryMountBase: () => request('/api/mount-base/retry', 'POST', {}),

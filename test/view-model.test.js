@@ -70,6 +70,8 @@ import {
   defaultMountPath,
   canSetTarget,
   targetInfo,
+  onAccessBlock,
+  persistReason,
   mountResultText
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
@@ -1101,8 +1103,8 @@ describe('Eigene Mount-Ziele (#9)', () => {
       { kind: 'ssh', alias: 'FHEM', path: '/opt/fhem', target: '~/p/fhem', shared: true },
       { kind: 'smb', host: 'nas', share: 'Filme', target: '~/p/filme' }
     ];
-    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }), { target: '~/p/fhem', shared: true });
-    assert.deepEqual(targetInfo(targets, { kind: 'smb', host: 'NAS', share: 'filme' }), { target: '~/p/filme', shared: false });
+    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem', path: '/opt/fhem' }), { target: '~/p/fhem', shared: true, onAccess: null, fstabUnit: null });
+    assert.deepEqual(targetInfo(targets, { kind: 'smb', host: 'NAS', share: 'filme' }), { target: '~/p/filme', shared: false, onAccess: null, fstabUnit: null });
     assert.equal(targetInfo(targets, { kind: 'ssh', alias: 'fhem' }), null);
     assert.equal(targetInfo(undefined, { kind: 'ssh', alias: 'fhem' }), null);
   });
@@ -1155,7 +1157,40 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
 
   it('targetInfo meldet ungültige Ziele', () => {
     const targets = [{ kind: 'ssh', alias: 'fhem', target: '~/netz/x', invalid: true }];
-    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem' }), { target: '~/netz/x', shared: false, invalid: true });
+    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem' }), { target: '~/netz/x', shared: false, onAccess: null, fstabUnit: null, invalid: true });
+  });
+
+  it('targetInfo gibt onAccess und fstabUnit weiter', () => {
+    const targets = [{ kind: 'ssh', alias: 'fhem', target: '~/p/fhem', onAccess: { idleMinutes: 5, followSymlinks: true }, fstabUnit: 'home-p-fhem.automount' }];
+    assert.deepEqual(targetInfo(targets, { kind: 'ssh', alias: 'fhem' }), {
+      target: '~/p/fhem',
+      shared: false,
+      onAccess: { idleMinutes: 5, followSymlinks: true },
+      fstabUnit: 'home-p-fhem.automount'
+    });
+  });
+
+  it('onAccessBlock: Helfer vor Passwort, sonst kein Sperrgrund', () => {
+    assert.equal(onAccessBlock({ available: false, hasPassword: true }), 'Dafür fehlt der Helfer: sudo bin/install-automount');
+    assert.equal(onAccessBlock({ available: true, hasPassword: true }), 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.');
+    assert.equal(onAccessBlock({ available: true, hasPassword: false }), null);
+  });
+
+  it('Bei Zugriff sperrt Login im Menü und liefert den Sperrgrund für den Schalter', () => {
+    const target = mountTarget({ alias: 'web1', onAccess: true, waiting: true });
+    const item = targetMenuItems(target, () => {}).find((i) => i.label === 'Beim Login einhängen');
+    assert.equal(item.disabled, true);
+    assert.equal(persistReason(target), 'Wird bei Zugriff eingehängt.');
+    assert.equal(persistReason(mountTarget({ alias: 'web1' })), undefined);
+    const plain = targetMenuItems(mountTarget({ alias: 'web1' }), () => {}).find((i) => i.label === 'Beim Login einhängen');
+    assert.notEqual(plain.disabled, true);
+  });
+
+  it('Kachel: wartend statt »nicht eingehängt«', () => {
+    const [folder] = overviewTiles([{ key: 'ha:/srv', host: { alias: 'ha', waitingPaths: ['/srv'], onAccessPaths: ['/srv'] }, path: '/srv' }], []);
+    assert.equal(folder.subtitle, 'Ordner · Wartet auf Zugriff');
+    const [idle] = overviewTiles([{ key: 'ha:/etc', host: { alias: 'ha' }, path: '/etc' }], []);
+    assert.equal(idle.subtitle, 'Ordner · nicht eingehängt');
   });
 
   it('mountResultText beschreibt jedes Ergebnis', () => {

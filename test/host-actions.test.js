@@ -704,7 +704,8 @@ describe('Eigenes Mount-Ziel (#9)', () => {
       label: 'fhem: /opt/fhem',
       current: { target: '~/p/fhem', shared: true },
       kind: 'ssh-folder',
-      mounted: false
+      mounted: false,
+      hasPassword: false
     }]);
   });
 

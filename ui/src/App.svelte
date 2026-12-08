@@ -511,6 +511,7 @@
   <MountTargetDialog
     request={targetRequest}
     {api}
+    onAccessAvailable={view.onAccessAvailable === true}
     onDone={(saved, no) => {
       // Nur die Öffnung schließen, zu der das Ergebnis gehört (ein spätes »fertig« trifft sonst einen neuen Dialog).
       if (targetOpenings.isCurrent(no)) {

@@ -76,6 +76,18 @@ export function persistAction(target) {
   return target.canPersist ? ['persist', { persistent: !target.persistent, mounted: target.mounted }] : null;
 }
 
+// Sperrgrund des Schalters »Beim Login einhängen«: Einhängen bei Zugriff (#15) schließt ihn aus; sonst undefined.
+export function persistReason(target) {
+  return target.onAccess ? 'Wird bei Zugriff eingehängt.' : undefined;
+}
+
+// Sperrgrund für »Bei Zugriff einhängen« im Ziel-Dialog (#15): fehlender Helfer vor gemerktem Passwort; sonst null.
+export function onAccessBlock({ available, hasPassword }) {
+  if (!available) return 'Dafür fehlt der Helfer: sudo bin/install-automount';
+  if (hasPassword) return 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.';
+  return null;
+}
+
 // Sind Stern und Anker eines Ziels gesperrt? `disabled` heißt: die SSH-Konfiguration wurde nicht vollständig
 // gelesen (`!view.complete`). Dann lehnt der Server nur Zustandsänderungen an SSH-Zielen ab; Aktionsknöpfe
 // (Ein-/Aushängen, Öffnen, Wiederholen) und alles an SMB-Zielen bleiben bedienbar.
@@ -114,7 +126,7 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
   const persist = persistAction(target);
   const mount = [
     ...target.actions.filter((key) => key === 'mount' || key === 'unmount').map(action),
-    persist && { icon: 'login', label: 'Beim Login einhängen', checked: target.persistent, ...lock, onSelect: () => run(...persist) },
+    persist && { icon: 'login', label: 'Beim Login einhängen', checked: target.persistent, ...(target.onAccess ? { disabled: true } : lock), onSelect: () => run(...persist) },
     targetItem(target, run, disabled)
   ];
 
@@ -191,7 +203,13 @@ export function targetInfo(targets, entry) {
   const key = entryKey(entry);
   const found = (targets ?? []).find((t) => entryKey(t) === key);
   if (!found) return null;
-  return { target: found.target, shared: found.shared === true, ...(found.invalid ? { invalid: true } : {}) };
+  return {
+    target: found.target,
+    shared: found.shared === true,
+    onAccess: found.onAccess ?? null,
+    fstabUnit: found.fstabUnit ?? null,
+    ...(found.invalid ? { invalid: true } : {})
+  };
 }
 
 function mountedHosts(groups) {
@@ -697,7 +715,8 @@ function tileSubtitle(target, host, smbServers) {
   if (target.mounted && target.mountLocation) {
     return { subtitle: `Eingehängt unter ${target.mountLocation}`, mono: target.mountLocation };
   }
-  return { subtitle: target.kind === KIND.SMB_SHARE ? 'Freigabe · nicht eingehängt' : 'Ordner · nicht eingehängt', mono: '' };
+  const kindText = target.kind === KIND.SMB_SHARE ? 'Freigabe' : 'Ordner';
+  return { subtitle: `${kindText} · ${target.waiting ? 'Wartet auf Zugriff' : 'nicht eingehängt'}`, mono: '' };
 }
 
 export function initialTab(stored, pinnedCount) {

@@ -145,7 +145,7 @@ export function createHostActions(
       const h = findHost?.(alias) ?? { alias };
       const t = mountTarget(h, opts.path);
       const entry = entryFromAlias(alias, opts.path);
-      onEditTarget?.({ entry, label: t.label, current: findMountTarget?.(entry) ?? null, kind: t.kind, mounted: t.mounted });
+      onEditTarget?.({ entry, label: t.label, current: findMountTarget?.(entry) ?? null, kind: t.kind, mounted: t.mounted, hasPassword: h.hasPassword ?? false });
       return;
     }
 

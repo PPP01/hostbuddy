@@ -428,6 +428,37 @@ describe('statusText und statusIconOf (#24)', () => {
     assert.equal(statusIconOf({ kind: KIND.SMB_SERVER, partial: true }).label, 'SMB-Server: Teilweise eingehängt');
   });
 
+  it('Wartet auf Zugriff: eigener Zustand mit Vorrang nach partial und mounted', () => {
+    assert.deepEqual(statusIconOf({ kind: KIND.SSH, waiting: true }), { icon: 'host', state: 'waiting', label: 'SSH-Server: Wartet auf Zugriff' });
+    assert.deepEqual(statusIconOf({ kind: KIND.SSH_FOLDER, waiting: true }), { icon: 'folder', state: 'waiting', label: 'Ordner: Wartet auf Zugriff' });
+    assert.equal(statusIconOf({ kind: KIND.SSH, waiting: true, mounted: true }).state, 'mounted');
+    assert.equal(statusIconOf({ kind: KIND.SSH, waiting: true, partial: true }).state, 'partial');
+    assert.equal(statusIconOf({ kind: KIND.SSH, waiting: false }).state, 'unmounted');
+    assert.equal(statusText({ waiting: true }), 'Wartet auf Zugriff');
+    assert.equal(statusText({ waiting: true, mounted: true }), 'Eingehängt');
+  });
+
+  it('mountTarget: waiting und onAccess für Host und Ordner', () => {
+    const host = { alias: 'web', onAccess: true, waiting: true, onAccessPaths: ['/srv'], waitingPaths: ['/srv', '/etc'] };
+    const whole = mountTarget(host);
+    assert.equal(whole.waiting, true);
+    assert.equal(whole.onAccess, true);
+    const srv = mountTarget(host, '/srv');
+    assert.equal(srv.waiting, true);
+    assert.equal(srv.onAccess, true);
+    const etc = mountTarget(host, '/etc');
+    assert.equal(etc.waiting, true);
+    assert.equal(etc.onAccess, false);
+    const none = mountTarget(host, '/var');
+    assert.equal(none.waiting, false);
+    assert.equal(none.onAccess, false);
+    // »/« meint den ganzen Host.
+    assert.equal(mountTarget(host, '/').waiting, true);
+    assert.equal(mountTarget({ alias: 'web' }).waiting, false);
+    assert.equal(mountTarget({ alias: 'web' }).onAccess, false);
+    assert.equal(statusIconOf(srv).label, 'Ordner: Wartet auf Zugriff');
+  });
+
   it('Nur-Konfiguration hat kein Art-Symbol', () => {
     assert.equal(statusIconOf(mountTarget({ alias: 'x', configOnly: true })), null);
   });

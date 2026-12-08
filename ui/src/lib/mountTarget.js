@@ -108,6 +108,9 @@ function folderState(host, path) {
   const own = mounts.find((m) => m.path === path);
   return {
     mounted: own !== undefined,
+    // Einhängen bei Zugriff (#15): Ordner ist scharf (onAccess) und wartet auf den ersten Zugriff (waiting).
+    onAccess: (host.onAccessPaths ?? []).includes(path),
+    waiting: (host.waitingPaths ?? []).includes(path),
     covered: Boolean(host.mounted) || mounts.some((m) => path.startsWith(`${m.path}/`)),
     persistent: (host.persistentPaths ?? []).includes(path),
     favorite: isFavoritePath(host, path),
@@ -122,6 +125,8 @@ function ownState(host) {
   return {
     mounted,
     covered: mounted,
+    onAccess: Boolean(host.onAccess),
+    waiting: Boolean(host.waiting),
     persistent: Boolean(host.persistent),
     favorite: Boolean(host.favorite),
     pinned: Boolean(host.pinned),
@@ -175,16 +180,19 @@ export function mountTarget(host, path) {
   return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
 }
 
-// Zustand in Worten; partial (nicht selbst, aber etwas darunter eingehängt) hat Vorrang vor mounted.
+// Zustand in Worten; Vorrang: partial (nicht selbst, aber etwas darunter eingehängt) > mounted > waiting (scharf,
+// wartet auf Zugriff) > nicht eingehängt.
 export function statusText(target) {
-  return target.partial ? 'Teilweise eingehängt' : target.mounted ? 'Eingehängt' : 'Nicht eingehängt';
+  if (target.partial) return 'Teilweise eingehängt';
+  if (target.mounted) return 'Eingehängt';
+  return target.waiting ? 'Wartet auf Zugriff' : 'Nicht eingehängt';
 }
 
 // Art-Symbol mit Zustand für die Zeile; Nur-Konfiguration (#18) hat keins und behält den Statuspunkt (null).
 export function statusIconOf(target) {
   if (target.configOnly) return null;
   const entry = KIND_TABLE[target.kind];
-  const state = target.partial ? 'partial' : target.mounted ? 'mounted' : 'unmounted';
+  const state = target.partial ? 'partial' : target.mounted ? 'mounted' : target.waiting ? 'waiting' : 'unmounted';
   return { icon: entry.statusIcon, state, label: `${entry.kindLabel}: ${statusText(target)}` };
 }
 

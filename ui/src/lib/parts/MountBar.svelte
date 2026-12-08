@@ -27,6 +27,8 @@
   <div class="text">
     {#if target.mounted}
       Eingehängt unter <span class="mono">{target.mountLocation}</span>
+    {:else if target.waiting}
+      Wartet auf Zugriff · <span class="muted">Ziel</span> <span class="mono">{path}</span>
     {:else}
       {wholeHost ? 'Ganzer Host nicht eingehängt' : 'Nicht eingehängt'}
       {#if ownTarget}· <span class="muted">Ziel</span> <span class="mono">{path}</span>{/if}
@@ -45,6 +47,13 @@
         onclick={() => !targetBlocked && actions.runAt(target, 'target')}>{target.mounted ? 'Ziel ändern' : 'ändern'}</button
       >
       {#if target.mounted}<span class="muted reason" id={reasonId}>Zum Ändern erst aushängen</span>{/if}
+    {/if}
+    {#if info?.fstabUnit}
+      <p class="fstab">
+        Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.<br />
+        <span class="mono">sudo systemctl daemon-reload</span><br />
+        <span class="mono">sudo systemctl stop {info.fstabUnit}</span> <span class="muted">oder neu starten</span>
+      </p>
     {/if}
   </div>
   <LoginSwitch {target} {actions} disabled={locked} />
@@ -90,6 +99,11 @@
   .reason {
     font-size: 12.5px;
     white-space: nowrap;
+  }
+
+  .fstab {
+    margin: 6px 0 0;
+    font-size: 12.5px;
   }
 
   .invalid {
