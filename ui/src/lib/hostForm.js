@@ -41,10 +41,10 @@ export const SSH_OPTIONS = [
  * Gegenstück zu optionsFromForm: füllt das Formular aus einem Host (null = leeres Formular). HostName, User
  * und Port kommen aus der jeweils ersten Zeile; IdentityFile nur, wenn er `~/.ssh/<name>` mit bekanntem
  * Schlüssel `<name>` ist. Alles Übrige bleibt in Dateireihenfolge in `extra`. `remote` (VS Code Remote anbieten)
- * ist keine SSH-Option und kommt vom Host (Standard `true`).
+ * ist keine SSH-Option und kommt vom Host (Standard `true`), ebenso `configOnly` (Nur Konfiguration, Standard `false`).
  */
 export function formFromHost(host, keys) {
-  const form = { alias: host?.alias ?? '', hostName: '', user: '', port: '', identityFile: '', remote: host?.remote !== false, extra: [] };
+  const form = { alias: host?.alias ?? '', hostName: '', user: '', port: '', identityFile: '', remote: host?.remote !== false, configOnly: Boolean(host?.configOnly), extra: [] };
   const basics = { hostname: 'hostName', user: 'user', port: 'port' };
   const seen = new Set();
   let identityTaken = false;

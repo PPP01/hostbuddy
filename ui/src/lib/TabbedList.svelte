@@ -6,6 +6,7 @@
     initialTab,
     resolveEntries,
     filterGroups,
+    filterConfigOnly,
     matchesQuery,
     smbShareNames,
     favoriteItems,
@@ -100,6 +101,11 @@
   );
 
   const allView = $derived(filtering ? { ...view, groups: filterGroups(view.groups, query, smb) } : view);
+
+  // Bereich »Nur Konfiguration« (#18): eingeklappt, solange nicht gesucht wird; nur lokaler Zustand.
+  let configOnlyOpen = $state(false);
+  const configOnlyVisible = $derived(filterConfigOnly(view.configOnly ?? [], query));
+  const configOnlyShown = $derived(filtering || configOnlyOpen);
 
   function select(id) {
     tab = id;
@@ -236,10 +242,40 @@
       {#if view.recent.length > 0}
         <div class="clear"><Button size="sm" icon="close" label="Verlauf leeren" onclick={clearRecent} /></div>
       {/if}
-    {:else if filtering && allView.groups.length === 0}
+    {:else if filtering && allView.groups.length === 0 && configOnlyVisible.length === 0}
       <p class="empty">Keine Treffer.</p>
     {:else}
-      <SortableLayout view={allView} editMode={editMode && !filtering} {disabled} {api} {onRefresh} {onError} {row} />
+      {#if !filtering || allView.groups.length > 0}
+        <SortableLayout view={allView} editMode={editMode && !filtering} {disabled} {api} {onRefresh} {onError} {row} />
+      {/if}
+      {#if !editMode && configOnlyVisible.length > 0}
+        <!-- Nicht Teil von Drag & Drop: die Hosts stehen nicht in den Gruppen. -->
+        <section class="config-only">
+          <header>
+            <button
+              type="button"
+              class="toggle"
+              aria-expanded={configOnlyShown}
+              aria-controls={`${uid}-config-only`}
+              title={configOnlyShown ? 'Bereich zuklappen' : 'Bereich aufklappen'}
+              aria-label={`Nur Konfiguration ${configOnlyShown ? 'zuklappen' : 'aufklappen'}`}
+              disabled={filtering}
+              onclick={() => (configOnlyOpen = !configOnlyOpen)}
+            >
+              <Icon name={configOnlyShown ? 'chevronDown' : 'chevronRight'} size={14} />
+              <span class="name">Nur Konfiguration</span>
+              <span class="count">({configOnlyVisible.length})</span>
+            </button>
+          </header>
+          {#if configOnlyShown}
+            <div id={`${uid}-config-only`} class="body">
+              {#each configOnlyVisible as host (host.alias)}
+                {@render row(host)}
+              {/each}
+            </div>
+          {/if}
+        </section>
+      {/if}
     {/if}
   </div>
 </div>
@@ -372,6 +408,52 @@
     padding: 0.5rem 0.4rem;
     color: var(--gedaempft);
     font-size: inherit;
+  }
+
+  /* Kopf wie ein Gruppenkopf (GroupBlock). */
+  .config-only {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .config-only .toggle {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+    padding: 8px 6px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--gedaempft);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .config-only .toggle:hover:not(:disabled) {
+    color: var(--text);
+  }
+
+  .config-only .toggle:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: -2px;
+  }
+
+  .config-only .toggle:disabled {
+    cursor: default;
+  }
+
+  .config-only .count {
+    font-weight: 500;
+  }
+
+  .config-only .body {
+    display: flex;
+    flex-direction: column;
   }
 
   .clear {

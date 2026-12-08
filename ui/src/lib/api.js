@@ -48,6 +48,8 @@ export function createApi(fetchImpl = fetch) {
     unmount: (alias, lazy = false, path) => request('/api/unmount', 'POST', { ...withLazy({ alias }, lazy), ...(path ? { path } : {}) }),
     addHost: (input) => request('/api/hosts', 'POST', input),
     updateHost: (input) => request('/api/hosts/update', 'POST', input),
+    // Nur-Konfiguration (#18): kennzeichnet einen SSH-Host als »kein Server« bzw. hebt es auf (auch für fremde Hosts).
+    setConfigOnly: (alias, configOnly) => request('/api/hosts/config-only', 'POST', { alias, configOnly }),
     adoptHost: (alias) => request('/api/hosts/adopt', 'POST', { alias }),
     deleteHost: (alias) => request('/api/hosts/delete', 'POST', { alias }),
     createGroup: (name) => request('/api/groups', 'POST', { name }),

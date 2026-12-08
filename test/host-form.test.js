@@ -63,7 +63,7 @@ describe('formFromHost', () => {
 
   it('übernimmt Grundfelder und Schlüssel, der Rest bleibt in extra', () => {
     assert.deepEqual(formFromHost(host, ['k1']), {
-      alias: 'a', hostName: 'h', user: '', port: '', identityFile: 'k1', remote: true,
+      alias: 'a', hostName: 'h', user: '', port: '', identityFile: 'k1', remote: true, configOnly: false,
       extra: [{ key: 'IdentitiesOnly', value: 'yes' }, { key: 'ServerAliveInterval', value: '30' }]
     });
   });
@@ -72,6 +72,12 @@ describe('formFromHost', () => {
     assert.equal(formFromHost({ alias: 'a', remote: false, options: [] }, []).remote, false);
     assert.equal(formFromHost({ alias: 'a', options: [] }, []).remote, true);
     assert.equal(formFromHost(null, []).remote, true);
+  });
+
+  it('liefert configOnly aus dem Host, Standard false', () => {
+    assert.equal(formFromHost({ alias: 'a', configOnly: true, options: [] }, []).configOnly, true);
+    assert.equal(formFromHost({ alias: 'a', options: [] }, []).configOnly, false);
+    assert.equal(formFromHost(null, []).configOnly, false);
   });
 
   it('lässt einen fremden IdentityFile in extra', () => {
@@ -87,7 +93,7 @@ describe('formFromHost', () => {
   });
 
   it('ohne Host entsteht ein leeres Formular', () => {
-    assert.deepEqual(formFromHost(null, ['k1']), { alias: '', hostName: '', user: '', port: '', identityFile: '', remote: true, extra: [] });
+    assert.deepEqual(formFromHost(null, ['k1']), { alias: '', hostName: '', user: '', port: '', identityFile: '', remote: true, configOnly: false, extra: [] });
   });
 
   it('Rundreise über optionsFromForm ergibt dieselben Optionen', () => {

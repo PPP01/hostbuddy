@@ -24,11 +24,12 @@
     onSmbAutoLoad,
     onEditHost,
     onDeleteHost,
+    onSetConfigOnly,
     onAdoptHost,
     selection = $bindable(null)
   } = $props();
 
-  const picked = $derived(resolveSelection(view.groups, smbEntries(smb), selection));
+  const picked = $derived(resolveSelection(view.groups, smbEntries(smb), selection, view.configOnly));
 
   // Startschirm: gepinnte Einträge (Stufe 1) in der Reihenfolge des Reiters »Pinned« und der Verlauf.
   const pinnedRows = $derived(resolveEntries(view.favorites.filter((e) => e.level === 1), view.groups, smb));
@@ -186,6 +187,7 @@
         {onSmbAutoLoad}
         {onEditHost}
         {onDeleteHost}
+        {onSetConfigOnly}
         {onAdoptHost}
         home={homeDir(view.groups)}
       />

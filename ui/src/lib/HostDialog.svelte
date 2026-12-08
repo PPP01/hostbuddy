@@ -27,6 +27,7 @@
   let initialIdentityFile = '';
   let extra = $state([]);
   let remote = $state(true);
+  let configOnly = $state(false);
   let group = $state('');
   let newGroupName = $state('');
   let submitting = $state(false);
@@ -46,6 +47,7 @@
       identityFile = form.identityFile;
       initialIdentityFile = form.identityFile;
       remote = form.remote;
+      configOnly = form.configOnly;
       extra = form.extra.map((o) => ({ ...o, id: ++rowId }));
       group = host?.group ?? '';
       newGroupName = '';
@@ -73,8 +75,8 @@
       );
       const groupPart = groupPayload(group, newGroupName);
       const result = editing
-        ? await api.updateHost({ alias: host.alias, newAlias: alias.trim(), options, remote, ...groupPart })
-        : await api.addHost({ alias: alias.trim(), options, remote, ...groupPart });
+        ? await api.updateHost({ alias: host.alias, newAlias: alias.trim(), options, remote, configOnly, ...groupPart })
+        : await api.addHost({ alias: alias.trim(), options, remote, configOnly, ...groupPart });
       await onSaved({ oldAlias: host?.alias, newAlias: alias.trim(), note: result?.note ?? '' });
       onClose();
     } catch (err) {
@@ -128,11 +130,22 @@
 
   <div class="remote">
     <label class="checkbox">
-      <input type="checkbox" bind:checked={remote} disabled={submitting} />
-      VS Code Remote anbieten
+      <input type="checkbox" bind:checked={configOnly} disabled={submitting} />
+      Nur Konfiguration (kein Server, z. B. für git)
     </label>
-    <small>Ausschalten, wenn der Server kein VS Code Remote erlaubt, etwa bei Shared Hosting.</small>
+    <small>Der Eintrag bleibt in der SSH-Konfiguration, HostDock bietet dafür aber keine Server-Aktionen an.</small>
   </div>
+
+  <!-- Bei »Nur Konfiguration« ohne Bedeutung: der Wert bleibt erhalten, falls der Haken wieder entfällt. -->
+  {#if !configOnly}
+    <div class="remote">
+      <label class="checkbox">
+        <input type="checkbox" bind:checked={remote} disabled={submitting} />
+        VS Code Remote anbieten
+      </label>
+      <small>Ausschalten, wenn der Server kein VS Code Remote erlaubt, etwa bei Shared Hosting.</small>
+    </div>
+  {/if}
 
   <fieldset>
     <legend>Weitere Optionen</legend>

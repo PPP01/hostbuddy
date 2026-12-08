@@ -50,6 +50,7 @@ import {
   matchesQuery,
   smbShareNames,
   filterGroups,
+  filterConfigOnly,
   PINNED_ZONE,
   favoriteItems,
   reorderFavorites,
@@ -1032,6 +1033,26 @@ describe('Auswahl und Markierung', () => {
     assert.equal(resolveSelection(groups, entries, null), undefined);
     assert.equal(resolveSelection([{ name: '', hosts: [fhem] }], [], { alias: 'NAS.test/Filme' }), undefined);
     assert.equal(resolveSelection(groups, entries, { alias: 'weg' }), undefined);
+  });
+
+  it('resolveSelection findet einen gekennzeichneten Host nur über die Liste configOnly', () => {
+    const gh = { alias: 'github.com', configOnly: true };
+    assert.deepEqual(resolveSelection(groups, entries, { alias: 'GitHub.com', path: '/x' }, [gh]), { host: gh, path: '/x' });
+    assert.equal(resolveSelection(groups, entries, { alias: 'github.com' }), undefined);
+    assert.equal(findEntry(groups, entries, 'github.com', [gh]), gh);
+    assert.equal(findHostInGroups(groups, 'github.com', [gh]), gh);
+  });
+
+  it('resolveEntries findet einen gekennzeichneten Host nicht (er fehlt in groups)', () => {
+    assert.deepEqual(resolveEntries([{ kind: 'ssh', alias: 'github.com', level: 1 }], groups, []), []);
+  });
+
+  it('filterConfigOnly: leere Suche liefert alle, sonst Treffer in Alias, HostName und User', () => {
+    const list = [{ alias: 'github.com', user: 'git' }, { alias: 'gl', hostName: 'gitlab.com' }];
+    assert.equal(filterConfigOnly(list, ''), list);
+    assert.deepEqual(filterConfigOnly(list, 'gitlab').map((h) => h.alias), ['gl']);
+    assert.deepEqual(filterConfigOnly(list, 'GIT').map((h) => h.alias), ['github.com', 'gl']);
+    assert.deepEqual(filterConfigOnly(list, 'zzz'), []);
   });
 
   it('selectionMark: angeklickt kräftig, gleicher Server zurückhaltend, sonst nichts', () => {

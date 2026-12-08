@@ -138,6 +138,7 @@ export function targetManageItems(target, run, { extra = [], disabled = false } 
 
 // Eigenes Mount-Ziel (#9): für SSH-Hosts, SSH-Ordner (nicht »/«, das ist der Host) und SMB-Freigaben.
 export function canSetTarget(target) {
+  if (target.configOnly) return false;
   if (target.kind === KIND.SSH_FOLDER) return target.path !== '/';
   return target.kind === KIND.SSH || target.kind === KIND.SMB_SHARE;
 }
@@ -196,13 +197,14 @@ function mountedHosts(groups) {
   return result.sort((a, b) => a.alias.localeCompare(b.alias, 'de'));
 }
 
-export function findHostInGroups(groups, alias) {
+// configOnly: gekennzeichnete Hosts (view.configOnly) stehen nicht in den Gruppen; wer sie finden will, reicht sie mit.
+export function findHostInGroups(groups, alias, configOnly = []) {
   if (!alias) return undefined;
   for (const group of groups) {
     const host = group.hosts.find((h) => sameAlias(h.alias, alias));
     if (host) return host;
   }
-  return undefined;
+  return configOnly.find((h) => sameAlias(h.alias, alias));
 }
 
 /**
@@ -477,8 +479,8 @@ export function rowTarget(row) {
   return mountTarget(row.host, row.path);
 }
 
-export function findEntry(groups, entries, alias) {
-  const host = findHostInGroups(groups, alias);
+export function findEntry(groups, entries, alias, configOnly = []) {
+  const host = findHostInGroups(groups, alias, configOnly);
   if (host) return host;
   for (const entry of entries) {
     const found = entry.hosts.find((h) => sameAlias(h.alias, alias));
@@ -493,9 +495,9 @@ export function findEntry(groups, entries, alias) {
 
 // Auswahl der Spaltenansicht { alias, path? } → { host, path } oder undefined, wenn der Eintrag fehlt.
 // Ein Ordner bleibt auswählbar, auch wenn er gerade nicht eingehängt ist; `path` gibt es nur bei SSH-Hosts.
-export function resolveSelection(groups, entries, selection) {
+export function resolveSelection(groups, entries, selection, configOnly = []) {
   if (!selection) return undefined;
-  const host = findEntry(groups, entries, selection.alias);
+  const host = findEntry(groups, entries, selection.alias, configOnly);
   if (!host) return undefined;
   return { host, path: kindOf(host) === KIND.SSH ? selection.path : undefined };
 }
@@ -608,6 +610,12 @@ export function matchesQuery(host, query, shareNames = [], path = undefined) {
 export function smbShareNames(host, smbServers) {
   const server = kindOf(host) === KIND.SMB_SERVER ? findSmbData(smbServers, host.host) : undefined;
   return server ? [...(server.shares ?? []).map((s) => s.name), ...(server.favorites ?? [])] : [];
+}
+
+// Suche im Bereich »Nur Konfiguration«: dieselben Felder wie bei den Gruppen; leere Suche lässt alles stehen.
+export function filterConfigOnly(hosts, query) {
+  if (!String(query ?? '').trim()) return hosts;
+  return hosts.filter((host) => matchesQuery(host, query));
 }
 
 export function filterGroups(groups, query, smbServers) {

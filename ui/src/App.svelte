@@ -20,7 +20,7 @@
 
   const api = createApi();
 
-  let view = $state({ groups: [], favorites: [], persistent: [], targets: [], mountBase: '~/mnt', mountBaseMigration: null, recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
+  let view = $state({ groups: [], configOnly: [], favorites: [], persistent: [], targets: [], mountBase: '~/mnt', mountBaseMigration: null, recent: [], complete: true, codeOpened: false, settings: { ...DEFAULT_SETTINGS } });
   let keys = $state([]);
   let loading = $state(true);
   let globalError = $state('');
@@ -74,7 +74,7 @@
   const actions = createHostActions(api, () => refresh(), {
     askCodeMode,
     onLogin: (req) => (login = buildLoginRequest(req)),
-    findHost: (alias) => findEntry(view.groups, smbHostEntries, alias),
+    findHost: (alias) => findEntry(view.groups, smbHostEntries, alias, view.configOnly),
     isConfigComplete: () => view.complete,
     findMountTarget: (entry) => targetInfo(view.targets, entry),
     onEditTarget: (req) => (targetRequest = req),
@@ -108,6 +108,7 @@
       serverCodeOpened = serverCodeOpened || Boolean(hostsData.codeOpened);
       view = {
         ...hostsData,
+        configOnly: hostsData.configOnly ?? [],
         favorites: hostsData.favorites ?? [],
         persistent: hostsData.persistent ?? [],
         targets: hostsData.targets ?? [],
@@ -117,7 +118,7 @@
       };
       keys = keysData;
       smb = smbData.servers ?? [];
-      if (selection && !resolveSelection(view.groups, smbHostEntries, selection)) selection = null;
+      if (selection && !resolveSelection(view.groups, smbHostEntries, selection, view.configOnly)) selection = null;
       // Jedes Neuladen kommt hier vorbei: veraltete Aushänge-Fehler endgültig verwerfen.
       actions.discardStale();
       globalError = '';
@@ -249,8 +250,22 @@
         return;
       }
       await refresh();
-      const adopted = findHostInGroups(view.groups, host.alias);
+      const adopted = findHostInGroups(view.groups, host.alias, view.configOnly);
       if (adopted) openHostDialog(adopted);
+    });
+  }
+
+  // Nur-Konfiguration umschalten (#18); die Auswahl bleibt, der Host wechselt nur die Liste.
+  function onSetConfigOnly(host, configOnly) {
+    return guarded(`configOnly:${host.alias}`, async () => {
+      try {
+        await api.setConfigOnly(host.alias, configOnly);
+        await refresh();
+      } catch (err) {
+        // Erst neu laden (leert die Meldung), dann melden.
+        await refresh();
+        globalError = err.message || 'Die Kennzeichnung konnte nicht geändert werden.';
+      }
     });
   }
 
@@ -432,7 +447,7 @@
 
   {#if loading}
     <p class="status">Lade Serverliste…</p>
-  {:else if view.groups.length === 0 && smb.length === 0 && !editMode}
+  {:else if view.groups.length === 0 && view.configOnly.length === 0 && smb.length === 0 && !editMode}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
     <ColumnsView
@@ -451,6 +466,7 @@
       {onSmbAutoLoad}
       onEditHost={openHostDialog}
       {onDeleteHost}
+      {onSetConfigOnly}
       {onAdoptHost}
       bind:selection
     />

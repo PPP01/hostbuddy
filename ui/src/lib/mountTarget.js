@@ -120,10 +120,10 @@ function ownState(host) {
   };
 }
 
-// Ordner `path` gibt es nur bei SSH-Hosts, auch »/«. Ein-/Aushängen und Dauerhaft von »/« meinen den ganzen
-// Host; das bildet allein actions.run ab (withoutRootPath).
+// Ordner `path` gibt es nur bei SSH-Hosts (nicht bei Nur-Konfiguration), auch »/«. Ein-/Aushängen und Dauerhaft
+// von »/« meinen den ganzen Host; das bildet allein actions.run ab (withoutRootPath).
 function folderPathOf(host, path) {
-  return kindOf(host) === KIND.SSH ? path : undefined;
+  return kindOf(host) === KIND.SSH && !host.configOnly ? path : undefined;
 }
 
 // Nur die Beschriftung eines Ziels, ohne Zustand (Bedienhilfen, Sortieren).
@@ -137,7 +137,10 @@ export function mountTarget(host, path) {
   const folderPath = folderPathOf(host, path);
   const kind = folderPath === undefined ? kindOf(host) : KIND.SSH_FOLDER;
   const entry = KIND_TABLE[kind];
+  // Nur Konfiguration (#18): kein Server, daher keine Aktionen, kein Pin und kein Anker.
+  const configOnly = Boolean(host.configOnly);
   const target = {
+    configOnly,
     key: folderPath === undefined ? aliasKey(host.alias) : `${aliasKey(host.alias)}:${folderPath}`,
     kind,
     alias: host.alias,
@@ -152,13 +155,13 @@ export function mountTarget(host, path) {
     subPath: entry.subPath?.(host, folderPath),
     // »/« meint den ganzen Host: Stern und Pin trägt dort der Host-Eintrag, nicht der Ordner.
     canFavorite: entry.canFavorite && folderPath !== '/',
-    canPin: entry.canPin && folderPath !== '/',
-    canPersist: entry.canPersist,
+    canPin: entry.canPin && folderPath !== '/' && !configOnly,
+    canPersist: entry.canPersist && !configOnly,
     needsCompleteConfig: entry.needsCompleteConfig,
     // Nur SSH-Hosts und ihre Ordner können es ausschalten; SMB-Einträge ignorieren es.
     remote: host.remote !== false
   };
-  const actions = entry.actions(target);
+  const actions = configOnly ? [] : entry.actions(target);
   // toggle: Ein- oder Aushängen, wo die Art es kennt (der SMB-Server nicht).
   return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
 }
@@ -176,7 +179,7 @@ export function labelParts(target) {
 // remote ist deaktiviert, wenn der Host es ausgeschaltet hat (target.remote). SMB-Freigaben haben nur code und files, der SMB-Server keine Plätze.
 export function openSlots(target) {
   const kind = kindOf(target);
-  if (kind === KIND.SMB_SERVER) return [];
+  if (kind === KIND.SMB_SERVER || target.configOnly) return [];
   const reachable = Boolean(target.mounted || target.covered);
   const files = [
     { key: 'code', disabled: !reachable },

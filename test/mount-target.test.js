@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { KIND, KIND_TABLE, kindOf, labelParts, mountTarget, openSlots } from '../ui/src/lib/mountTarget.js';
-import { mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
+import { canSetTarget, mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
 import { buildSmbHosts } from '../server/smb.js';
 
 // Ein SMB-Server, wie ihn der Server in die Ansicht legt.
@@ -351,6 +351,34 @@ describe('remote je Host abschaltbar', () => {
     assert.equal(slots.find((s) => s.key === 'remote').disabled, true);
     assert.equal(slots.find((s) => s.key === 'terminal').disabled, false);
     assert.equal(openSlots(mountTarget({ alias: 'web1' })).find((s) => s.key === 'remote').disabled, false);
+  });
+});
+
+describe('Nur-Konfiguration-Host', () => {
+  const host = { alias: 'gh', configOnly: true, mounted: false, mounts: [], favorites: [], pinnedPaths: [], persistentPaths: [] };
+
+  it('hat keine Aktionen, kein Pin, keinen Stern, keinen Anker und kein Ziel', () => {
+    const target = mountTarget(host);
+    assert.equal(target.configOnly, true);
+    assert.deepEqual(target.actions, []);
+    assert.equal(target.toggle, undefined);
+    assert.equal(target.canPin, false);
+    assert.equal(target.canFavorite, false);
+    assert.equal(target.canPersist, false);
+    assert.equal(canSetTarget(target), false);
+  });
+
+  it('ein Ordnerpfad ändert nichts: es bleibt der Host', () => {
+    const target = mountTarget(host, '/srv');
+    assert.equal(target.kind, KIND.SSH);
+    assert.equal(target.path, undefined);
+    assert.deepEqual(target.actions, []);
+  });
+
+  it('openSlots ist leer; normale Hosts sind nicht gekennzeichnet', () => {
+    assert.deepEqual(openSlots(mountTarget(host)), []);
+    assert.equal(mountTarget({ alias: 'web' }).configOnly, false);
+    assert.equal(openSlots(mountTarget({ alias: 'web' })).length, 4);
   });
 });
 

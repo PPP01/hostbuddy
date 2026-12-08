@@ -259,6 +259,15 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[1].body), { alias: 'b' });
   });
 
+  it('setConfigOnly schickt Alias und Schalter an /api/hosts/config-only', async () => {
+    const { calls, api } = recorder();
+    await api.setConfigOnly('github.com', true);
+    await api.setConfigOnly('github.com', false);
+    assert.deepEqual(calls.map((c) => [c.method, c.url]), [['POST', '/api/hosts/config-only'], ['POST', '/api/hosts/config-only']]);
+    assert.deepEqual(JSON.parse(calls[0].body), { alias: 'github.com', configOnly: true });
+    assert.deepEqual(JSON.parse(calls[1].body), { alias: 'github.com', configOnly: false });
+  });
+
   it('adoptHost schickt den Alias an /api/hosts/adopt', async () => {
     const { calls, api } = recorder();
     await api.adoptHost('gh.test');

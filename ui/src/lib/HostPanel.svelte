@@ -29,6 +29,7 @@
     onEditHost,
     onDeleteHost,
     onAdoptHost,
+    onSetConfigOnly,
     home = null
   } = $props();
 
@@ -49,12 +50,20 @@
       shared ? sharedReason : busy && !ignoreBusy ? 'Erst aushängen.' : undefined;
     const editReason = reasonFor(foreign);
     const removeReason = reasonFor(false);
+    // Umschalten (#18) gilt auch für fremde Hosts: es ändert nur den HostDock-Zustand, nicht die SSH-Datei.
+    const configOnlyReason = !host.configOnly && busy ? 'Erst aushängen.' : undefined;
     return [
       {
         label: 'Bearbeiten …',
         disabled: disabled || editReason !== undefined,
         title: editReason,
         onSelect: () => (foreign ? (confirmAdopt = true) : onEditHost?.(host))
+      },
+      {
+        label: host.configOnly ? 'Als Server nutzen' : 'Nur Konfiguration',
+        disabled: disabled || configOnlyReason !== undefined,
+        title: configOnlyReason,
+        onSelect: () => onSetConfigOnly?.(host, !host.configOnly)
       },
       {
         label: 'Server entfernen …',
@@ -106,38 +115,42 @@
         onBack={() => onSelect?.({ alias: target.parent.alias, server: target.server })}
       />
     </div>
-    <MountBar {target} {actions} {disabled} />
-    <ActionRow {target} {actions} />
-    {#if target.kind === KIND.SSH}
-      <section aria-labelledby="host-favorites">
-        <h2 id="host-favorites">
-          Favoriten{#if sections.favorites.length > 0}<span class="badge">{sections.favorites.length}</span>{/if}
-        </h2>
-        <FavoriteList {host} {actions} {disabled} {onSelect} />
-      </section>
-      {#if sections.mounted.length > 0}
-        <section aria-labelledby="host-mounted">
-          <h2 id="host-mounted">Eingehängt</h2>
-          <ul class="rows">
-            {#each sections.mounted as mountedPath (mountedPath)}
-              <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {disabled} {onSelect} />
-            {/each}
-          </ul>
+    {#if target.configOnly}
+      <p class="note">Nur Konfiguration – HostDock bietet für diesen Eintrag keine Server-Aktionen an, z. B. weil er nur für git den Schlüssel festlegt.</p>
+    {:else}
+      <MountBar {target} {actions} {disabled} />
+      <ActionRow {target} {actions} />
+      {#if target.kind === KIND.SSH}
+        <section aria-labelledby="host-favorites">
+          <h2 id="host-favorites">
+            Favoriten{#if sections.favorites.length > 0}<span class="badge">{sections.favorites.length}</span>{/if}
+          </h2>
+          <FavoriteList {host} {actions} {disabled} {onSelect} />
+        </section>
+        {#if sections.mounted.length > 0}
+          <section aria-labelledby="host-mounted">
+            <h2 id="host-mounted">Eingehängt</h2>
+            <ul class="rows">
+              {#each sections.mounted as mountedPath (mountedPath)}
+                <MountRow target={mountTarget(host, mountedPath)} {actions} label={mountedPath} mono {disabled} {onSelect} />
+              {/each}
+            </ul>
+          </section>
+        {/if}
+        <section aria-labelledby="host-folders">
+          <h2 id="host-folders">Ordner</h2>
+          {#key host.alias}
+            <FolderBrowser {host} {api} {actions} {disabled} />
+          {/key}
+        </section>
+      {:else if isFolder}
+        <section aria-labelledby="folder-subs">
+          <h2 id="folder-subs">Unterordner</h2>
+          {#key target.key}
+            <FolderBrowser {host} {api} {actions} {disabled} root={target.path} startOpen />
+          {/key}
         </section>
       {/if}
-      <section aria-labelledby="host-folders">
-        <h2 id="host-folders">Ordner</h2>
-        {#key host.alias}
-          <FolderBrowser {host} {api} {actions} {disabled} />
-        {/key}
-      </section>
-    {:else if isFolder}
-      <section aria-labelledby="folder-subs">
-        <h2 id="folder-subs">Unterordner</h2>
-        {#key target.key}
-          <FolderBrowser {host} {api} {actions} {disabled} root={target.path} startOpen />
-        {/key}
-      </section>
     {/if}
   </div>
 {/if}
@@ -196,6 +209,13 @@
   strong {
     color: var(--text);
     font-weight: 600;
+  }
+
+  .note {
+    margin: 0;
+    color: var(--gedaempft);
+    font-size: 13.5px;
+    line-height: 1.5;
   }
 
   .mono {
