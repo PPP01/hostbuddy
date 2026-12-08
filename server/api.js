@@ -334,6 +334,16 @@ export function createApp(deps) {
   // Einträge mit Einhängen bei Zugriff (#15) eines Hosts, wie der Automount-Dienst sie bedient (onAccessTargets).
   const hostOnAccess = (state, alias) => onAccessTargets(state).filter((t) => t.entry.alias.toLowerCase() === alias.toLowerCase());
 
+  // Entfernt den eigenen Link eines Automounts am Pfad; liefert den Fehlertext oder undefined.
+  function dropLink(linkPath, name) {
+    try {
+      onAccess.syncLink(linkPath, name, false);
+    } catch (err) {
+      return err.message;
+    }
+    return undefined;
+  }
+
   /**
    * Baut Automounts (#15) ab (`down`: disarm, Link weg) und danach auf (`up`: arm, Link; Ziel wie beim Einhängen aus
    * `state`). Läuft nach einem gespeicherten Konfigurationsschritt: Fehler brechen nichts ab, sie kommen als ein Hinweis.
@@ -348,12 +358,9 @@ export function createApp(deps) {
       } catch (err) {
         errors.push(`${entryLabel(entry)}: ${err.message}`);
       }
-      try {
-        const linkPath = expandTarget(target, home);
-        if (linkPath !== null) onAccess.syncLink(linkPath, name, false);
-      } catch (err) {
-        errors.push(`${entryLabel(entry)}: ${err.message}`);
-      }
+      const linkPath = expandTarget(target, home);
+      const linkError = linkPath === null ? undefined : dropLink(linkPath, name);
+      if (linkError !== undefined) errors.push(`${entryLabel(entry)}: ${linkError}`);
     }
     for (const { entry, idleMinutes, followSymlinks } of up) {
       const name = onAccessName(entry);
@@ -373,6 +380,108 @@ export function createApp(deps) {
   function fstabUnitOf(stored) {
     const abs = expandTarget(stored, home);
     return abs === null ? null : (onAccess.fstabAt(realParentPath(abs))?.unit ?? null);
+  }
+
+  // Eingabe von POST /api/targets prüfen und auflösen (sendet bei Fehler selbst): { resolved, stored, wanted } oder null.
+  function parseTargetRequest(res, body) {
+    const entry = normalizeEntry(body.entry);
+    const targetOk = body.target === null || typeof body.target === 'string';
+    if (!entry || !targetOk || typeof body.shared !== 'boolean' || !onAccessInputOk(body.onAccess)) {
+      sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
+      return null;
+    }
+    const adapter = MOUNT_KINDS[entry.kind];
+    let data;
+    if (adapter.needsCompleteConfig) {
+      data = requireComplete(res);
+      if (!data) return null;
+    }
+    const target = requireTarget(res, entry, data);
+    if (!target) return null;
+    const hasTarget = body.target !== null && body.target !== '';
+    if (hasTarget && entry.kind === KIND.SSH && rejectConfigOnly(res, entry.alias)) return null;
+    const resolved = adapter.targetEntry(target, entry);
+    if (adapter.isMounted(target, resolved, backends)) {
+      sendJson(res, 409, { error: 'Zum Ändern des Ziels erst aushängen.', code: 'MOUNTED' });
+      return null;
+    }
+    let stored = null;
+    if (hasTarget) {
+      const checked = validateTarget(body.target, { home, base: mountBasePath(stateStore.load(), home) });
+      if (!checked.ok) {
+        sendJson(res, 400, { error: checked.message, code: 'INVALID' });
+        return null;
+      }
+      stored = checked.stored;
+    }
+    const wanted = body.onAccess ? { idleMinutes: body.onAccess.idleMinutes, followSymlinks: body.onAccess.followSymlinks === true } : null;
+    return { resolved, stored, wanted };
+  }
+
+  // Vorab-Prüfungen für »Bei Zugriff einhängen« in fester Reihenfolge (Verbindung zuletzt, als einzige asynchron):
+  // { status, body } der Ablehnung oder null.
+  async function onAccessRefusal(resolved, before, newPath) {
+    if (!remotePathAllowed(resolved.path ?? '/')) {
+      return { status: 400, body: { error: 'Dieser Ordner lässt sich nicht bei Zugriff einhängen: Der Pfad enthält Zeichen, die systemd-mount nicht verträgt.', code: 'INVALID' } };
+    }
+    if (!onAccess.available()) return { status: 409, body: { error: HELPER_MISSING, code: 'UNAVAILABLE' } };
+    if (hasPasswordFlag(before, passwordKey(KIND.SSH, resolved.alias))) {
+      return { status: 409, body: { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD' } };
+    }
+    const fstab = onAccess.fstabAt(realParentPath(newPath));
+    if (fstab) {
+      return { status: 409, body: { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: fstab.unit } };
+    }
+    try {
+      await onAccess.checkConnection(resolved.alias);
+    } catch (err) {
+      return { status: 409, body: { error: err.message, code: 'MOUNT_FAILED' } };
+    }
+    return null;
+  }
+
+  // Einschalten bzw. Ändern: prüfen, scharf schalten, Link setzen, alten Link entfernen. { linkNote } oder null (Antwort gesendet).
+  async function enableOnAccess(res, { resolved, stored, wanted, had, before, name, oldPath }) {
+    const newPath = expandTarget(stored, home);
+    const refusal = await onAccessRefusal(resolved, before, newPath);
+    if (refusal) {
+      sendJson(res, refusal.status, refusal.body);
+      return null;
+    }
+    // Neu scharf schalten bei geänderten Einstellungen – oder wenn der Automount (noch) nicht scharf ist.
+    const changed = !had || had.idleMinutes !== wanted.idleMinutes || had.followSymlinks !== wanted.followSymlinks;
+    try {
+      if (changed || onAccess.state(name) === 'off') {
+        await onAccess.arm({ name, alias: resolved.alias, remotePath: resolved.path ?? '/', ...wanted });
+      }
+    } catch (err) {
+      sendCodedError(res, err);
+      return null;
+    }
+    try {
+      onAccess.syncLink(newPath, name, true);
+    } catch (err) {
+      // Neu eingeschaltet: wieder abbauen. Sonst bleiben der bisherige Link und der scharfe Automount.
+      if (!had) await onAccess.disarm(name).catch(() => {});
+      sendJson(res, 400, { error: err.message, code: 'INVALID' });
+      return null;
+    }
+    const linkNote = had && oldPath !== null && oldPath !== newPath ? dropLink(oldPath, name) : undefined;
+    return { linkNote };
+  }
+
+  // Abschalten: erst abbauen, dann den Link entfernen; scheitert das Abbauen, bleibt der Zustand. Ohne Helfer
+  // und ohne scharfen Automount (Zustand »off«) gibt es nichts abzubauen – sonst ließe sich nichts mehr abschalten.
+  async function disableOnAccess(res, { name, oldPath }) {
+    if (onAccess.available() || onAccess.state(name) !== 'off') {
+      try {
+        await onAccess.disarm(name);
+      } catch (err) {
+        sendCodedError(res, err);
+        return null;
+      }
+    }
+    return { linkNote: oldPath !== null ? dropLink(oldPath, name) : undefined };
   }
 
   async function mutateStateLocal(res, fn, extra) {
@@ -1238,36 +1347,9 @@ export function createApp(deps) {
     ['POST /api/targets', async (_req, res, body) => {
       // Eigenes Mount-Ziel (#9) setzen oder entfernen (target null oder leer); nur solange nicht eingehängt. Dazu
       // »Bei Zugriff einhängen« (#15): fehlt `onAccess`, ist es aus (setTarget entfernt ein bestehendes).
-      const entry = normalizeEntry(body.entry);
-      const targetOk = body.target === null || typeof body.target === 'string';
-      if (!entry || !targetOk || typeof body.shared !== 'boolean' || !onAccessInputOk(body.onAccess)) {
-        sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
-        return;
-      }
-      const adapter = MOUNT_KINDS[entry.kind];
-      let data;
-      if (adapter.needsCompleteConfig) {
-        data = requireComplete(res);
-        if (!data) return;
-      }
-      const target = requireTarget(res, entry, data);
-      if (!target) return;
-      if (body.target !== null && body.target !== '' && entry.kind === KIND.SSH && rejectConfigOnly(res, entry.alias)) return;
-      const resolved = adapter.targetEntry(target, entry);
-      if (adapter.isMounted(target, resolved, backends)) {
-        sendJson(res, 409, { error: 'Zum Ändern des Ziels erst aushängen.', code: 'MOUNTED' });
-        return;
-      }
-      let stored = null;
-      if (body.target !== null && body.target !== '') {
-        const checked = validateTarget(body.target, { home, base: mountBasePath(stateStore.load(), home) });
-        if (!checked.ok) {
-          sendJson(res, 400, { error: checked.message, code: 'INVALID' });
-          return;
-        }
-        stored = checked.stored;
-      }
-      const wanted = body.onAccess ? { idleMinutes: body.onAccess.idleMinutes, followSymlinks: body.onAccess.followSymlinks === true } : null;
+      const parsed = parseTargetRequest(res, body);
+      if (!parsed) return;
+      const { resolved, stored, wanted } = parsed;
       const apply = (s) => setTarget(s, resolved, stored, { shared: body.shared, onAccess: wanted });
       // Trockenlauf: Zustandsfehler (vergebenes oder verschachteltes Ziel, Minuten, Art) vor jeder Seitenwirkung.
       const before = stateStore.load();
@@ -1282,80 +1364,14 @@ export function createApp(deps) {
         await mutateStateLocal(res, apply);
         return;
       }
-      const name = onAccessName(resolved);
+      const ctx = { resolved, stored, wanted, had, before, name: onAccessName(resolved) };
       const oldStored = findTarget(before, resolved)?.target;
-      const oldPath = oldStored === undefined ? null : expandTarget(oldStored, home);
-      let linkNote;
-      if (wanted) {
-        const newPath = expandTarget(stored, home);
-        if (!remotePathAllowed(resolved.path ?? '/')) {
-          sendJson(res, 400, { error: 'Dieser Ordner lässt sich nicht bei Zugriff einhängen: Der Pfad enthält Zeichen, die systemd-mount nicht verträgt.', code: 'INVALID' });
-          return;
-        }
-        if (!onAccess.available()) {
-          sendJson(res, 409, { error: HELPER_MISSING, code: 'UNAVAILABLE' });
-          return;
-        }
-        if (hasPasswordFlag(before, passwordKey(KIND.SSH, resolved.alias))) {
-          sendJson(res, 409, { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD' });
-          return;
-        }
-        const fstab = onAccess.fstabAt(realParentPath(newPath));
-        if (fstab) {
-          sendJson(res, 409, { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: fstab.unit });
-          return;
-        }
-        try {
-          await onAccess.checkConnection(resolved.alias);
-        } catch (err) {
-          sendJson(res, 409, { error: err.message, code: 'MOUNT_FAILED' });
-          return;
-        }
-        // Neu scharf schalten bei geänderten Einstellungen – oder wenn der Automount (noch) nicht scharf ist.
-        const changed = !had || had.idleMinutes !== wanted.idleMinutes || had.followSymlinks !== wanted.followSymlinks;
-        try {
-          if (changed || onAccess.state(name) === 'off') {
-            await onAccess.arm({ name, alias: resolved.alias, remotePath: resolved.path ?? '/', ...wanted });
-          }
-        } catch (err) {
-          sendCodedError(res, err);
-          return;
-        }
-        try {
-          onAccess.syncLink(newPath, name, true);
-        } catch (err) {
-          // Neu eingeschaltet: wieder abbauen. Sonst bleiben der bisherige Link und der scharfe Automount.
-          if (!had) await onAccess.disarm(name).catch(() => {});
-          sendJson(res, 400, { error: err.message, code: 'INVALID' });
-          return;
-        }
-        if (had && oldPath !== null && oldPath !== newPath) {
-          try {
-            onAccess.syncLink(oldPath, name, false);
-          } catch (err) {
-            linkNote = err.message;
-          }
-        }
-      } else {
-        // Abschalten: erst abbauen, dann den Link entfernen; scheitert das Abbauen, bleibt der Zustand. Ohne Helfer
-        // und ohne scharfen Automount (Zustand »off«) gibt es nichts abzubauen – sonst ließe sich nichts mehr abschalten.
-        if (onAccess.available() || onAccess.state(name) !== 'off') {
-          try {
-            await onAccess.disarm(name);
-          } catch (err) {
-            sendCodedError(res, err);
-            return;
-          }
-        }
-        try {
-          if (oldPath !== null) onAccess.syncLink(oldPath, name, false);
-        } catch (err) {
-          linkNote = err.message;
-        }
-      }
+      ctx.oldPath = oldStored === undefined ? null : expandTarget(oldStored, home);
+      const outcome = wanted ? await enableOnAccess(res, ctx) : await disableOnAccess(res, ctx);
+      if (!outcome) return;
       await mutateStateLocal(res, apply, async (next) => {
         const sync = await syncAutomount(next);
-        return notes(linkNote, sync.note);
+        return notes(outcome.linkNote, sync.note);
       });
     }],
 
