@@ -21,6 +21,9 @@ import {
   renameSshAlias,
   setRemoteEnabled,
   isRemoteEnabled,
+  setConfigOnly,
+  isConfigOnly,
+  presetConfigOnly,
   setFavoriteLevel,
   setFavoritesOrder,
   setSettings,
@@ -566,12 +569,17 @@ export function createApp(deps) {
     const { hosts, groupHints, complete } = loadHosts();
     const loaded = stateStore.load();
     const before = JSON.stringify(loaded);
+    const mountedList = mounts.list();
     let state = migrateSmbGroups(loaded);
     if (complete) {
       const aliases = hosts.map((h) => h.alias);
       state = seedFromHints(state, groupHints, aliases);
       // Während eines Host-Schreibvorgangs passen Konfiguration und Zustand kurz nicht zusammen (Umbenennen).
-      if (hostWrites === 0) state = pruneState(state, aliases);
+      if (hostWrites === 0) {
+        // Einmalige Vorbelegung »Nur Konfiguration«; eingehängte Hosts bleiben bis zum Aushängen unangetastet.
+        state = presetConfigOnly(state, hosts, { skip: (alias) => isAliasMounted(mountedList, alias) });
+        state = pruneState(state, aliases);
+      }
     }
     if (JSON.stringify(state) !== before) {
       // Ein nicht beschreibbarer Zustandsordner darf die Liste nicht blockieren; alles wird pro Request neu berechnet.
@@ -589,7 +597,7 @@ export function createApp(deps) {
     }
     // Die Blockgrenzen (`block`) braucht nur der Server.
     const sent = hosts.map(({ block: _block, ...host }) => host);
-    const view = buildView(sent, state, mounts.list(), buildSmbHosts(state.smb ?? [], smbMounted));
+    const view = buildView(sent, state, mountedList, buildSmbHosts(state.smb ?? [], smbMounted));
     return { state, complete, smbMounted, view };
   }
 
@@ -613,10 +621,22 @@ export function createApp(deps) {
     return host ? { data, host } : null;
   }
 
-  // `remote` ist optional, sonst ein Boolean: bei anderem Typ 400 senden, true liefern.
-  function rejectBadRemote(res, body) {
-    if (body.remote === undefined || typeof body.remote === 'boolean') return false;
-    sendJson(res, 400, { error: 'Ungültiger Wert für remote.' });
+  // Optionales Boolean-Feld (`remote`, `configOnly`): bei anderem Typ 400 senden, true liefern.
+  function rejectBadFlag(res, body, field) {
+    if (body[field] === undefined || typeof body[field] === 'boolean') return false;
+    sendJson(res, 400, { error: `Ungültiger Wert für ${field}.` });
+    return true;
+  }
+
+  const rejectBadRemote = (res, body) => rejectBadFlag(res, body, 'remote');
+
+  // Als »Nur Konfiguration« gekennzeichnete SSH-Hosts haben keine Server-Aktionen: 409 senden, true liefern.
+  function rejectConfigOnly(res, alias) {
+    if (!isConfigOnly(stateStore.load(), alias)) return false;
+    sendJson(res, 409, {
+      error: 'Dieser Host ist als Nur-Konfiguration gekennzeichnet und hat keine Server-Aktionen.',
+      code: 'CONFIG_ONLY'
+    });
     return true;
   }
 
@@ -764,6 +784,7 @@ export function createApp(deps) {
       if (!host) return;
       const folder = parseMountPath(res, body);
       if (folder === false) return;
+      if (rejectConfigOnly(res, host.alias)) return;
       // isValidPassword lehnt auch Nicht-Strings ab.
       if (body.password !== undefined && !isValidPassword(body.password)) {
         invalidPassword(res);
@@ -802,7 +823,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: validated.error });
         return;
       }
-      if (rejectBadRemote(res, body)) return;
+      if (rejectBadRemote(res, body) || rejectBadFlag(res, body, 'configOnly')) return;
 
       // Vorabprüfung gegen einen Schnappschuss: ohne gültige Gruppe entsteht kein Host.
       const choice = parseGroupChoice(body, stateStore.load());
@@ -823,6 +844,7 @@ export function createApp(deps) {
         if (group !== '') state = setHostGroup(ensureGroup(state, group), alias, group);
         // Ohne Angabe beim Anlegen: an (löscht auch den Eintrag eines früher gelöschten gleichnamigen Hosts).
         state = setRemoteEnabled(state, alias, body.remote ?? true);
+        state = setConfigOnly(state, alias, body.configOnly ?? false);
         stateStore.save(state);
       } catch {
         sendJson(res, 500, {
@@ -861,7 +883,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: validated.error });
         return;
       }
-      if (rejectBadRemote(res, body)) return;
+      if (rejectBadRemote(res, body) || rejectBadFlag(res, body, 'configOnly')) return;
       const { alias, options } = validated.value;
 
       // Auch der neue Alias ist für das Einhängen gesperrt, bis Konfiguration, Zustand und Passwort umgezogen sind.
@@ -878,12 +900,13 @@ export function createApp(deps) {
             let state = renamed ? renameSshAlias(loaded, host.alias, alias) : loaded;
             if (!keepGroup) state = applyGroupChoice(state, alias, group);
             if (body.remote !== undefined) state = setRemoteEnabled(state, alias, body.remote);
+            if (body.configOnly !== undefined) state = setConfigOnly(state, alias, body.configOnly);
             stateStore.save(state);
           } catch {
             // Nach dem Umbenennen steht in der Config schon der neue Alias, im Zustand noch der alte.
             const error = renamed
               ? 'Host umbenannt, aber der Zustand konnte nicht gespeichert werden: Favoriten, Pins, Gruppe und ein gemerktes Passwort sind nicht übernommen. Bitte neu setzen.'
-              : 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.';
+              : 'Host geändert, aber Gruppe und Einstellungen konnten nicht gespeichert werden.';
             sendJson(res, 500, { error, code: 'STATE_FAILED' });
             return null;
           }
@@ -939,6 +962,19 @@ export function createApp(deps) {
       sendJson(res, 200, { ok: true, backupPath: result?.backupPath ?? null });
     }],
 
+    // Kennzeichnet einen SSH-Host (auch fremd) als »Nur Konfiguration« oder hebt es auf; ändert nur den Zustand.
+    ['POST /api/hosts/config-only', async (_req, res, body) => {
+      if (typeof body.configOnly !== 'boolean') {
+        sendJson(res, 400, { error: 'Ungültiger Wert für configOnly.' });
+        return;
+      }
+      const known = requireKnownHost(res, body.alias);
+      if (!known) return;
+      const { host } = known;
+      if (body.configOnly && rejectMounted(res, host)) return;
+      await mutateStateLocal(res, (s) => setConfigOnly(s, host.alias, body.configOnly));
+    }],
+
     ['POST /api/groups', async (_req, res, body) => {
       await mutateState(res, (s) => createGroup(s, body.name));
     }],
@@ -976,6 +1012,7 @@ export function createApp(deps) {
         return;
       }
       const { level: _level, ...target } = entry;
+      if (body.level > 0 && target.kind === KIND.SSH && rejectConfigOnly(res, target.alias)) return;
       await mutateEntry(res, target, (s, resolved) => setFavoriteLevel(s, resolved, body.level));
     }],
 
@@ -986,6 +1023,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: 'Ungültiger Alias.', code: 'INVALID_ALIAS' });
         return;
       }
+      if (rejectConfigOnly(res, host.alias)) return;
       try {
         const result = await remote.listDirs(host.alias, body.path === undefined ? '' : body.path);
         sendJson(res, 200, result);
@@ -1044,6 +1082,7 @@ export function createApp(deps) {
         sendJson(res, 400, { error: 'Ungültiger Eintrag.', code: 'INVALID' });
         return;
       }
+      if (body.persistent && entry.kind === KIND.SSH && rejectConfigOnly(res, entry.alias)) return;
       // Nach dem Speichern den Dienst abgleichen; dessen Hinweis (falls vorhanden) geht an die Oberfläche.
       const finish = async (next) => {
         const sync = await automountService.sync((next.persistent ?? []).length);
@@ -1068,6 +1107,7 @@ export function createApp(deps) {
       }
       const target = requireTarget(res, entry, data);
       if (!target) return;
+      if (body.target !== null && body.target !== '' && entry.kind === KIND.SSH && rejectConfigOnly(res, entry.alias)) return;
       const resolved = adapter.targetEntry(target, entry);
       if (adapter.isMounted(target, resolved, backends)) {
         sendJson(res, 409, { error: 'Zum Ändern des Ziels erst aushängen.', code: 'MOUNTED' });
@@ -1198,6 +1238,7 @@ export function createApp(deps) {
         invalidPassword(res);
         return;
       }
+      if (rejectConfigOnly(res, host.alias)) return;
       await storePassword(res, entry, host, body.password);
     }],
 
@@ -1309,6 +1350,8 @@ export function createApp(deps) {
         sendJson(res, 400, { error: 'Ungültiger Öffnungsmodus.', code: 'INVALID' });
         return;
       }
+
+      if (rejectConfigOnly(res, host.alias)) return;
 
       if (kind === 'remote' && !isRemoteEnabled(stateStore.load(), host.alias)) {
         sendJson(res, 409, { error: 'VS Code Remote ist für diesen Host ausgeschaltet.', code: 'REMOTE_DISABLED' });

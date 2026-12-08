@@ -3485,7 +3485,7 @@ describe('Hosts bearbeiten und löschen', () => {
       const res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1') });
       assert.equal(res.status, 500);
       assert.deepEqual(await res.json(), {
-        error: 'Host geändert, aber Gruppe und VS-Code-Einstellung konnten nicht gespeichert werden.',
+        error: 'Host geändert, aber Gruppe und Einstellungen konnten nicht gespeichert werden.',
         code: 'STATE_FAILED'
       });
     } finally {
@@ -3814,5 +3814,220 @@ describe('Hosts bearbeiten und löschen', () => {
     } finally {
       await h.stop();
     }
+  });
+
+  describe('Nur Konfiguration (#18)', () => {
+    const CONFIG_ONLY_ERROR = {
+      error: 'Dieser Host ist als Nur-Konfiguration gekennzeichnet und hat keine Server-Aktionen.',
+      code: 'CONFIG_ONLY'
+    };
+    const flagged = { seeded: true, groups: [], hostGroup: {}, favorites: [], configOnly: ['docker1'], presetChecked: ['docker1'] };
+    const setupFlagged = (extra = {}) => setup({
+      hostsResult: hostsOf(managedHost('docker1'), managedHost('docker2')),
+      initialState: { ...flagged, smb: [{ host: 'nas', user: '', domain: '' }] },
+      ...extra
+    });
+
+    it('Vorbelegung kennzeichnet Git-Hosts einmalig und liefert configOnly in der Ansicht', async () => {
+      const { h, get, post } = await setup({
+        hostsResult: hostsOf(managedHost('gh', { user: 'git' }), managedHost('docker1')),
+        initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [] }
+      });
+      try {
+        const view = await (await get('/api/hosts')).json();
+        assert.deepEqual(view.configOnly.map((x) => x.alias), ['gh']);
+        assert.ok(!view.groups.some((g) => g.hosts.some((x) => x.alias === 'gh')));
+        assert.deepEqual(h.getState().configOnly, ['gh']);
+        assert.deepEqual([...h.getState().presetChecked].sort(), ['docker1', 'gh']);
+
+        const saves = h.getSaveCalls();
+        await get('/api/hosts');
+        assert.equal(h.getSaveCalls(), saves);
+
+        assert.equal((await post('/api/hosts/config-only', { alias: 'gh', configOnly: false })).status, 200);
+        const again = await (await get('/api/hosts')).json();
+        assert.deepEqual(again.configOnly, []);
+        assert.deepEqual(h.getState().configOnly, []);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Vorbelegung lässt eingehängte Hosts unberührt', async () => {
+      const { h, get } = await setup({
+        hostsResult: hostsOf(managedHost('gh', { user: 'git' })),
+        initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [] },
+        mounted: [{ alias: 'gh', remotePath: '/', mountpoint: '/m/gh' }]
+      });
+      try {
+        await get('/api/hosts');
+        assert.deepEqual(h.getState().configOnly ?? [], []);
+        assert.deepEqual(h.getState().presetChecked ?? [], []);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('lehnt Server-Aktionen mit 409 CONFIG_ONLY ab, SMB und normale Hosts nicht', async () => {
+      const { h, post } = await setupFlagged();
+      try {
+        const calls = [
+          ['/api/mount', { alias: 'docker1' }],
+          ['/api/mount', { alias: 'docker1', path: '/srv' }],
+          ['/api/open', { alias: 'docker1', kind: 'files' }],
+          ['/api/open', { alias: 'docker1', kind: 'code' }],
+          ['/api/open', { alias: 'docker1', kind: 'remote' }],
+          ['/api/open', { alias: 'docker1', kind: 'terminal' }],
+          ['/api/browse', { alias: 'docker1' }],
+          ['/api/favorites', { entry: { kind: 'ssh', alias: 'docker1' }, level: 1 }],
+          ['/api/favorites', { entry: { kind: 'ssh', alias: 'docker1', path: '/srv' }, level: 2 }],
+          ['/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: true }],
+          ['/api/targets', { entry: { kind: 'ssh', alias: 'docker1' }, target: '~/x', shared: false }],
+          ['/api/hosts/password', { alias: 'docker1', password: 'geheim' }]
+        ];
+        for (const [route, body] of calls) {
+          const res = await post(route, body);
+          assert.equal(res.status, 409, `${route} ${JSON.stringify(body)}`);
+          assert.deepEqual(await res.json(), CONFIG_ONLY_ERROR, route);
+        }
+        assert.deepEqual(h.mountCalls, []);
+        assert.deepEqual(h.openCalls, []);
+        assert.deepEqual(h.browseCalls, []);
+        assert.deepEqual(h.secretCalls, []);
+
+        // Normaler Host und SMB sind nicht betroffen.
+        assert.equal((await post('/api/browse', { alias: 'docker2' })).status, 200);
+        assert.equal((await post('/api/open', { alias: 'docker2', kind: 'terminal' })).status, 200);
+        assert.equal((await post('/api/favorites', { entry: { kind: 'ssh', alias: 'docker2' }, level: 1 })).status, 200);
+        assert.equal((await post('/api/favorites', { entry: { kind: 'smb', host: 'nas', share: 'a' }, level: 1 })).status, 200);
+        assert.equal((await post('/api/persistent', { entry: { kind: 'smb', host: 'nas', share: 'a' }, persistent: true })).status, 200);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('erlaubt Entfernen und Aufräumen bei gekennzeichneten Hosts', async () => {
+      const { h, post } = await setupFlagged({
+        initialState: {
+          ...flagged,
+          favorites: [{ kind: 'ssh', alias: 'docker1', level: 1 }],
+          persistent: [{ kind: 'ssh', alias: 'docker1' }],
+          passwords: ['docker1']
+        },
+        mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }]
+      });
+      try {
+        assert.equal((await post('/api/unmount', { alias: 'docker1' })).status, 200);
+      } finally {
+        await h.stop();
+      }
+      const second = await setupFlagged({
+        initialState: {
+          ...flagged,
+          favorites: [{ kind: 'ssh', alias: 'docker1', level: 1 }],
+          persistent: [{ kind: 'ssh', alias: 'docker1' }],
+          passwords: ['docker1']
+        }
+      });
+      try {
+        const { post: p2 } = second;
+        assert.equal((await p2('/api/favorites', { entry: { kind: 'ssh', alias: 'docker1' }, level: 0 })).status, 200);
+        assert.equal((await p2('/api/persistent', { entry: { kind: 'ssh', alias: 'docker1' }, persistent: false })).status, 200);
+        assert.equal((await p2('/api/targets', { entry: { kind: 'ssh', alias: 'docker1' }, target: null, shared: false })).status, 200);
+        assert.equal((await p2('/api/hosts/password/delete', { alias: 'docker1' })).status, 200);
+        assert.equal((await p2('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.7') })).status, 200);
+        assert.equal((await p2('/api/hosts/delete', { alias: 'docker1' })).status, 200);
+      } finally {
+        await second.h.stop();
+      }
+    });
+
+    it('Route config-only: Validierung, 404, 409 beim Einschalten, fremde Hosts', async () => {
+      const { h, post, get } = await setup({
+        hostsResult: hostsOf(managedHost('docker1'), foreignHost('fremd')),
+        initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [], presetChecked: ['docker1', 'fremd'] },
+        mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }]
+      });
+      try {
+        assert.equal((await post('/api/hosts/config-only', { alias: 'fremd', configOnly: 'ja' })).status, 400);
+        assert.equal((await post('/api/hosts/config-only', { alias: 'fremd' })).status, 400);
+        assert.equal((await post('/api/hosts/config-only', { alias: 'gibtsnicht', configOnly: true })).status, 404);
+
+        const mountedRes = await post('/api/hosts/config-only', { alias: 'docker1', configOnly: true });
+        assert.equal(mountedRes.status, 409);
+        assert.equal((await mountedRes.json()).code, 'MOUNTED');
+        assert.deepEqual(h.getState().configOnly ?? [], []);
+
+        const res = await post('/api/hosts/config-only', { alias: 'fremd', configOnly: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), { ok: true });
+        assert.deepEqual(h.getState().configOnly, ['fremd']);
+        const view = await (await get('/api/hosts')).json();
+        assert.deepEqual(view.configOnly.map((x) => x.alias), ['fremd']);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Route config-only erlaubt Ausschalten bei eingehängtem Host', async () => {
+      const { h, post } = await setupFlagged({
+        mounted: [{ alias: 'docker1', remotePath: '/', mountpoint: '/m/docker1' }]
+      });
+      try {
+        assert.equal((await post('/api/hosts/config-only', { alias: 'docker1', configOnly: false })).status, 200);
+        assert.deepEqual(h.getState().configOnly, []);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Anlegen nimmt configOnly an (Standard false) und lehnt Fremdtypen mit 400 ab', async () => {
+      const { h, post } = await setup();
+      try {
+        let res = await post('/api/hosts', { alias: 'neu1', options: hn('10.0.0.9'), configOnly: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.getState().configOnly, ['neu1']);
+        res = await post('/api/hosts', { alias: 'neu2', options: hn('10.0.0.9') });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.getState().configOnly, ['neu1']);
+        assert.ok(h.getState().presetChecked.includes('neu2'));
+        const calls = h.hostFileCalls.length;
+        res = await post('/api/hosts', { alias: 'neu3', options: hn('10.0.0.9'), configOnly: 1 });
+        assert.equal(res.status, 400);
+        assert.deepEqual(await res.json(), { error: 'Ungültiger Wert für configOnly.' });
+        assert.equal(h.hostFileCalls.length, calls);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Bearbeiten setzt configOnly nur bei Angabe, zieht beim Umbenennen mit und lehnt Fremdtypen ab', async () => {
+      const { h, post } = await setup({
+        initialState: { seeded: true, groups: [], hostGroup: {}, favorites: [], presetChecked: ['docker1'] }
+      });
+      try {
+        let res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), configOnly: true });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.getState().configOnly, ['docker1']);
+        res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.2') });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.getState().configOnly, ['docker1']);
+
+        const calls = h.hostFileCalls.length;
+        res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), configOnly: 'nein' });
+        assert.equal(res.status, 400);
+        assert.deepEqual(await res.json(), { error: 'Ungültiger Wert für configOnly.' });
+        assert.equal(h.hostFileCalls.length, calls);
+
+        res = await post('/api/hosts/update', { alias: 'docker1', newAlias: 'docker9', options: hn('10.0.0.1') });
+        assert.equal(res.status, 200);
+        assert.deepEqual(h.getState().configOnly, ['docker9']);
+
+        res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), configOnly: false });
+        assert.equal(res.status, 200);
+      } finally {
+        await h.stop();
+      }
+    });
   });
 });
