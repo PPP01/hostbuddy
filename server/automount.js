@@ -8,7 +8,8 @@ import { MOUNT_KINDS } from './kinds.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
 import { parseSshConfig } from './sshconfig.js';
-import { entryKey, isConfigOnly, loadState, mountBasePath, resolveMountTarget, smbLinkTargets } from './state.js';
+import { entryKey, isConfigOnly, loadState, mountBasePath, onAccessTargets, resolveMountTarget, smbLinkTargets } from './state.js';
+import { onAccessLinks, onAccessName } from './onAccess.js';
 import { expandTarget } from './targets.js';
 import { APP_ID, APP_NAME, statePath as appStatePath } from './appId.js';
 
@@ -70,9 +71,12 @@ function describeError(err, kind, deadline, usedKeyringPassword) {
   return message;
 }
 
-/** Hängt alle dauerhaften Einträge ein; gibt Ergebnisse und Exit-Code zurück. */
+/**
+ * Hängt alle dauerhaften Einträge ein und schaltet die Automounts für »Bei Zugriff einhängen« (#15) scharf;
+ * gibt Ergebnisse und Exit-Code zurück.
+ */
 export async function runAutomount(deps) {
-  const { loadHosts, mounts, smb, secrets, notify, memory: runMemory, now, log, graceMs = DEFAULT_GRACE_MS } = deps;
+  const { loadHosts, mounts, smb, onAccess, secrets, notify, memory: runMemory, now, log, graceMs = DEFAULT_GRACE_MS } = deps;
 
   let state;
   try {
@@ -81,7 +85,8 @@ export async function runAutomount(deps) {
     return { exitCode: 0, results: [] };
   }
   const entries = Array.isArray(state?.persistent) ? state.persistent : [];
-  if (entries.length === 0) return { exitCode: 0, results: [] };
+  const accessTargets = onAccessTargets(state);
+  if (entries.length === 0 && accessTargets.length === 0) return { exitCode: 0, results: [] };
 
   const memory = runMemory.load();
   const firstRunAt = memory.firstRunAt && !Number.isNaN(Date.parse(memory.firstRunAt)) ? memory.firstRunAt : now().toISOString();
@@ -93,6 +98,23 @@ export async function runAutomount(deps) {
 
   const results = [];
   let transientFailure = false;
+
+  async function fail(err, { key, label, password, usedKeyringPassword = false }) {
+    const kind = classifyError(err);
+    const message = redactSecret(describeError(err, kind, deadline, usedKeyringPassword), password);
+    results.push({ key, label, status: 'failed', kind, message });
+    log(`${label}: ${message}`);
+    if (kind === 'transient' && !deadline) transientFailure = true;
+    if ((kind === 'permanent' || deadline) && !notified.has(key)) {
+      notified.add(key);
+      persist();
+      try {
+        await notify(`${label}: ${message}`);
+      } catch {
+        // Benachrichtigung ist nur ein Zusatz; die Logzeile steht bereits.
+      }
+    }
+  }
 
   const backends = { mounts, smb };
   // Die SSH-Konfiguration wird erst beim ersten SSH-Eintrag gelesen (nicht für SMB) und im try, damit ein Lesefehler
@@ -125,20 +147,37 @@ export async function runAutomount(deps) {
       results.push({ key, label, status: outcome });
       log(`${label}: ${outcome === 'mounted' ? 'eingehängt' : 'übersprungen'}`);
     } catch (err) {
-      const kind = classifyError(err);
-      const message = redactSecret(describeError(err, kind, deadline, usedKeyringPassword), password);
-      results.push({ key, label, status: 'failed', kind, message });
-      log(`${label}: ${message}`);
-      if (kind === 'transient' && !deadline) transientFailure = true;
-      if ((kind === 'permanent' || deadline) && !notified.has(key)) {
-        notified.add(key);
-        persist();
+      await fail(err, { key, label, password, usedKeyringPassword });
+    }
+  }
+
+  // Einhängen bei Zugriff (#15): scharf schalten, eingehängt wird erst beim Zugriff durch den Kernel-Automount.
+  for (const { entry, target, idleMinutes, followSymlinks } of accessTargets) {
+    const key = entryKey(entry);
+    if (deadline && notified.has(key)) continue;
+    const label = MOUNT_KINDS[entry.kind].label(entry);
+    try {
+      const resolved = resolveMountTarget(state, entry, deps.home);
+      if (!resolved) {
+        results.push({ key, label, status: 'skipped' });
+        log(`${label}: Ziel ${target} ungültig – übersprungen`);
+        continue;
+      }
+      const name = onAccessName(entry);
+      // Ein bereits eingehängtes Ziel nie neu scharf schalten: Das würde die laufende Verbindung kappen.
+      if (onAccess.state(name) !== 'mounted') {
         try {
-          await notify(`${label}: ${message}`);
-        } catch {
-          // Benachrichtigung ist nur ein Zusatz; die Logzeile steht bereits.
+          await onAccess.arm({ name, alias: entry.alias, remotePath: entry.path, idleMinutes, followSymlinks });
+        } catch (err) {
+          // BUSY: Der Helfer hat den Automount schon (anderer Lauf oder Server) – das gilt als scharf.
+          if (err?.code !== 'BUSY') throw err;
         }
       }
+      onAccess.syncLink(resolved.path, name, true);
+      results.push({ key, label, status: 'armed' });
+      log(`${label}: scharf`);
+    } catch (err) {
+      await fail(err, { key, label });
     }
   }
 
@@ -146,16 +185,19 @@ export async function runAutomount(deps) {
   return { exitCode: transientFailure ? 1 : 0, results };
 }
 
-export async function main() {
+export async function main({ run } = {}) {
   const home = process.env.HOME || os.homedir();
   const statePath = appStatePath(home);
   const sshConfigPath = path.join(home, '.ssh', 'config');
   const runtimeDir = process.env.XDG_RUNTIME_DIR;
 
   // Eigene SMB-Ziele (#9) aus dem Zustand, damit Links an Zielen statt unter ~/mnt entstehen.
-  const { mounts, smb } = createBackends({
+  const { mounts, smb, onAccess } = createBackends({
     home,
+    run,
     linkTargets: () => smbLinkTargets(loadState(statePath), home),
+    // Einhängen bei Zugriff (#15): Name im Helferbaum → Link, damit eingehängte Automounts ihren Link bekommen.
+    links: () => onAccessLinks(loadState(statePath), home),
     // Basisverzeichnis (#8) und alte Verzeichnisse eines offenen Umzugs, bei jedem Zugriff aus dem Zustand.
     mountBase: () => mountBasePath(loadState(statePath), home),
     ownBases: () => (loadState(statePath).mountBaseMigration?.from ?? []).map((f) => expandTarget(f, home)).filter(Boolean)
@@ -166,6 +208,7 @@ export async function main() {
     loadHosts: () => parseSshConfig(sshConfigPath, { home }),
     mounts,
     smb,
+    onAccess,
     secrets: createSecrets(),
     notify: async (text) => {
       // Fehlt notify-send (spawnError ENOENT), bleibt es bei der Logzeile.

@@ -1,11 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
 import { loadState } from '../server/state.js';
 import { resolveStoredPassword } from '../server/credentials.js';
-import { classifyError, createRunMemory, runAutomount } from '../server/automount.js';
+import { classifyError, createRunMemory, main, runAutomount } from '../server/automount.js';
+import { onAccessName } from '../server/onAccess.js';
 
 const NOW = new Date('2026-11-28T10:00:00.000Z');
 
@@ -484,5 +486,146 @@ describe('runAutomount mit Ordner-Einträgen (Teilmounts)', () => {
     });
     await runAutomount(env.deps);
     assert.deepEqual(env.mountCalls, [{ alias: 'passwort', opts: { password: 'geheim', path: '/opt/a' } }]);
+  });
+});
+
+describe('runAutomount: Einhängen bei Zugriff (#15)', () => {
+  const access = { idleMinutes: 15, followSymlinks: true };
+  const accessState = (extra = {}) => ({
+    persistent: [],
+    targets: [{ kind: 'ssh', alias: 'alpha', path: '/opt/a', target: '~/ziel/a', shared: true, onAccess: access }],
+    passwords: [],
+    smb: [],
+    ...extra
+  });
+  const NAME = onAccessName({ alias: 'alpha', path: '/opt/a' });
+
+  function makeAccessEnv({ state = accessState(), mountedNames = [], arm, syncLink } = {}) {
+    const env = makeEnv({ state });
+    const armCalls = [];
+    const syncCalls = [];
+    env.deps.home = '/home/u';
+    env.deps.onAccess = {
+      state: (name) => (mountedNames.includes(name) ? 'mounted' : 'off'),
+      arm: async (args) => {
+        armCalls.push(args);
+        if (arm) await arm(args);
+      },
+      syncLink: (targetPath, name, wanted) => {
+        syncCalls.push([targetPath, name, wanted]);
+        if (syncLink) syncLink();
+      }
+    };
+    return { ...env, armCalls, syncCalls };
+  }
+
+  it('läuft auch ohne ⚓-Einträge: arm und syncLink je Ziel, Status armed', async () => {
+    const env = makeAccessEnv();
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(env.armCalls, [{ name: NAME, alias: 'alpha', remotePath: '/opt/a', idleMinutes: 15, followSymlinks: true }]);
+    assert.deepEqual(env.syncCalls, [['/home/u/ziel/a', NAME, true]]);
+    assert.deepEqual(res.results.map((r) => [r.key, r.status]), [['ssh:alpha:/opt/a', 'armed']]);
+    assert.ok(env.logs.some((l) => l.endsWith(': scharf')));
+    assert.deepEqual(env.mountCalls, []);
+  });
+
+  it('zweiter Lauf hintereinander: beide Läufe Status armed', async () => {
+    const env = makeAccessEnv();
+    const r1 = await runAutomount(env.deps);
+    const r2 = await runAutomount(env.deps);
+    assert.deepEqual(r1.results.map((r) => r.status), ['armed']);
+    assert.deepEqual(r2.results.map((r) => r.status), ['armed']);
+  });
+
+  it('eingehängtes Ziel: kein arm, nur syncLink', async () => {
+    const env = makeAccessEnv({ mountedNames: [NAME] });
+    const res = await runAutomount(env.deps);
+    assert.deepEqual(env.armCalls, []);
+    assert.deepEqual(env.syncCalls, [['/home/u/ziel/a', NAME, true]]);
+    assert.deepEqual(res.results.map((r) => r.status), ['armed']);
+  });
+
+  it('BUSY vom Helfer zählt als scharf', async () => {
+    const env = makeAccessEnv({ arm: async () => { throw coded('BUSY', 'belegt'); } });
+    const res = await runAutomount(env.deps);
+    assert.deepEqual(res.results.map((r) => r.status), ['armed']);
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(env.notifications, []);
+  });
+
+  it('ungültiges Ziel: übersprungen mit Logzeile, kein arm', async () => {
+    const state = accessState({ targets: [{ kind: 'ssh', alias: 'alpha', path: '/opt/a', target: '/etc/aussen', shared: true, onAccess: access }] });
+    const env = makeAccessEnv({ state });
+    const res = await runAutomount(env.deps);
+    assert.deepEqual(env.armCalls, []);
+    assert.deepEqual(env.syncCalls, []);
+    assert.deepEqual(res.results.map((r) => r.status), ['skipped']);
+    assert.ok(env.logs.some((l) => l.includes('übersprungen')));
+  });
+
+  it('dauerhafter Fehler bei arm: Benachrichtigung sofort', async () => {
+    const env = makeAccessEnv({ arm: async () => { throw coded('MOUNT_FAILED', 'Ziel ist nicht leer', { permanent: true }); } });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 0);
+    assert.equal(res.results[0].status, 'failed');
+    assert.equal(res.results[0].kind, 'permanent');
+    assert.equal(env.notifications.length, 1);
+    assert.match(env.notifications[0], /Ziel ist nicht leer/);
+  });
+
+  it('vorübergehender Fehler bei arm: Exit 1, keine Meldung vor Ablauf der Frist', async () => {
+    const env = makeAccessEnv({ arm: async () => { throw coded('MOUNT_FAILED', 'Helfer fehlt'); } });
+    const res = await runAutomount(env.deps);
+    assert.equal(res.exitCode, 1);
+    assert.deepEqual(env.notifications, []);
+  });
+});
+
+describe('main: Verdrahtung des Login-Laufs (#15)', () => {
+  it('reicht onAccess und die Linkliste durch: arm per sudo-Helfer, Link angelegt', async () => {
+    const { home, cleanup } = makeTempHome();
+    const saved = {};
+    const keys = ['HOME', 'XDG_RUNTIME_DIR', 'SSM_AUTOMOUNT_HELPER', 'SSM_AUTOMOUNT_ROOT', 'SSM_PROC_MOUNTS', 'SSH_AUTH_SOCK'];
+    for (const k of keys) saved[k] = process.env[k];
+    const exitBefore = process.exitCode;
+    const writes = [];
+    const origWrite = process.stdout.write;
+    try {
+      fs.mkdirSync(path.join(home, '.config', 'hostdock'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.config', 'hostdock', 'state.json'), JSON.stringify({
+        persistent: [],
+        targets: [{ kind: 'ssh', alias: 'alpha', target: '~/ziel/a', shared: true, onAccess: { idleMinutes: 10 } }]
+      }));
+      fs.writeFileSync(path.join(home, 'proc-mounts'), '');
+      process.env.HOME = home;
+      delete process.env.XDG_RUNTIME_DIR;
+      delete process.env.SSH_AUTH_SOCK;
+      process.env.SSM_AUTOMOUNT_HELPER = '/nicht/vorhanden/ssm-automount';
+      process.env.SSM_AUTOMOUNT_ROOT = path.join(home, 'automount-root');
+      process.env.SSM_PROC_MOUNTS = path.join(home, 'proc-mounts');
+      const runCalls = [];
+      process.stdout.write = (chunk) => { writes.push(String(chunk)); return true; };
+      await main({ run: async (cmd, args) => { runCalls.push([cmd, args]); return { code: 0, stdout: '', stderr: '' }; } });
+      process.stdout.write = origWrite;
+      assert.equal(runCalls.length, 1);
+      const [cmd, args] = runCalls[0];
+      assert.equal(cmd, 'sudo');
+      assert.deepEqual(args.slice(0, 2), ['-n', '/nicht/vorhanden/ssm-automount']);
+      assert.equal(args[2], 'arm');
+      assert.equal(args[3], onAccessName({ alias: 'alpha' }));
+      assert.equal(args[4], 'alpha');
+      assert.equal(fs.readlinkSync(path.join(home, 'ziel', 'a')), path.join(home, 'automount-root', os.userInfo().username, onAccessName({ alias: 'alpha' })));
+      assert.ok(writes.join('').includes(': scharf'));
+      assert.notEqual(process.exitCode, 1);
+    } finally {
+      process.stdout.write = origWrite;
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+      process.exitCode = exitBefore;
+      cleanup();
+    }
   });
 });
