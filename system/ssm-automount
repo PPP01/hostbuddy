@@ -1,0 +1,256 @@
+#!/bin/bash -p
+# Root-Helfer für Automounts bei Zugriff – wird über sudo aufgerufen.
+# Legt flüchtige systemd-Automounts für sshfs in einem root-eigenen Baum
+# an und baut sie wieder ab. ssh läuft dabei als aufrufender Benutzer.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+# -- Testnaht: nur wenn nicht Root und SSM_AUTOMOUNT_TEST_DIR gesetzt --
+if [[ $EUID -ne 0 ]] && [[ -n "${SSM_AUTOMOUNT_TEST_DIR:-}" ]]; then
+  export PATH="$SSM_AUTOMOUNT_TEST_DIR/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  TREE="$SSM_AUTOMOUNT_TEST_DIR/run"
+  AGENT_ROOT="$SSM_AUTOMOUNT_TEST_DIR/run/user"
+  SUDO_USER="${SUDO_USER:-$(id -un)}"
+  SUDO_UID="${SUDO_UID:-$(id -u)}"
+else
+  export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+  TREE="/run/ssm-automount"
+  AGENT_ROOT="/run/user"
+fi
+
+# -- Hilfsfunktionen --
+die() { echo "ssm-automount: $1" >&2; exit "$2"; }
+
+# Prüft eine Baum-Komponente: Verzeichnis, kein Symlink, Eigentümer gleich EUID, Modus 0755.
+check_tree_dir() {
+  local dir="$1"
+  if [[ -L "$dir" ]]; then
+    die "Symlink im Baum: »$dir«" 3
+  fi
+  if [[ ! -d "$dir" ]]; then
+    die "Kein Verzeichnis: »$dir«" 3
+  fi
+  local owner
+  owner=$(stat -c %u "$dir")
+  if [[ "$owner" -ne $EUID ]]; then
+    die "Falscher Eigentümer: »$dir«" 3
+  fi
+  local mode
+  mode=$(stat -c %a "$dir")
+  if [[ "$mode" != "755" ]]; then
+    die "Falscher Modus $mode an »$dir«" 3
+  fi
+}
+
+# Gibt 0 zurück, wenn am Mountpunkt ein Mount des Typs $2 steht. Über
+# findmnt -C (ohne Kanonisierung): Der Mountpunkt selbst wird nie per
+# stat angefasst, das würde den Automount auslösen. Nach einem Zugriff
+# stehen autofs und fuse.sshfs am selben Pfad (zwei Zeilen).
+has_mount() {
+  local types
+  types=$(findmnt -C -n -r -t "$2" -o FSTYPE -M "$1" 2>/dev/null) || true
+  [[ $'\n'"$types"$'\n' == *$'\n'"$2"$'\n'* ]]
+}
+
+USAGE="Aufruf: ssm-automount {arm <name> <alias> <entfernter-pfad> <agent-socket|-> <leerlauf-sekunden> <follow|->|disarm <name>|unmount <name> [--lazy]|--version|--probe}"
+
+# -- Unterbefehl und Argumentzahl prüfen --
+[[ $# -ge 1 ]] || die "$USAGE" 2
+
+cmd="$1"
+shift
+
+case "$cmd" in
+  --version)
+    [[ $# -eq 0 ]] || die "Aufruf: ssm-automount --version" 2
+    echo "ssm-automount 1"
+    exit 0
+    ;;
+  --probe)
+    [[ $# -eq 0 ]] || die "Aufruf: ssm-automount --probe" 2
+    ;;
+  arm)
+    [[ $# -eq 6 ]] || die "Aufruf: ssm-automount arm <name> <alias> <entfernter-pfad> <agent-socket|-> <leerlauf-sekunden> <follow|->" 2
+    ;;
+  disarm)
+    [[ $# -eq 1 ]] || die "Aufruf: ssm-automount disarm <name>" 2
+    ;;
+  unmount)
+    if [[ $# -lt 1 || $# -gt 2 ]] || [[ $# -eq 2 && "$2" != "--lazy" ]]; then
+      die "Aufruf: ssm-automount unmount <name> [--lazy]" 2
+    fi
+    ;;
+  *)
+    die "Unbekannter Befehl: »$cmd«" 2
+    ;;
+esac
+
+# -- Benutzer bestimmen: SUDO_UID muss zu SUDO_USER passen --
+if [[ ! "${SUDO_UID:-}" =~ ^[0-9]+$ ]] || [[ "$SUDO_UID" -eq 0 ]]; then
+  die "nur über sudo aufrufen" 2
+fi
+pw_entry=$(getent passwd "$SUDO_UID") || die "Unbekannter Benutzer: UID $SUDO_UID" 3
+IFS=: read -r user _ uid gid _ <<<"$pw_entry"
+if [[ -z "${SUDO_USER:-}" || "$user" != "$SUDO_USER" ]]; then
+  die "SUDO_USER passt nicht zu UID $SUDO_UID" 3
+fi
+
+# -- --probe: genau drei Zeilen auf stdin (prüft die Durchreichung durch sudo) --
+if [[ "$cmd" == "--probe" ]]; then
+  IFS= read -r _ || die "stdin: drei Zeilen erwartet" 2
+  IFS= read -r _ || die "stdin: drei Zeilen erwartet" 2
+  IFS= read -r _ || die "stdin: drei Zeilen erwartet" 2
+  if IFS= read -r extra || [[ -n "${extra:-}" ]]; then
+    die "stdin: genau drei Zeilen erwartet" 2
+  fi
+  echo "probe ok"
+  exit 0
+fi
+
+# -- Name prüfen: kurzer Bezeichner, nie ein Pfad --
+name="$1"
+if [[ ! "$name" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+  die "Ungültiger Name: »$name«" 2
+fi
+
+# -- Übrige Argumente von arm prüfen --
+if [[ "$cmd" == "arm" ]]; then
+  alias="$2"
+  rpath="$3"
+  agent="$4"
+  idle="$5"
+  follow="$6"
+
+  # Alias wie ALIAS_RE in server/sshconfig.js, also nie mit führendem -
+  if [[ ! "$alias" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    die "Ungültiger Alias: »$alias«" 2
+  fi
+
+  # Entfernter Pfad: absolut, keine Steuerzeichen, kein \ und kein ,, keine ..-Teile
+  if [[ "$rpath" != /* ]] || [[ "$rpath" =~ [[:cntrl:]] ]] || [[ "$rpath" == *[\\,]* ]] \
+    || [[ "$rpath/" == */../* ]]; then
+    die "Ungültiger entfernter Pfad" 2
+  fi
+
+  # Agent-Socket: landet in der kommagetrennten Optionskette – ein , im Namen
+  # könnte ssh_command überschreiben. Deshalb nur feste Zeichen, keine
+  # ./..-Komponenten, kein Symlink, ein Socket des Benutzers.
+  if [[ "$agent" != "-" ]]; then
+    agent_prefix="$AGENT_ROOT/$uid/"
+    rest="${agent#"$agent_prefix"}"
+    if [[ "$agent" != "$agent_prefix"* ]] || [[ ! "$rest" =~ ^[A-Za-z0-9._@+/-]+$ ]] \
+      || [[ "/$rest/" == *//* || "/$rest/" == */./* || "/$rest/" == */../* ]]; then
+      die "Ungültiger Agent-Socket" 2
+    fi
+    if [[ -L "$agent" || ! -S "$agent" ]] || [[ "$(stat -c %u "$agent")" != "$uid" ]]; then
+      die "Ungültiger Agent-Socket" 2
+    fi
+  fi
+
+  # Leerlauf: 60–86400 Sekunden, ohne führende Null
+  if [[ ! "$idle" =~ ^[1-9][0-9]{1,4}$ ]] || (( idle < 60 || idle > 86400 )); then
+    die "Ungültiger Leerlauf: »$idle«" 2
+  fi
+
+  # Symlinks folgen: festes Argument, nie freier Optionstext
+  if [[ "$follow" != "follow" && "$follow" != "-" ]]; then
+    die "Ungültiges Symlink-Argument: »$follow«" 2
+  fi
+fi
+
+# -- Pfad und Units bilden – ausschließlich aus dem eigenen Baum --
+user_dir="$TREE/$user"
+mp="$user_dir/$name"
+unit_automount=$(systemd-escape --path --suffix=automount "$mp")
+unit_mount=$(systemd-escape --path --suffix=mount "$mp")
+
+# Stoppt die eigenen Units des Pfads. Fehler zählen nicht: Eine Unit, die
+# nicht geladen ist, ist das Normale; was stehen bleibt, zeigt findmnt.
+stop_units() {
+  systemctl stop "$unit_automount" "$unit_mount" >/dev/null 2>&1 || true
+  systemctl reset-failed "$unit_automount" "$unit_mount" >/dev/null 2>&1 || true
+}
+
+# -- Arm --
+if [[ "$cmd" == "arm" ]]; then
+  # Baum anlegen – jede Komponente einzeln mit 0755, damit umask 077 nicht greift
+  for dir in "$TREE" "$user_dir"; do
+    [[ -d "$dir" ]] || install -d -m 0755 "$dir"
+    check_tree_dir "$dir"
+  done
+
+  # Nichts abreißen, was gerade eingehängt ist
+  if has_mount "$mp" fuse.sshfs; then
+    die "belegt: »$mp« ist eingehängt" 5
+  fi
+
+  # Wiederholbar: alte oder gescheiterte eigene Units zuerst entfernen
+  stop_units
+
+  # Erst jetzt steht kein Automount mehr am Pfad, stat löst also nichts aus
+  [[ -d "$mp" ]] || mkdir -m 0755 "$mp"
+
+  # Optionen ausschließlich hier gebaut; ssh läuft über setpriv als Benutzer
+  ssh_command="setpriv --reuid=$uid --regid=$gid --init-groups -- ssh"
+  if [[ "$agent" != "-" ]]; then
+    ssh_command="$ssh_command -o IdentityAgent=$agent"
+  fi
+  opts="uid=$uid,gid=$gid,allow_other,default_permissions,nosuid,nodev,reconnect"
+  opts="$opts,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=10,BatchMode=yes"
+  if [[ "$follow" == "follow" ]]; then
+    opts="$opts,follow_symlinks"
+  fi
+  opts="$opts,ssh_command=$ssh_command"
+
+  # Quelle mit abschließendem / wie sshfsArgs (#7)
+  src="$alias:${rpath%/}/"
+
+  systemd-mount --automount=yes --timeout-idle-sec="$idle" --property=TimeoutSec=30s --collect \
+    -t fuse.sshfs -o "$opts" "$src" "$mp" || exit 4
+  exit 0
+fi
+
+# -- Disarm --
+if [[ "$cmd" == "disarm" ]]; then
+  stop_units
+
+  # Steht noch etwas am Pfad, ist der Abbau gescheitert
+  if has_mount "$mp" fuse.sshfs; then
+    die "belegt: »$mp« ist eingehängt" 5
+  fi
+  if has_mount "$mp" autofs; then
+    die "Automount lässt sich nicht stoppen: »$unit_automount«" 4
+  fi
+
+  if [[ -e "$user_dir" || -L "$user_dir" ]]; then
+    check_tree_dir "$TREE"
+    check_tree_dir "$user_dir"
+    rmdir "$mp" 2>/dev/null || true
+  fi
+  exit 0
+fi
+
+# -- Unmount: nur den sshfs-Mount, der Automount bleibt scharf --
+if [[ "$cmd" == "unmount" ]]; then
+  if ! has_mount "$mp" fuse.sshfs; then
+    exit 0
+  fi
+  check_tree_dir "$TREE"
+  check_tree_dir "$user_dir"
+
+  umount_opts=(-c)
+  if [[ "${2:-}" == "--lazy" ]]; then
+    umount_opts+=(-l)
+  fi
+  rc=0
+  err=$(umount "${umount_opts[@]}" -t fuse.sshfs "$mp" 2>&1) || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    if [[ "$err" == *busy* ]]; then
+      die "belegt: »$mp«" 5
+    fi
+    echo "$err" >&2
+    exit 4
+  fi
+  exit 0
+fi

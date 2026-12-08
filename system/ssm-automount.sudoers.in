@@ -1,0 +1,4 @@
+# sudoers-Regel für den Automount-Helfer ssm-automount.
+# Installiert von bin/install-automount; __USER__ wird durch den Nutzernamen ersetzt.
+Defaults!/usr/local/sbin/ssm-automount env_reset, !use_pty, !log_input
+__USER__ ALL=(root) NOPASSWD: /usr/local/sbin/ssm-automount
