@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createBackends, DEFAULT_CIFS_HELPER } from '../server/backends.js';
+import { createBackends, DEFAULT_AUTOMOUNT_HELPER, DEFAULT_CIFS_HELPER } from '../server/backends.js';
+import { systemdPathUnit } from '../server/onAccess.js';
 import { makeTempHome } from './helpers.js';
 
 const SSHFS = (home) => `nas:/ ${home}/mnt/nas fuse.sshfs rw 0 0`;
@@ -118,6 +119,58 @@ describe('createBackends', () => {
     const entry = await mounts.mount('nas');
     assert.equal(entry.mountpoint, path.join(fs.realpathSync(home), 'platte', 'netz', 'nas'));
   });
+  it('baut onAccess aus SSM_AUTOMOUNT_*; mounts.list() enthält eingehängte Automounts mit Linkpfad (#15)', async () => {
+    const helper = path.join(home, 'ssm-automount');
+    fs.writeFileSync(helper, '#!/bin/sh\n', { mode: 0o755 });
+    const trigger = path.join(home, 'trigger');
+    const fstab = path.join(home, 'fstab');
+    fs.writeFileSync(fstab, `ha:/ ${home}/alt fuse.sshfs noauto,x-systemd.automount 0 0\n`);
+    const link = path.join(home, 'projekte', 'ha');
+    const calls = [];
+    const { mounts, onAccess } = createBackends({
+      home,
+      env: {
+        SSM_SMB_PROBE: '0',
+        SSM_AUTOMOUNT_HELPER: helper,
+        SSM_AUTOMOUNT_ROOT: '/a',
+        SSM_AUTOMOUNT_TRIGGER: trigger,
+        SSM_FSTAB: fstab
+      },
+      uid: 1000,
+      user: 'patric',
+      run: async (cmd, args, opts) => {
+        calls.push([cmd, ...args, opts.timeoutMs]);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      readProcMounts: () => 'ha:/config/ /a/patric/ha.config-1a2b3c4d fuse.sshfs rw,nosuid,nodev,user_id=0,group_id=0,allow_other 0 0',
+      links: () => new Map([['ha.config-1a2b3c4d', link]])
+    });
+    assert.equal(onAccess.available(), true);
+    assert.equal(onAccess.treePath('x'), '/a/patric/x');
+    assert.deepEqual(onAccess.fstabAt(path.join(home, 'alt')), { unit: systemdPathUnit(path.join(home, 'alt'), 'automount') });
+    assert.deepEqual(mounts.list(), [{ alias: 'ha', remotePath: '/config', mountpoint: link, partial: true }]);
+    await onAccess.arm({ name: 'ha-1', alias: 'ha', idleMinutes: 10 });
+    await onAccess.mountNow({ name: 'ha.config-1a2b3c4d', alias: 'ha' });
+    assert.deepEqual(calls, [
+      ['sudo', '-n', helper, 'arm', 'ha-1', 'ha', '/', '-', '600', '-', 25000],
+      [trigger, '/a/patric/ha.config-1a2b3c4d', 35000]
+    ]);
+  });
+
+  it('nimmt ohne env die Standardpfade für den Automount-Helfer; ohne links keine Automounts in der Liste', () => {
+    const { mounts, onAccess } = createBackends({
+      home,
+      env: { SSM_SMB_PROBE: '0' },
+      uid: 1000,
+      user: 'patric',
+      readProcMounts: () => 'ha:/ /run/ssm-automount/patric/ha-1a2b3c4d fuse.sshfs rw,user_id=0,group_id=0 0 0'
+    });
+    assert.equal(DEFAULT_AUTOMOUNT_HELPER, '/usr/local/sbin/ssm-automount');
+    assert.equal(onAccess.treePath('ha-1a2b3c4d'), '/run/ssm-automount/patric/ha-1a2b3c4d');
+    assert.equal(onAccess.state('ha-1a2b3c4d'), 'mounted');
+    assert.deepEqual(mounts.list(), []);
+  });
+
   it('Review M-1: räumt Ordner in einem verlinkten alten Verzeichnis (ownBases) über den echten Pfad weg', async () => {
     const realOld = path.join(fs.realpathSync(home), 'platte', 'alt');
     fs.mkdirSync(path.join(realOld, 'web'), { recursive: true });

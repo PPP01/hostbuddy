@@ -821,6 +821,16 @@ describe('Eigene Ziele (#9): Erkennung außerhalb von base und Einhängen am Zie
     assert.deepEqual(mounts.list().map((m) => m.mountpoint), ['/m/fhem.opt-fhem', '/home/u/p/ha']);
   });
 
+  it('list() hängt eingehängte Automounts (onAccessMounts, #15) hinten an', () => {
+    const automount = { alias: 'ha', remotePath: '/config', mountpoint: '/home/u/p/cfg', partial: true };
+    const mounts = makeMounts(async () => result(), {
+      readProcMounts: () => 'fhem:/ /m/fhem fuse.sshfs rw 0 0',
+      onAccessMounts: () => [automount]
+    });
+    assert.deepEqual(mounts.list().map((m) => m.mountpoint), ['/m/fhem', '/home/u/p/cfg']);
+    assert.deepEqual(makeMounts(async () => result()).list(), []);
+  });
+
   it('sshfsArgs hängt allow_other nur auf Wunsch an', () => {
     assert.ok(sshfsArgs('a', '/m/a', { allowOther: true })[3].endsWith(',allow_other'));
     assert.ok(!sshfsArgs('a', '/m/a')[3].includes('allow_other'));

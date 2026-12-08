@@ -194,6 +194,8 @@ export function createMounts(deps) {
   const home = deps.home;
   const homes = home === undefined ? undefined : new Set([home, realpathSyncOr(home)]);
   const owner = { get home() { return homes && [...homes]; }, uid: deps.uid };
+  // Eingehängte Automounts (#15) als fertige Listeneinträge mit dem Link im Home als Mountpunkt; ohne Angabe keine.
+  const onAccessMounts = deps.onAccessMounts ?? (() => []);
 
   // Echter Pfad oder Ersatzwert, falls es den Pfad nicht gibt bzw. er sich nicht auflösen lässt.
   const realpathOr = (p, fallback) => realpath(p).catch(() => fallback);
@@ -241,7 +243,7 @@ export function createMounts(deps) {
   }
 
   function list() {
-    return sshfsMountsOf(readProcMounts());
+    return [...sshfsMountsOf(readProcMounts()), ...onAccessMounts()];
   }
 
   // Nur Ordner, die die App unter base selbst anlegt, räumt sie wieder weg – ein eigenes Ziel bleibt stehen.
