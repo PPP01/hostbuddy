@@ -3,7 +3,8 @@
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
   import GroupSelect from './GroupSelect.svelte';
-  import { SSH_OPTIONS, formFromHost, groupPayload, optionsFromForm } from './hostForm.js';
+  import FieldError from './parts/FieldError.svelte';
+  import { SSH_OPTIONS, formFromHost, groupPayload, hostErrorField, optionSources, optionsFromForm } from './hostForm.js';
 
   // host = null: neuen Server anlegen; sonst den Host bearbeiten (inkl. Umbenennen).
   let {
@@ -31,9 +32,21 @@
   let group = $state('');
   let newGroupName = $state('');
   let submitting = $state(false);
-  let error = $state('');
+  // Fehler als { field, message }: field ist alias, hostName, user, port, identityFile, group, extra:<Zeilen-id>
+  // oder null (unten im Dialog).
+  let error = $state(null);
+  const errorId = `${listId}-error`;
 
   const editing = $derived(host !== null);
+
+  // Gehört der Fehler zu diesem Feld? Dann markiert und mit der Meldung verknüpft.
+  const errorAt = (field) => error?.field === field;
+  const invalid = (field) => (errorAt(field) ? 'true' : undefined);
+  const describedBy = (field) => (errorAt(field) ? errorId : undefined);
+  // Eine Änderung am Feld nimmt dessen Fehler weg; die Meldung gehört zur alten Eingabe.
+  function clearError(field) {
+    if (errorAt(field)) error = null;
+  }
 
   // Beim Öffnen das Formular neu füllen (leer bzw. aus dem Host).
   $effect(() => {
@@ -51,7 +64,7 @@
       extra = form.extra.map((o) => ({ ...o, id: ++rowId }));
       group = host?.group ?? '';
       newGroupName = '';
-      error = '';
+      error = null;
     });
   });
 
@@ -61,18 +74,18 @@
 
   function removeRow(id) {
     extra = extra.filter((o) => o.id !== id);
+    clearError(`extra:${id}`);
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
     submitting = true;
-    error = '';
+    error = null;
+    const form = { hostName, user, port: portInput, identityFile, extra };
+    // Beim Bearbeiten nur bei neuem Schlüssel, sonst änderte ein bloßes Speichern das SSH-Verhalten.
+    const formOpts = { addIdentitiesOnly: !editing || identityFile !== initialIdentityFile };
     try {
-      const options = optionsFromForm(
-        { hostName, user, port: portInput, identityFile, extra },
-        // Beim Bearbeiten nur bei neuem Schlüssel, sonst änderte ein bloßes Speichern das SSH-Verhalten.
-        { addIdentitiesOnly: !editing || identityFile !== initialIdentityFile }
-      );
+      const options = optionsFromForm(form, formOpts);
       const groupPart = groupPayload(group, newGroupName);
       const result = editing
         ? await api.updateHost({ alias: host.alias, newAlias: alias.trim(), options, remote, configOnly, ...groupPart })
@@ -80,7 +93,10 @@
       await onSaved({ oldAlias: host?.alias, newAlias: alias.trim(), note: result?.note ?? '' });
       onClose();
     } catch (err) {
-      error = err.message || (editing ? 'Server konnte nicht gespeichert werden.' : 'Server konnte nicht angelegt werden.');
+      error = {
+        field: hostErrorField(err, optionSources(form, formOpts)),
+        message: err.message || (editing ? 'Server konnte nicht gespeichert werden.' : 'Server konnte nicht angelegt werden.')
+      };
     } finally {
       submitting = false;
     }
@@ -97,36 +113,91 @@
 >
   <label>
     <span>Alias *</span>
-    <input type="text" bind:value={alias} required disabled={submitting} placeholder="z. B. docker3" />
+    <input
+      type="text"
+      bind:value={alias}
+      required
+      disabled={submitting}
+      placeholder="z. B. docker3"
+      aria-invalid={invalid('alias')}
+      aria-describedby={describedBy('alias')}
+      oninput={() => clearError('alias')}
+    />
   </label>
+  {#if errorAt('alias')}<FieldError id={errorId} message={error.message} />{/if}
 
   <label>
     <span>HostName / IP</span>
-    <input type="text" bind:value={hostName} disabled={submitting} placeholder="192.168.1.10" />
+    <input
+      type="text"
+      bind:value={hostName}
+      disabled={submitting}
+      placeholder="192.168.1.10"
+      aria-invalid={invalid('hostName')}
+      aria-describedby={describedBy('hostName')}
+      oninput={() => clearError('hostName')}
+    />
     <small>Leer lassen, wenn der Alias selbst der Hostname ist.</small>
   </label>
+  {#if errorAt('hostName')}<FieldError id={errorId} message={error.message} />{/if}
 
   <label>
     <span>User</span>
-    <input type="text" bind:value={user} disabled={submitting} placeholder="optional" />
+    <input
+      type="text"
+      bind:value={user}
+      disabled={submitting}
+      placeholder="optional"
+      aria-invalid={invalid('user')}
+      aria-describedby={describedBy('user')}
+      oninput={() => clearError('user')}
+    />
   </label>
+  {#if errorAt('user')}<FieldError id={errorId} message={error.message} />{/if}
 
   <label>
     <span>Port</span>
-    <input type="number" min="1" max="65535" bind:value={portInput} disabled={submitting} placeholder="22" />
+    <input
+      type="number"
+      min="1"
+      max="65535"
+      bind:value={portInput}
+      disabled={submitting}
+      placeholder="22"
+      aria-invalid={invalid('port')}
+      aria-describedby={describedBy('port')}
+      oninput={() => clearError('port')}
+    />
   </label>
+  {#if errorAt('port')}<FieldError id={errorId} message={error.message} />{/if}
 
   <label>
     <span>IdentityFile</span>
-    <select bind:value={identityFile} disabled={submitting}>
+    <select
+      bind:value={identityFile}
+      disabled={submitting}
+      aria-invalid={invalid('identityFile')}
+      aria-describedby={describedBy('identityFile')}
+      onchange={() => clearError('identityFile')}
+    >
       <option value="">Standard / ssh-agent</option>
       {#each keys as k}
         <option value={k}>{k}</option>
       {/each}
     </select>
   </label>
+  {#if errorAt('identityFile')}<FieldError id={errorId} message={error.message} />{/if}
 
-  <GroupSelect {groups} bind:choice={group} bind:newName={newGroupName} disabled={submitting} />
+  <GroupSelect
+    {groups}
+    bind:choice={group}
+    bind:newName={newGroupName}
+    disabled={submitting}
+    invalid={errorAt('group')}
+    describedBy={describedBy('group')}
+    onedit={() => clearError('group')}
+  />
+  {#if errorAt('group')}<FieldError id={errorId} message={error.message} />{/if}
 
   <div class="remote">
     <label class="checkbox">
@@ -155,20 +226,39 @@
       {/each}
     </datalist>
     {#each extra as row (row.id)}
+      {@const field = `extra:${row.id}`}
       <div class="row">
-        <input type="text" list={listId} bind:value={row.key} disabled={submitting} placeholder="Option" aria-label="Option" />
-        <input type="text" bind:value={row.value} disabled={submitting} placeholder="Wert" aria-label="Wert" />
+        <input
+          type="text"
+          list={listId}
+          bind:value={row.key}
+          disabled={submitting}
+          placeholder="Option"
+          aria-label="Option"
+          aria-invalid={invalid(field)}
+          aria-describedby={describedBy(field)}
+          oninput={() => clearError(field)}
+        />
+        <input
+          type="text"
+          bind:value={row.value}
+          disabled={submitting}
+          placeholder="Wert"
+          aria-label="Wert"
+          aria-invalid={invalid(field)}
+          aria-describedby={describedBy(field)}
+          oninput={() => clearError(field)}
+        />
         <Button label="Entfernen" size="sm" variant="ghost" disabled={submitting} onclick={() => removeRow(row.id)} />
       </div>
+      {#if errorAt(field)}<FieldError id={errorId} message={error.message} />{/if}
     {/each}
     <div>
       <Button label="Option hinzufügen" size="sm" disabled={submitting} onclick={addRow} />
     </div>
   </fieldset>
 
-  {#if error}
-    <p class="error">{error}</p>
-  {/if}
+  {#if error && error.field === null}<FieldError id={errorId} message={error.message} />{/if}
 
   {#snippet footer()}
     <Button label="Abbrechen" disabled={submitting} onclick={() => onClose()} />
@@ -246,12 +336,7 @@
     min-width: 0;
   }
 
-  .error {
-    margin: 0;
-    color: var(--fehler);
-    background: var(--fehlerflaeche);
-    padding: 0.45rem 0.6rem;
-    border-radius: 4px;
-    font-size: 0.85rem;
+  [aria-invalid='true'] {
+    border-color: var(--fehler);
   }
 </style>

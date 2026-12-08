@@ -12,21 +12,39 @@ const text = (value) => String(value ?? '').trim();
  * IdentityFile (Schlüsselname unter ~/.ssh), dann `extra` ohne Zeilen mit leerem Schlüssel.
  * Leere Grundfelder entfallen. Zu einem Schlüssel kommt IdentitiesOnly yes, sofern `extra`
  * es nicht selbst setzt und `addIdentitiesOnly` gilt (beim Bearbeiten nur bei geändertem Schlüssel).
+ * `source`: Formularfeld der Option (`hostName`, `user`, `port`, `identityFile` oder `extra:<Zeilen-id>`).
  */
-export function optionsFromForm(form, { addIdentitiesOnly = true } = {}) {
+function buildOptions(form, { addIdentitiesOnly = true } = {}) {
   const extra = (form.extra ?? []).filter((o) => text(o.key) !== '');
   const options = [];
-  for (const [key, value] of [['HostName', form.hostName], ['User', form.user], ['Port', form.port]]) {
-    if (text(value) !== '') options.push({ key, value: text(value) });
+  for (const [key, value, source] of [['HostName', form.hostName, 'hostName'], ['User', form.user, 'user'], ['Port', form.port, 'port']]) {
+    if (text(value) !== '') options.push({ key, value: text(value), source });
   }
   if (text(form.identityFile) !== '') {
-    options.push({ key: 'IdentityFile', value: `~/.ssh/${text(form.identityFile)}` });
+    options.push({ key: 'IdentityFile', value: `~/.ssh/${text(form.identityFile)}`, source: 'identityFile' });
     if (addIdentitiesOnly && !extra.some((o) => text(o.key).toLowerCase() === 'identitiesonly')) {
-      options.push({ key: 'IdentitiesOnly', value: 'yes' });
+      options.push({ key: 'IdentitiesOnly', value: 'yes', source: 'identityFile' });
     }
   }
-  for (const o of extra) options.push({ key: text(o.key), value: o.value });
+  for (const o of extra) options.push({ key: text(o.key), value: o.value, source: `extra:${o.id}` });
   return options;
+}
+
+export function optionsFromForm(form, opts) {
+  return buildOptions(form, opts).map(({ key, value }) => ({ key, value }));
+}
+
+// Formularfeld je Option, in derselben Reihenfolge wie optionsFromForm: ordnet einen Optionsfehler des Servers zu.
+export function optionSources(form, opts) {
+  return buildOptions(form, opts).map((o) => o.source);
+}
+
+const HOST_FIELDS = new Set(['alias', 'group']);
+
+// Feld, unter dem der Host-Dialog einen Fehler zeigt: Alias, Gruppe oder das Feld der abgelehnten Option; sonst null.
+export function hostErrorField(err, sources) {
+  if (HOST_FIELDS.has(err?.field)) return err.field;
+  return Number.isInteger(err?.option) ? (sources[err.option] ?? null) : null;
 }
 
 // Gängige SSH-Optionen für die Datalist »Weitere Optionen«; freie Eingabe bleibt möglich.

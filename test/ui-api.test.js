@@ -148,6 +148,24 @@ describe('createApi SMB', () => {
     assert.deepEqual(JSON.parse(calls[2].body), { entry, target: '~/p/fhem', shared: true, onAccess });
   });
 
+  it('ApiError trägt das Feld einer Ablehnung (field), ohne Feld fehlt es', async () => {
+    const api = createApi(async () => ({ status: 400, json: async () => ({ error: 'x', code: 'INVALID', field: 'target' }) }));
+    await assert.rejects(() => api.setTarget({ kind: 'ssh', alias: 'a' }, '/etc', false), (err) => err.field === 'target');
+    await assert.rejects(
+      () => createApi(async () => ({ status: 409, json: async () => ({ error: 'x', code: 'BUSY' }) })).hosts(),
+      (err) => !('field' in err)
+    );
+  });
+
+  it('ApiError trägt den Optionsindex einer Host-Ablehnung (option), auch 0', async () => {
+    const api = createApi(async () => ({ status: 400, json: async () => ({ error: 'Ungültiger Port.', option: 0 }) }));
+    await assert.rejects(() => api.addHost({ alias: 'a', options: [] }), (err) => err.option === 0);
+    await assert.rejects(
+      () => createApi(async () => ({ status: 409, json: async () => ({ error: 'x', code: 'BUSY' }) })).hosts(),
+      (err) => !('option' in err)
+    );
+  });
+
   it('ApiError trägt die Unit einer FSTAB-Ablehnung', async () => {
     const api = createApi(async () => ({ status: 409, json: async () => ({ error: 'fstab', code: 'FSTAB', unit: 'home-p.automount' }) }));
     await assert.rejects(

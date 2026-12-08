@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
+  import FieldError from './parts/FieldError.svelte';
 
   // request = { kind: 'smb'|'ssh', mode: 'auth'|'store', host|alias, share?,
   //             user, domain, hasPassword, error, persistent? } oder null (geschlossen).
@@ -16,6 +17,8 @@
   let localError = $state('');
   let attempted = $state(false);
   let passwordInput = $state();
+  const uid = $props.id();
+  const errorId = `${uid}-error`;
 
   const isSsh = $derived(request?.kind === 'ssh');
   const isStore = $derived(request?.mode === 'store');
@@ -36,7 +39,8 @@
     }
   });
 
-  // Nach dem ersten Absenden zählt nur noch der Fehler des aktuellen Versuchs.
+  // Nach dem ersten Absenden zählt nur noch der Fehler des aktuellen Versuchs. Er betrifft immer die Anmeldung und
+  // steht deshalb unter dem Passwortfeld.
   const shownError = $derived(attempted ? localError : request?.error || '');
 
   // Bei SMB (beiden Modi): Benutzer ist Pflicht, sobald ein Passwort eingegeben ist.
@@ -127,8 +131,11 @@
         disabled={submitting}
         autocomplete="off"
         required={isStore}
+        aria-invalid={shownError ? 'true' : undefined}
+        aria-describedby={shownError ? errorId : undefined}
       />
     </label>
+    <FieldError id={errorId} message={shownError} />
 
     {#if !isStore}
       <label class="checkbox">
@@ -143,10 +150,6 @@
       {#if forceSave}
         <p class="hint">Für dauerhafte Mounts nötig</p>
       {/if}
-    {/if}
-
-    {#if shownError}
-      <p class="error" role="alert">{shownError}</p>
     {/if}
   {/if}
 
@@ -205,12 +208,7 @@
     color: var(--text);
   }
 
-  .error {
-    margin: 0;
-    color: var(--fehler);
-    background: var(--fehlerflaeche);
-    padding: 0.45rem 0.6rem;
-    border-radius: 4px;
-    font-size: 0.85rem;
+  [aria-invalid='true'] {
+    border-color: var(--fehler);
   }
 </style>

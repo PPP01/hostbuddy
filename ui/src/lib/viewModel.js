@@ -76,6 +76,17 @@ export function persistAction(target) {
   return target.canPersist ? ['persist', { persistent: !target.persistent, mounted: target.mounted }] : null;
 }
 
+// Felder des Dialogs »Ziel ändern«, unter denen ein Fehler stehen kann; andere Fehler stehen unten.
+const TARGET_DIALOG_FIELDS = new Set(['target', 'onAccess', 'idleMinutes']);
+
+// Fehler beim Speichern als { field, message }: Feld aus der Antwort des Servers, sonst null (unten im Dialog).
+export function fieldError(err, fields = TARGET_DIALOG_FIELDS, fallback = 'Ziel konnte nicht gespeichert werden.') {
+  return {
+    field: fields.has(err?.field) ? err.field : null,
+    message: err?.message || fallback
+  };
+}
+
 // Sperrgrund für »Bei Zugriff einhängen« im Ziel-Dialog (#15): fehlender Helfer vor gemerktem Passwort; sonst null.
 export function onAccessBlock({ available, hasPassword }) {
   if (!available) return 'Dafür fehlt der Helfer: sudo bin/install-automount';

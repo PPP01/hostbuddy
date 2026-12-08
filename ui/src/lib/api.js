@@ -1,10 +1,13 @@
 export class ApiError extends Error {
-  // unit: Name der fstab-Unit bei code FSTAB (#15).
-  constructor(message, code, unit) {
+  // unit: Name der fstab-Unit bei code FSTAB (#15); field: Eingabefeld, zu dem der Fehler gehört; option: Index der
+  // abgelehnten SSH-Option eines Hosts. Der Dialog zeigt den Fehler unter dem passenden Feld.
+  constructor(message, code, { unit, field, option } = {}) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     if (unit !== undefined) this.unit = unit;
+    if (field !== undefined) this.field = field;
+    if (option !== undefined) this.option = option;
   }
 }
 
@@ -37,7 +40,7 @@ export function createApi(fetchImpl = fetch) {
     const res = await fetchImpl(url, init);
     const data = await res.json().catch(() => ({}));
     if (res.status >= 400) {
-      throw new ApiError(data.error || `Fehler ${res.status}`, data.code, data.unit);
+      throw new ApiError(data.error || `Fehler ${res.status}`, data.code, { unit: data.unit, field: data.field, option: data.option });
     }
     return data;
   }

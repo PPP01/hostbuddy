@@ -3,7 +3,12 @@
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
   import GroupSelect from './GroupSelect.svelte';
+  import FieldError from './parts/FieldError.svelte';
   import { groupPayload } from './hostForm.js';
+  import { fieldError } from './viewModel.js';
+
+  // Felder, unter denen ein Fehler des Servers erscheinen kann; sonst steht er unten im Dialog.
+  const FIELDS = new Set(['host', 'user', 'domain', 'group']);
 
   // server = null: neuen Server anlegen; sonst den Server bearbeiten (inkl. Umbenennen, ohne Passwort).
   let { open = false, server = null, groups = [], api, onClose, onCreated, onSaved } = $props();
@@ -21,7 +26,18 @@
   let group = $state('');
   let newGroupName = $state('');
   let submitting = $state(false);
-  let error = $state('');
+  // Fehler als { field, message } (field null: unten im Dialog) oder null.
+  let error = $state(null);
+  const uid = $props.id();
+  const errorId = `${uid}-error`;
+
+  const errorAt = (field) => error?.field === field;
+  const invalid = (field) => (errorAt(field) ? 'true' : undefined);
+  const describedBy = (field) => (errorAt(field) ? errorId : undefined);
+  // Eine Änderung am Feld nimmt dessen Fehler weg; die Meldung gehört zur alten Eingabe.
+  function clearError(field) {
+    if (errorAt(field)) error = null;
+  }
 
   // Leer (bzw. mit Vorauswahl) beim Anlegen, sonst mit den Werten des Servers inklusive seiner Gruppe.
   function reset() {
@@ -32,7 +48,7 @@
     savePassword = true;
     group = server ? (server.group ?? '') : defaultGroup;
     newGroupName = '';
-    error = '';
+    error = null;
   }
 
   // Beim Öffnen das Formular neu füllen, damit es nichts vom letzten Mal zeigt.
@@ -51,7 +67,7 @@
   async function handleSubmit(e) {
     e.preventDefault();
     submitting = true;
-    error = '';
+    error = null;
     const name = host.trim();
     // Merken: `editing` hängt an der Prop und kann sich während der awaits ändern.
     const isEdit = editing;
@@ -73,7 +89,7 @@
         await api.addSmbServer({ host: name, user: user.trim(), domain: domain.trim(), ...groupPayload(group, newGroupName) });
       }
     } catch (err) {
-      error = err.message || (isEdit ? 'Server konnte nicht gespeichert werden.' : 'Server konnte nicht angelegt werden.');
+      error = fieldError(err, FIELDS, isEdit ? 'Server konnte nicht gespeichert werden.' : 'Server konnte nicht angelegt werden.');
       return;
     } finally {
       submitting = false;
@@ -90,18 +106,49 @@
 <Dialog {open} title={editing ? `${server.host} bearbeiten` : 'Neuer SMB-Server'} onClose={cancel} busy={submitting} onsubmit={handleSubmit}>
   <label>
     <span>Host / IP *</span>
-    <input type="text" bind:value={host} required disabled={submitting} placeholder="z. B. nas.local" />
+    <input
+      type="text"
+      bind:value={host}
+      required
+      disabled={submitting}
+      placeholder="z. B. nas.local"
+      aria-invalid={invalid('host')}
+      aria-describedby={describedBy('host')}
+      oninput={() => clearError('host')}
+    />
   </label>
+  {#if errorAt('host')}<FieldError id={errorId} message={error.message} />{/if}
 
   <label>
     <span>Benutzer{userRequired ? ' *' : ''}</span>
-    <input type="text" bind:value={user} required={userRequired} disabled={submitting} placeholder="optional" autocomplete="off" />
+    <input
+      type="text"
+      bind:value={user}
+      required={userRequired}
+      disabled={submitting}
+      placeholder="optional"
+      autocomplete="off"
+      aria-invalid={invalid('user')}
+      aria-describedby={describedBy('user')}
+      oninput={() => clearError('user')}
+    />
   </label>
+  {#if errorAt('user')}<FieldError id={errorId} message={error.message} />{/if}
 
   <label>
     <span>Domain</span>
-    <input type="text" bind:value={domain} disabled={submitting} placeholder="optional" autocomplete="off" />
+    <input
+      type="text"
+      bind:value={domain}
+      disabled={submitting}
+      placeholder="optional"
+      autocomplete="off"
+      aria-invalid={invalid('domain')}
+      aria-describedby={describedBy('domain')}
+      oninput={() => clearError('domain')}
+    />
   </label>
+  {#if errorAt('domain')}<FieldError id={errorId} message={error.message} />{/if}
 
   {#if !editing}
     <label>
@@ -110,7 +157,16 @@
     </label>
   {/if}
 
-  <GroupSelect {groups} bind:choice={group} bind:newName={newGroupName} disabled={submitting} />
+  <GroupSelect
+    {groups}
+    bind:choice={group}
+    bind:newName={newGroupName}
+    disabled={submitting}
+    invalid={errorAt('group')}
+    describedBy={describedBy('group')}
+    onedit={() => clearError('group')}
+  />
+  {#if errorAt('group')}<FieldError id={errorId} message={error.message} />{/if}
 
   {#if !editing}
     <label class="checkbox">
@@ -119,9 +175,7 @@
     </label>
   {/if}
 
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {/if}
+  {#if error && error.field === null}<FieldError id={errorId} message={error.message} />{/if}
 
   {#snippet footer()}
     <Button label="Abbrechen" disabled={submitting} onclick={cancel} />
@@ -158,12 +212,7 @@
     width: auto;
   }
 
-  .error {
-    margin: 0;
-    color: var(--fehler);
-    background: var(--fehlerflaeche);
-    padding: 0.45rem 0.6rem;
-    border-radius: 4px;
-    font-size: 0.85rem;
+  [aria-invalid='true'] {
+    border-color: var(--fehler);
   }
 </style>

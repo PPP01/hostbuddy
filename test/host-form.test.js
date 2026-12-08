@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { NEW_GROUP, SSH_OPTIONS, formFromHost, groupPayload, optionsFromForm } from '../ui/src/lib/hostForm.js';
+import { NEW_GROUP, SSH_OPTIONS, formFromHost, groupPayload, hostErrorField, optionSources, optionsFromForm } from '../ui/src/lib/hostForm.js';
 
 describe('groupPayload', () => {
   it('ohne Gruppe sendet group leer', () => {
@@ -47,6 +47,43 @@ describe('optionsFromForm', () => {
 
   it('ohne extra und ohne Schlüssel bleibt nur, was gesetzt ist', () => {
     assert.deepEqual(optionsFromForm({ hostName: '', user: 'u', port: '', identityFile: '' }), [{ key: 'User', value: 'u' }]);
+  });
+});
+
+describe('optionSources', () => {
+  const form = {
+    hostName: 'h', user: '', port: '22', identityFile: 'id_ed',
+    extra: [{ id: 7, key: '', value: 'leer' }, { id: 8, key: 'ProxyJump', value: 'j' }]
+  };
+
+  it('nennt je Option das Formularfeld, parallel zu optionsFromForm', () => {
+    const sources = optionSources(form);
+    assert.equal(sources.length, optionsFromForm(form).length);
+    // IdentitiesOnly ergänzt der Schlüssel: ein Fehler dort gehört zum Schlüsselfeld.
+    assert.deepEqual(sources, ['hostName', 'port', 'identityFile', 'identityFile', 'extra:8']);
+  });
+
+  it('ohne ergänztes IdentitiesOnly fehlt dessen Eintrag', () => {
+    assert.deepEqual(optionSources(form, { addIdentitiesOnly: false }), ['hostName', 'port', 'identityFile', 'extra:8']);
+  });
+});
+
+describe('hostErrorField', () => {
+  const sources = ['hostName', 'port', 'extra:8'];
+
+  it('Alias und Gruppe direkt, Optionsfehler über den Index', () => {
+    assert.equal(hostErrorField({ field: 'alias' }, sources), 'alias');
+    assert.equal(hostErrorField({ field: 'group' }, sources), 'group');
+    assert.equal(hostErrorField({ option: 0 }, sources), 'hostName');
+    assert.equal(hostErrorField({ option: 2 }, sources), 'extra:8');
+  });
+
+  it('unbekanntes Feld, fremder Index oder kein Hinweis: allgemein (null)', () => {
+    assert.equal(hostErrorField({ field: 'target' }, sources), null);
+    assert.equal(hostErrorField({ option: 9 }, sources), null);
+    assert.equal(hostErrorField({ option: '1' }, sources), null);
+    assert.equal(hostErrorField({}, sources), null);
+    assert.equal(hostErrorField(undefined, sources), null);
   });
 });
 

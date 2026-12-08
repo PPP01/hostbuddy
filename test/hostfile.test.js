@@ -99,13 +99,13 @@ describe('validateHostInput', () => {
 
   it('weist ungültige Eingaben und Aliase ab', () => {
     assert.deepEqual(ok(null), { ok: false, error: 'Ungültige Eingabe.' });
-    assert.deepEqual(ok({ alias: 'a b', options: [] }), { ok: false, error: 'Ungültiger Alias.' });
-    assert.deepEqual(ok({ alias: 5, options: [] }), { ok: false, error: 'Ungültiger Alias.' });
+    assert.deepEqual(ok({ alias: 'a b', options: [] }), { ok: false, error: 'Ungültiger Alias.', field: 'alias' });
+    assert.deepEqual(ok({ alias: 5, options: [] }), { ok: false, error: 'Ungültiger Alias.', field: 'alias' });
     assert.deepEqual(ok({ alias: 'neu', options: 'x' }), { ok: false, error: 'Ungültige Optionen.' });
   });
 
   it('prüft Eindeutigkeit des Alias ohne Beachtung der Schreibweise', () => {
-    assert.deepEqual(ok({ alias: 'ALT', options: [] }), { ok: false, error: 'Alias existiert bereits.' });
+    assert.deepEqual(ok({ alias: 'ALT', options: [] }), { ok: false, error: 'Alias existiert bereits.', field: 'alias' });
   });
 
   it('erlaubt Umbenennen auf den eigenen Alias in anderer Schreibweise', () => {
@@ -128,7 +128,7 @@ describe('validateHostInput', () => {
 
   it('verbietet Host, Match und Include in jeder Schreibweise', () => {
     for (const key of ['Host', 'match', 'Include', 'INCLUDE']) {
-      assert.deepEqual(ok({ alias: 'n', options: [{ key, value: 'x' }] }), { ok: false, error: `Option ${key} ist hier nicht erlaubt.` });
+      assert.deepEqual(ok({ alias: 'n', options: [{ key, value: 'x' }] }), { ok: false, error: `Option ${key} ist hier nicht erlaubt.`, option: 0 });
     }
   });
 
@@ -141,31 +141,31 @@ describe('validateHostInput', () => {
   });
 
   it('prüft HostName, User und IdentityFile streng', () => {
-    assert.deepEqual(ok({ alias: 'n', options: opts(['HostName', 'a b']) }), { ok: false, error: 'Ungültiger HostName.' });
-    assert.deepEqual(ok({ alias: 'n', options: opts(['User', '-x']) }), { ok: false, error: 'Ungültiger Benutzername.' });
-    assert.deepEqual(ok({ alias: 'n', options: opts(['IdentityFile', 'a"b']) }), { ok: false, error: 'Ungültiger Schlüsselname.' });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['HostName', 'a b']) }), { ok: false, error: 'Ungültiger HostName.', option: 0 });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['User', '-x']) }), { ok: false, error: 'Ungültiger Benutzername.', option: 0 });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['IdentityFile', 'a"b']) }), { ok: false, error: 'Ungültiger Schlüsselname.', option: 0 });
     assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', '~/.ssh/id_ed25519']) }).ok, true);
   });
 
   it('prüft Port als Ganzzahl 1 bis 65535', () => {
     for (const value of ['0', '65536', '2.5', 'abc', '-1', '1e3']) {
-      assert.deepEqual(ok({ alias: 'n', options: opts(['Port', value]) }), { ok: false, error: 'Ungültiger Port.' }, value);
+      assert.deepEqual(ok({ alias: 'n', options: opts(['Port', value]) }), { ok: false, error: 'Ungültiger Port.', option: 0 }, value);
     }
     assert.equal(ok({ alias: 'n', options: opts(['port', '22']) }).ok, true);
     assert.equal(ok({ alias: 'n', options: [{ key: 'Port', value: 2222 }] }).ok, true);
   });
 
   it('erlaubt HostName, User und Port höchstens einmal', () => {
-    assert.deepEqual(ok({ alias: 'n', options: opts(['HostName', 'a'], ['hostname', 'b']) }), { ok: false, error: 'Option HostName doppelt.' });
-    assert.deepEqual(ok({ alias: 'n', options: opts(['User', 'a'], ['User', 'b']) }), { ok: false, error: 'Option User doppelt.' });
-    assert.deepEqual(ok({ alias: 'n', options: opts(['Port', '1'], ['Port', '2']) }), { ok: false, error: 'Option Port doppelt.' });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['HostName', 'a'], ['hostname', 'b']) }), { ok: false, error: 'Option HostName doppelt.', option: 1 });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['User', 'a'], ['User', 'b']) }), { ok: false, error: 'Option User doppelt.', option: 1 });
+    assert.deepEqual(ok({ alias: 'n', options: opts(['Port', '1'], ['Port', '2']) }), { ok: false, error: 'Option Port doppelt.', option: 1 });
     assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', 'a'], ['IdentityFile', 'b']) }).ok, true);
   });
 
   // Übernommen aus den Tests der früheren Prüfung für neue Hosts (R5)
   it('weist eingeschleuste Zeilen und Optionen im Alias und in Grundwerten ab', () => {
     for (const alias of ['-x', 'a\nHost evil', 'a b']) {
-      assert.deepEqual(ok({ alias, options: [] }), { ok: false, error: 'Ungültiger Alias.' }, JSON.stringify(alias));
+      assert.deepEqual(ok({ alias, options: [] }), { ok: false, error: 'Ungültiger Alias.', field: 'alias' }, JSON.stringify(alias));
     }
     for (const value of ['1.2.3.4 5', '1.2\n3', '-x', 'a"b']) {
       assert.equal(ok({ alias: 'n', options: opts(['HostName', value]) }).ok, false, JSON.stringify(value));
@@ -175,7 +175,7 @@ describe('validateHostInput', () => {
     }
     assert.equal(ok({ alias: 'n', options: opts(['IdentityFile', 'k\nx']) }).ok, false);
     for (const value of [0, 70000]) {
-      assert.deepEqual(ok({ alias: 'n', options: [{ key: 'Port', value }] }), { ok: false, error: 'Ungültiger Port.' });
+      assert.deepEqual(ok({ alias: 'n', options: [{ key: 'Port', value }] }), { ok: false, error: 'Ungültiger Port.', option: 0 });
     }
   });
 

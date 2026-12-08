@@ -71,7 +71,8 @@ import {
   canSetTarget,
   targetInfo,
   onAccessBlock,
-  mountResultText
+  mountResultText,
+  fieldError
 } from '../ui/src/lib/viewModel.js';
 import { KIND, kindOf, mountTarget } from '../ui/src/lib/mountTarget.js';
 import { buildSmbView } from '../server/smb.js';
@@ -1173,6 +1174,21 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
     assert.equal(onAccessBlock({ available: false, hasPassword: true }), 'Dafür fehlt der Helfer: sudo bin/install-automount');
     assert.equal(onAccessBlock({ available: true, hasPassword: true }), 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.');
     assert.equal(onAccessBlock({ available: true, hasPassword: false }), null);
+  });
+
+  it('fieldError: Feld des Servers, sonst allgemein; Ersatztext ohne Meldung', () => {
+    assert.deepEqual(fieldError({ message: 'Ziel ist belegt', field: 'target' }), { field: 'target', message: 'Ziel ist belegt' });
+    assert.deepEqual(fieldError({ message: 'Erst aushängen.' }), { field: null, message: 'Erst aushängen.' });
+    assert.deepEqual(fieldError({ field: 'unbekannt' }), { field: null, message: 'Ziel konnte nicht gespeichert werden.' });
+  });
+
+  it('fieldError mit eigener Feldliste und eigenem Ersatztext (andere Dialoge)', () => {
+    const fields = new Set(['host', 'user']);
+    assert.deepEqual(fieldError({ message: 'x', field: 'host' }, fields, 'y'), { field: 'host', message: 'x' });
+    assert.deepEqual(fieldError({ field: 'target' }, fields, 'Server konnte nicht angelegt werden.'), {
+      field: null,
+      message: 'Server konnte nicht angelegt werden.'
+    });
   });
 
   it('Bei Zugriff sperrt Login im Menü', () => {

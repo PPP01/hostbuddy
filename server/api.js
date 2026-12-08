@@ -134,8 +134,14 @@ const STATUS_BY_CODE = {
 };
 
 // Fehler mit Code (Mount-Backends, Schlüsselbund, Adapter) als JSON; unbekannte Codes sind 502.
-function sendCodedError(res, err) {
-  sendJson(res, STATUS_BY_CODE[err.code] ?? 502, { error: err.message, code: err.code });
+// field: Eingabefeld, zu dem der Fehler gehört (der Dialog zeigt ihn dort), sonst keins.
+const withField = (body, field) => (field ? { ...body, field } : body);
+// Abgelehnte Prüfung ({ ok: false, error, field?, option? }) als Antwort: Feld bzw. Optionsindex zeigt der Dialog
+// am Eingabefeld (#15).
+const rejection = ({ ok: _ok, ...problem }) => problem;
+
+function sendCodedError(res, err, field = err.field) {
+  sendJson(res, STATUS_BY_CODE[err.code] ?? 502, withField({ error: err.message, code: err.code }, field));
 }
 
 function mapBrowseErrorStatus(code) {
@@ -182,27 +188,28 @@ function mapStateErrorStatus(code) {
 // Nur bekannte Zustandsfehler sind 4xx; alles andere (auch Dateisystemfehler mit code) ist 500.
 function sendStateError(res, err) {
   const status = STATE_ERROR_CODES.has(err.code) ? mapStateErrorStatus(err.code) : 500;
-  sendJson(res, status, { error: err.message, code: err.code });
+  sendJson(res, status, withField({ error: err.message, code: err.code }, err.field));
 }
 
 // Gruppenwahl beim Anlegen und Bearbeiten: `newGroup` hat Vorrang und wird vom Aufrufer bei Bedarf angelegt
 // (leer → Fehler statt still »ohne Gruppe«), `group` muss '' oder eine bestehende Gruppe sein.
 function parseGroupChoice(body, state) {
+  const fail = (error) => ({ ok: false, error, field: 'group' });
   if (body.newGroup !== undefined && typeof body.newGroup !== 'string') {
-    return { ok: false, error: 'Name der neuen Gruppe muss Text sein.' };
+    return fail('Name der neuen Gruppe muss Text sein.');
   }
   if (typeof body.newGroup === 'string') {
-    if (body.newGroup.trim() === '') return { ok: false, error: 'Name der neuen Gruppe fehlt.' };
+    if (body.newGroup.trim() === '') return fail('Name der neuen Gruppe fehlt.');
     try {
       ensureGroup(state, body.newGroup);
     } catch (err) {
-      return { ok: false, error: err.message };
+      return fail(err.message);
     }
     return { ok: true, group: body.newGroup };
   }
   const group = body.group ?? '';
   if (typeof group !== 'string' || (group !== '' && !state.groups.includes(group))) {
-    return { ok: false, error: 'Unbekannte Gruppe.' };
+    return fail('Unbekannte Gruppe.');
   }
   return { ok: true, group };
 }
@@ -400,7 +407,7 @@ export function createApp(deps) {
     if (hasTarget) {
       const checked = validateTarget(body.target, { home, base: mountBasePath(stateStore.load(), home) });
       if (!checked.ok) {
-        sendJson(res, 400, { error: checked.message, code: 'INVALID' });
+        sendJson(res, 400, { error: checked.message, code: 'INVALID', field: 'target' });
         return null;
       }
       stored = checked.stored;
@@ -410,23 +417,23 @@ export function createApp(deps) {
   }
 
   // Vorab-Prüfungen für »Bei Zugriff einhängen« in fester Reihenfolge (Verbindung zuletzt, als einzige asynchron):
-  // { status, body } der Ablehnung oder null.
+  // { status, body } der Ablehnung oder null. Ein fstab-Automount gehört zum Ziel, alles andere zum Haken.
   async function onAccessRefusal(resolved, before, newPath) {
     if (!remotePathAllowed(resolved.path ?? '/')) {
-      return { status: 400, body: { error: 'Dieser Ordner lässt sich nicht bei Zugriff einhängen: Der Pfad enthält Zeichen, die systemd-mount nicht verträgt.', code: 'INVALID' } };
+      return { status: 400, body: { error: 'Dieser Ordner lässt sich nicht bei Zugriff einhängen: Der Pfad enthält Zeichen, die systemd-mount nicht verträgt.', code: 'INVALID', field: 'onAccess' } };
     }
-    if (!onAccess.available()) return { status: 409, body: { error: HELPER_MISSING, code: 'UNAVAILABLE' } };
+    if (!onAccess.available()) return { status: 409, body: { error: HELPER_MISSING, code: 'UNAVAILABLE', field: 'onAccess' } };
     if (hasPasswordFlag(before, passwordKey(KIND.SSH, resolved.alias))) {
-      return { status: 409, body: { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD' } };
+      return { status: 409, body: { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD', field: 'onAccess' } };
     }
     const fstab = onAccess.fstabAt(realParentPath(newPath));
     if (fstab) {
-      return { status: 409, body: { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: fstab.unit } };
+      return { status: 409, body: { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: fstab.unit, field: 'target' } };
     }
     try {
       await onAccess.checkConnection(resolved.alias);
     } catch (err) {
-      return { status: 409, body: { error: err.message, code: 'MOUNT_FAILED' } };
+      return { status: 409, body: { error: err.message, code: 'MOUNT_FAILED', field: 'onAccess' } };
     }
     return null;
   }
@@ -446,7 +453,7 @@ export function createApp(deps) {
         await onAccess.arm({ name, alias: resolved.alias, remotePath: resolved.path ?? '/', ...wanted });
       }
     } catch (err) {
-      sendCodedError(res, err);
+      sendCodedError(res, err, 'onAccess');
       return null;
     }
     try {
@@ -454,7 +461,7 @@ export function createApp(deps) {
     } catch (err) {
       // Neu eingeschaltet: wieder abbauen. Sonst bleiben der bisherige Link und der scharfe Automount.
       if (!had) await onAccess.disarm(name).catch(() => {});
-      sendJson(res, 400, { error: err.message, code: 'INVALID' });
+      sendJson(res, 400, { error: err.message, code: 'INVALID', field: 'target' });
       return null;
     }
     const linkNote = had && oldPath !== null && oldPath !== newPath ? dropLink(oldPath, name) : undefined;
@@ -468,7 +475,7 @@ export function createApp(deps) {
       try {
         await onAccess.disarm(name);
       } catch (err) {
-        sendCodedError(res, err);
+        sendCodedError(res, err, 'onAccess');
         return null;
       }
     }
@@ -1036,13 +1043,13 @@ export function createApp(deps) {
 
       const aliases = data.hosts.map((h) => h.alias);
       if (typeof body.alias === 'string' && aliases.some((a) => a.toLowerCase() === body.alias.toLowerCase())) {
-        sendJson(res, 409, { error: 'Alias existiert bereits.', code: 'CONFIG_DUPLICATE' });
+        sendJson(res, 409, { error: 'Alias existiert bereits.', code: 'CONFIG_DUPLICATE', field: 'alias' });
         return;
       }
 
       const validated = validateHostInput(body, { existingAliases: aliases });
       if (!validated.ok) {
-        sendJson(res, 400, { error: validated.error });
+        sendJson(res, 400, rejection(validated));
         return;
       }
       if (rejectBadRemote(res, body) || rejectBadFlag(res, body, 'configOnly')) return;
@@ -1050,7 +1057,7 @@ export function createApp(deps) {
       // Vorabprüfung gegen einen Schnappschuss: ohne gültige Gruppe entsteht kein Host.
       const choice = parseGroupChoice(body, stateStore.load());
       if (!choice.ok) {
-        sendJson(res, 400, { error: choice.error });
+        sendJson(res, 400, rejection(choice));
         return;
       }
       const group = choice.group;
@@ -1091,7 +1098,7 @@ export function createApp(deps) {
       if (!keepGroup) {
         const choice = parseGroupChoice(body, stateStore.load());
         if (!choice.ok) {
-          sendJson(res, 400, { error: choice.error });
+          sendJson(res, 400, rejection(choice));
           return;
         }
         group = choice.group;
@@ -1102,7 +1109,7 @@ export function createApp(deps) {
         { existingAliases: data.hosts.map((h) => h.alias), previousAlias: host.alias }
       );
       if (!validated.ok) {
-        sendJson(res, 400, { error: validated.error });
+        sendJson(res, 400, rejection(validated));
         return;
       }
       if (rejectBadRemote(res, body) || rejectBadFlag(res, body, 'configOnly')) return;
@@ -1297,7 +1304,7 @@ export function createApp(deps) {
     ['POST /api/smb/servers', async (_req, res, body) => {
       await mutateStateLocal(res, (s) => {
         const choice = parseGroupChoice(body, s);
-        if (!choice.ok) throw makeCodedError('INVALID', choice.error);
+        if (!choice.ok) throw Object.assign(makeCodedError('INVALID', choice.error), { field: choice.field });
         return addSmbServer(s, { host: body.host, user: body.user, domain: body.domain, group: choice.group });
       });
     }],
@@ -1317,7 +1324,7 @@ export function createApp(deps) {
         let next = editSmbServer(s, server.host, { host: newHost, user: body.user, domain: body.domain });
         if (!keepGroup) {
           const choice = parseGroupChoice(body, s);
-          if (!choice.ok) throw makeCodedError('INVALID', choice.error);
+          if (!choice.ok) throw Object.assign(makeCodedError('INVALID', choice.error), { field: choice.field });
           next = applyGroupChoice(next, smbKey(newHost), choice.group);
         }
         return next;

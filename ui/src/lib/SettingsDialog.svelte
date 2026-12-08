@@ -3,6 +3,7 @@
   import Dialog from './parts/Dialog.svelte';
   import Button from './parts/Button.svelte';
   import Switch from './parts/Switch.svelte';
+  import FieldError from './parts/FieldError.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import { DEFAULT_SETTINGS, CODE_MODES, RECENT_LIMITS, mountResultText } from './viewModel.js';
 
@@ -14,6 +15,9 @@
   let baseError = $state('');
   let results = $state([]);
   let baseInput = $state();
+  const uid = $props.id();
+  const baseErrorId = `${uid}-base-error`;
+  const errorId = `${uid}-error`;
 
   // Beim Öffnen das gespeicherte Basisverzeichnis vorbelegen und alte Ergebnisse vergessen. Nur `open` zählt: das
   // Neuladen nach einem Umzug ändert mountBase und darf die gerade gezeigten Ergebnisse nicht wieder leeren.
@@ -95,7 +99,9 @@
 
   let shown = $state({ ...DEFAULT_SETTINGS });
   let busy = $state(false);
-  let error = $state('');
+  // Speicherfehler als { key, message }: steht im Abschnitt der Einstellung, die nicht gespeichert wurde.
+  let error = $state(null);
+  const errorFor = (key) => (error?.key === key ? error.message : '');
 
   // Ein Neuladen der Liste überschreibt die Anzeige erst nach der laufenden Anfrage.
   $effect(() => {
@@ -105,19 +111,19 @@
 
   // Beim Öffnen keinen alten Fehlertext zeigen.
   $effect(() => {
-    if (open) error = '';
+    if (open) error = null;
   });
 
   async function change(key, value) {
     if (busy || shown[key] === value) return;
     busy = true;
-    error = '';
+    error = null;
     shown[key] = value;
     try {
       await api.setSettings({ [key]: value });
       await onChanged();
     } catch (err) {
-      error = err.message || 'Einstellung konnte nicht gespeichert werden.';
+      error = { key, message: err.message || 'Einstellung konnte nicht gespeichert werden.' };
     } finally {
       busy = false;
     }
@@ -162,51 +168,78 @@
         {g.label}
         {#if g.hint}<div class="hint">{g.hint}</div>{/if}
       </div>
-      {#if g.kind === 'seg'}
-        <div>
-          <div class="seg" class:busy role="radiogroup" aria-label={g.label} aria-busy={busy} >
+      <div class="ctl">
+        {#if g.kind === 'seg'}
+          <div>
+            <div
+              class="seg"
+              class:busy
+              role="radiogroup"
+              aria-label={g.label}
+              aria-busy={busy}
+              aria-invalid={errorFor(g.key) ? 'true' : undefined}
+              aria-describedby={errorFor(g.key) ? errorId : undefined}
+            >
+              {#each g.options as o (o.value)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={shown[g.key] === o.value}
+                  tabindex={shown[g.key] === o.value ? 0 : -1}
+                  class:on={shown[g.key] === o.value}
+                  onkeydown={(e) => onSegKey(e, g)}
+                  onclick={() => change(g.key, o.value)}>{o.label}</button
+                >
+              {/each}
+            </div>
+          </div>
+        {:else}
+          <div
+            class="radios"
+            class:busy
+            role="radiogroup"
+            aria-label={g.label}
+            aria-busy={busy}
+            aria-invalid={errorFor(g.key) ? 'true' : undefined}
+            aria-describedby={errorFor(g.key) ? errorId : undefined}
+          >
             {#each g.options as o (o.value)}
-              <button
-                type="button"
-                role="radio"
-                aria-checked={shown[g.key] === o.value}
-                tabindex={shown[g.key] === o.value ? 0 : -1}
-                class:on={shown[g.key] === o.value}
-                onkeydown={(e) => onSegKey(e, g)}
-                onclick={() => change(g.key, o.value)}>{o.label}</button
-              >
+              <label>
+                <input
+                  type="radio"
+                  name={g.key}
+                  value={o.value}
+                  checked={shown[g.key] === o.value}
+                  onclick={(e) => busy && e.preventDefault()}
+                  onchange={(e) => {
+                    if (busy) e.currentTarget.checked = shown[g.key] === o.value;
+                    else change(g.key, o.value);
+                  }}
+                />
+                {o.label}
+              </label>
             {/each}
           </div>
-        </div>
-      {:else}
-        <div class="radios" class:busy role="radiogroup" aria-label={g.label} aria-busy={busy}>
-          {#each g.options as o (o.value)}
-            <label>
-              <input
-                type="radio"
-                name={g.key}
-                value={o.value}
-                checked={shown[g.key] === o.value}
-                onclick={(e) => busy && e.preventDefault()}
-                onchange={(e) => {
-                  if (busy) e.currentTarget.checked = shown[g.key] === o.value;
-                  else change(g.key, o.value);
-                }}
-              />
-              {o.label}
-            </label>
-          {/each}
-        </div>
-      {/if}
+        {/if}
+        <FieldError id={errorId} message={errorFor(g.key)} />
+      </div>
     </div>
   {/each}
 
   <div class="sec">
     <div class="lbl">Tray-Menü</div>
-    <div class="tray" class:busy role="group" aria-label="Tray-Menü" aria-busy={busy}>
+    <div
+      class="tray"
+      class:busy
+      role="group"
+      aria-label="Tray-Menü"
+      aria-busy={busy}
+      aria-describedby={errorFor('tray') ? errorId : undefined}
+    >
       {#each TRAY_SWITCHES as t (t.id)}
         <Switch checked={trayVisible(t.id)} label={t.label} disabled={busy} onToggle={() => toggleTray(t.id)} />
       {/each}
+      <FieldError id={errorId} message={errorFor('tray')} />
       <p class="note">»Alle Server« ist immer da. Gilt beim nächsten Öffnen des Menüs.</p>
     </div>
   </div>
@@ -227,13 +260,14 @@
           autocomplete="off"
           readonly={moving}
           aria-busy={moving}
+          aria-invalid={baseError ? 'true' : undefined}
+          aria-describedby={baseError ? baseErrorId : undefined}
+          oninput={() => (baseError = '')}
         />
         <Button type="submit" label="Umziehen …" disabled={moving} />
       </form>
+      <FieldError id={baseErrorId} message={baseError} />
       <p class="note">Eingehängtes wird beim Umziehen aus- und am neuen Ort wieder eingehängt. Du bestätigst vorher.</p>
-      {#if baseError}
-        <p class="error" role="alert">{baseError}</p>
-      {/if}
       <!-- Dauerhaft im DOM, damit Screenreader »Ziehe um …« und das Ergebnis zuverlässig ansagen. -->
       <div class="live" aria-live="polite">
         {#if moving}
@@ -255,10 +289,6 @@
       {/if}
     </div>
   </div>
-
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {/if}
 
   {#snippet footer()}
     <span class="foot-note">Änderungen gelten sofort.</span>
@@ -399,6 +429,10 @@
     font-size: 13px;
   }
 
+  .field input[aria-invalid='true'] {
+    border-color: var(--fehler);
+  }
+
   .field input:focus-visible {
     outline: 2px solid var(--akzent);
     outline-offset: 1px;
@@ -433,12 +467,10 @@
     color: var(--fehler);
   }
 
-  .error {
-    margin: 0;
-    padding: 0.45rem 0.6rem;
-    border-radius: 4px;
-    background: var(--fehlerflaeche);
-    color: var(--fehler);
-    font-size: 0.85rem;
+  .ctl {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
   }
 </style>

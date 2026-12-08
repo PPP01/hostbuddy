@@ -385,14 +385,20 @@ describe('HTTP-Schnittstelle', () => {
       const hn = (value) => [{ key: 'HostName', value }];
       const dup = await post('/api/hosts', { alias: 'Docker1', options: hn('10.0.0.2') });
       assert.equal(dup.status, 409);
-      assert.equal((await dup.json()).code, 'CONFIG_DUPLICATE');
+      assert.deepEqual(await dup.json(), { error: 'Alias existiert bereits.', code: 'CONFIG_DUPLICATE', field: 'alias' });
       assert.equal(h.hostFileCalls.length, 0);
 
       // Ungültiger Alias oder ungültige Optionen -> 400 mit der Meldung aus validateHostInput
-      assert.equal((await post('/api/hosts', { alias: '-bad', options: hn('10.0.0.2') })).status, 400);
-      const badOption = await post('/api/hosts', { alias: 'ok1', options: [{ key: 'Include', value: 'x' }] });
+      // field/option: der Dialog zeigt den Fehler am Feld (Alias) bzw. an der Option mit diesem Index.
+      const badAlias = await post('/api/hosts', { alias: '-bad', options: hn('10.0.0.2') });
+      assert.equal(badAlias.status, 400);
+      assert.deepEqual(await badAlias.json(), { error: 'Ungültiger Alias.', field: 'alias' });
+      const badOption = await post('/api/hosts', { alias: 'ok1', options: [...hn('10.0.0.2'), { key: 'Include', value: 'x' }] });
       assert.equal(badOption.status, 400);
-      assert.equal((await badOption.json()).error, 'Option Include ist hier nicht erlaubt.');
+      assert.deepEqual(await badOption.json(), { error: 'Option Include ist hier nicht erlaubt.', option: 1 });
+      const badGroup = await post('/api/hosts', { alias: 'ok1', options: hn('10.0.0.2'), newGroup: ' ' });
+      assert.equal(badGroup.status, 400);
+      assert.deepEqual(await badGroup.json(), { error: 'Name der neuen Gruppe fehlt.', field: 'group' });
       assert.equal((await post('/api/hosts', { alias: 'ok1', hostName: '10.0.0.2' })).status, 400);
       assert.equal(h.hostFileCalls.length, 0);
 
@@ -1255,8 +1261,13 @@ describe('SMB-Routen', () => {
       assert.equal((await (await get('/api/smb')).json()).servers[0].host, 'nas');
       const dup = await post('/api/smb/servers', { host: 'NAS' });
       assert.equal(dup.status, 400);
-      assert.equal((await dup.json()).code, 'DUPLICATE');
-      assert.equal((await post('/api/smb/servers', { host: 'bad host' })).status, 400);
+      assert.deepEqual(await dup.json(), { error: 'SMB-Server "NAS" existiert bereits.', code: 'DUPLICATE', field: 'host' });
+      // field: erstes ungültiges Feld (Host vor Benutzer vor Domain), der Text bleibt gemeinsam.
+      const bad = await post('/api/smb/servers', { host: 'bad host' });
+      assert.equal(bad.status, 400);
+      assert.deepEqual(await bad.json(), { error: 'Ungültige SMB-Serverdaten.', code: 'INVALID', field: 'host' });
+      assert.equal((await (await post('/api/smb/servers', { host: 'ok', user: 'a\nb' })).json()).field, 'user');
+      assert.equal((await (await post('/api/smb/servers', { host: 'ok', domain: 'a\nb' })).json()).field, 'domain');
       assert.equal((await post('/api/smb/servers', { host: 'x' }, {})).status, 403);
     });
   });
@@ -1268,7 +1279,9 @@ describe('SMB-Routen', () => {
       assert.ok(h.getState().groups.includes('Speicher'));
       assert.equal((await post('/api/smb/servers', { host: 'nas3' })).status, 200);
       assert.equal(h.getState().hostGroup['smb:nas3'], 'Samba');
-      assert.equal((await post('/api/smb/servers', { host: 'nas4', group: 'Fehlt' })).status, 400);
+      const unknown = await post('/api/smb/servers', { host: 'nas4', group: 'Fehlt' });
+      assert.equal(unknown.status, 400);
+      assert.deepEqual(await unknown.json(), { error: 'Unbekannte Gruppe.', code: 'INVALID', field: 'group' });
       assert.equal(h.getState().hostGroup['smb:nas4'], undefined);
     });
   });
@@ -1351,10 +1364,16 @@ describe('SMB-Routen', () => {
       assert.equal((await post('/api/smb/servers/update', { host: 'fehlt', newHost: 'x', user: '', domain: '' })).status, 404);
       const dup = await post('/api/smb/servers/update', { host: 'nas', newHost: 'ZWEI', user: '', domain: '' });
       assert.equal(dup.status, 400);
-      assert.equal((await dup.json()).code, 'DUPLICATE');
-      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'bad host', user: '', domain: '' })).status, 400);
-      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas', user: '', domain: '', newGroup: '   ' })).status, 400);
-      assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas', user: '', domain: '', group: 'Fehlt' })).status, 400);
+      assert.equal((await dup.json()).field, 'host');
+      const field = async (body) => {
+        const r = await post('/api/smb/servers/update', { host: 'nas', newHost: 'nas', user: '', domain: '', ...body });
+        assert.equal(r.status, 400, JSON.stringify(body));
+        return (await r.json()).field;
+      };
+      assert.equal(await field({ newHost: 'bad host' }), 'host');
+      assert.equal(await field({ user: 'a b;' }), 'user');
+      assert.equal(await field({ newGroup: '   ' }), 'group');
+      assert.equal(await field({ group: 'Fehlt' }), 'group');
       assert.equal((await post('/api/smb/servers/update', { host: 'nas', newHost: 'x', user: '', domain: '' }, {})).status, 403);
       assert.equal(h.getState().smb[0].host, 'nas');
       assert.equal(h.smbCalls.filter((c) => c.fn === 'forget').length, 0);
@@ -3011,7 +3030,8 @@ describe('Eigene Mount-Ziele (#9)', () => {
     try {
       let res = await post('/api/targets', { entry: folder, target: '/etc/x', shared: false });
       assert.equal(res.status, 400);
-      assert.equal((await res.json()).error, 'Das Ziel muss im Home-Verzeichnis liegen.');
+      // field: der Dialog zeigt den Fehler unter dem Feld, zu dem er gehört.
+      assert.deepEqual(await res.json(), { error: 'Das Ziel muss im Home-Verzeichnis liegen.', code: 'INVALID', field: 'target' });
 
       res = await post('/api/targets', { entry: folder, target: '~/mnt/x', shared: false });
       assert.equal(res.status, 400);
@@ -3019,7 +3039,7 @@ describe('Eigene Mount-Ziele (#9)', () => {
       await post('/api/targets', { entry: folder, target: '~/p', shared: false });
       res = await post('/api/targets', { entry: { kind: 'ssh', alias: 'docker1' }, target: '~/p/', shared: false });
       assert.equal(res.status, 400);
-      assert.deepEqual(await res.json(), { error: 'Ziel ist schon vergeben an docker1: /opt/app.', code: 'CONFLICT' });
+      assert.deepEqual(await res.json(), { error: 'Ziel ist schon vergeben an docker1: /opt/app.', code: 'CONFLICT', field: 'target' });
 
       res = await post('/api/targets', { entry: { kind: 'smb', host: 'nas.local', share: 'F' }, target: '~/f', shared: true });
       assert.equal(res.status, 400);
@@ -3043,7 +3063,7 @@ describe('Eigene Mount-Ziele (#9)', () => {
       for (const target of ['~/p/ha/sub', '~/p', '~/p/ha/a/b']) {
         const res = await post('/api/targets', { entry: other, target, shared: false });
         assert.equal(res.status, 400, target);
-        assert.deepEqual(await res.json(), { error: 'Ziel überschneidet sich mit dem Ziel von docker1: /opt/app.', code: 'INVALID' });
+        assert.deepEqual(await res.json(), { error: 'Ziel überschneidet sich mit dem Ziel von docker1: /opt/app.', code: 'INVALID', field: 'target' });
       }
       assert.equal((await post('/api/targets', { entry: other, target: '~/p/hb', shared: false })).status, 200);
       assert.equal((await post('/api/targets', { entry: other, target: '~/p/hax', shared: false })).status, 200);
@@ -3454,7 +3474,7 @@ describe('Hosts bearbeiten und löschen', () => {
       const calls = h.hostFileCalls.length;
       const res = await post('/api/hosts/update', { alias: 'docker1', options: hn('10.0.0.1'), newGroup: null });
       assert.equal(res.status, 400);
-      assert.equal((await res.json()).error, 'Name der neuen Gruppe muss Text sein.');
+      assert.deepEqual(await res.json(), { error: 'Name der neuen Gruppe muss Text sein.', field: 'group' });
       assert.equal(h.hostFileCalls.length, calls);
     } finally {
       await h.stop();
@@ -3608,7 +3628,7 @@ describe('Hosts bearbeiten und löschen', () => {
 
       res = await post('/api/hosts/update', { alias: 'docker2', newAlias: 'DOCKER1', options: [] });
       assert.equal(res.status, 400);
-      assert.equal((await res.json()).error, 'Alias existiert bereits.');
+      assert.deepEqual(await res.json(), { error: 'Alias existiert bereits.', field: 'alias' });
 
       assert.deepEqual(h.hostFileCalls, []);
     } finally {
@@ -4250,14 +4270,14 @@ describe('Einhängen bei Zugriff (#15)', () => {
 
     for (const [title, overrides, expected] of [
       ['fehlender Helfer → 409 UNAVAILABLE', { onAccess: { available: () => false } },
-        { error: 'Dafür fehlt der Helfer: sudo bin/install-automount', code: 'UNAVAILABLE' }],
+        { error: 'Dafür fehlt der Helfer: sudo bin/install-automount', code: 'UNAVAILABLE', field: 'onAccess' }],
       ['gemerktes Passwort → 409 PASSWORD', { initialState: baseState({ passwords: ['docker1'] }) },
-        { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD' }],
+        { error: 'Nicht mit gemerktem Passwort: Beim Zugriff kann niemand nachfragen.', code: 'PASSWORD', field: 'onAccess' }],
       ['fstab-Automount → 409 FSTAB mit Unit', { onAccess: { fstabAt: () => ({ unit: 'home-u-p-app.automount' }) } },
-        { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: 'home-u-p-app.automount' }],
+        { error: 'Automount aus /etc/fstab – dort entfernen, um ihn hier zu verwalten.', code: 'FSTAB', unit: 'home-u-p-app.automount', field: 'target' }],
       ['Verbindungsfehler → 409 MOUNT_FAILED mit dessen Text',
         { onAccess: { checkConnection: async () => { throw coded('MOUNT_FAILED', 'Permission denied (publickey).'); } } },
-        { error: 'Permission denied (publickey).', code: 'MOUNT_FAILED' }]
+        { error: 'Permission denied (publickey).', code: 'MOUNT_FAILED', field: 'onAccess' }]
     ]) {
       it(`lehnt ab: ${title}, ohne arm und ohne Speichern`, async () => {
         const { h, post } = await setup(overrides);
@@ -4284,7 +4304,7 @@ describe('Einhängen bei Zugriff (#15)', () => {
         assert.equal((await res.json()).code, 'MOUNTED');
         res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: true, onAccess: ON });
         assert.equal(res.status, 400);
-        assert.deepEqual(await res.json(), { error: 'Ziel ist schon vergeben an docker1.', code: 'CONFLICT' });
+        assert.deepEqual(await res.json(), { error: 'Ziel ist schon vergeben an docker1.', code: 'CONFLICT', field: 'target' });
         assert.deepEqual(h.onAccessCalls, []);
         assert.deepEqual(h.getState().targets, [{ ...whole, target: '~/p/app' }]);
       } finally {
@@ -4340,7 +4360,7 @@ describe('Einhängen bei Zugriff (#15)', () => {
       try {
         const res = await post('/api/targets', { entry: folder, target: '~/p/app', shared: true, onAccess: ON });
         assert.equal(res.status, 400);
-        assert.deepEqual(await res.json(), { error: `Ziel ist belegt: ${at('p/app')}`, code: 'INVALID' });
+        assert.deepEqual(await res.json(), { error: `Ziel ist belegt: ${at('p/app')}`, code: 'INVALID', field: 'target' });
         assert.deepEqual(sideEffects(h).map(([fn]) => fn), ['arm', 'syncLink', 'disarm']);
         assert.deepEqual(sideEffects(h).at(-1), ['disarm', NAME]);
         assert.equal(h.getState().targets, undefined);
@@ -4370,7 +4390,7 @@ describe('Einhängen bei Zugriff (#15)', () => {
       try {
         const res = await post('/api/targets', { entry: folder, target: '~/p/b', shared: true, onAccess: ON });
         assert.equal(res.status, 400);
-        assert.deepEqual(await res.json(), { error: `Ziel ist belegt: ${at('p/b')}`, code: 'INVALID' });
+        assert.deepEqual(await res.json(), { error: `Ziel ist belegt: ${at('p/b')}`, code: 'INVALID', field: 'target' });
         // Der alte Link bleibt, der Automount bleibt scharf.
         assert.deepEqual(sideEffects(h), [['syncLink', at('p/b'), NAME, true]]);
         assert.deepEqual(h.getState().targets, initialState.targets);
@@ -4434,7 +4454,7 @@ describe('Einhängen bei Zugriff (#15)', () => {
       try {
         const res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: true });
         assert.equal(res.status, 502);
-        assert.deepEqual(await res.json(), { error: 'Bei Zugriff einhängen ließ sich nicht abbauen: kaputt', code: 'MOUNT_FAILED' });
+        assert.deepEqual(await res.json(), { error: 'Bei Zugriff einhängen ließ sich nicht abbauen: kaputt', code: 'MOUNT_FAILED', field: 'onAccess' });
         assert.deepEqual(sideEffects(h), [['disarm', NAME]]);
         assert.deepEqual(h.getState().targets, initialState.targets);
         assert.deepEqual(syncCalls, []);
@@ -4478,9 +4498,33 @@ describe('Einhängen bei Zugriff (#15)', () => {
         assert.equal(res.status, 400);
         const body = await res.json();
         assert.equal(body.code, 'INVALID');
+        assert.equal(body.field, 'onAccess');
         assert.match(body.error, /^Dieser Ordner lässt sich nicht bei Zugriff einhängen: /);
         assert.deepEqual(h.onAccessCalls, []);
         assert.equal(h.getState().targets, undefined);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('Scharfschalten scheitert: Fehler gehört zu »Bei Zugriff einhängen« (field onAccess), nichts gespeichert', async () => {
+      const { h, post } = await setup({ onAccess: { arm: async () => { throw coded('MOUNT_FAILED', 'Bei Zugriff einhängen ließ sich nicht einrichten: kaputt'); } } });
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: true, onAccess: ON });
+        assert.equal(res.status, 502);
+        assert.deepEqual(await res.json(), { error: 'Bei Zugriff einhängen ließ sich nicht einrichten: kaputt', code: 'MOUNT_FAILED', field: 'onAccess' });
+        assert.equal(h.getState().targets, undefined);
+      } finally {
+        await h.stop();
+      }
+    });
+
+    it('allgemeine Fehler ohne Feld: eingehängt (MOUNTED) bleibt unten im Dialog', async () => {
+      const { h, post } = await setup({ mounted: [{ alias: 'docker1', remotePath: '/opt/app', mountpoint: '/h/p/a', partial: true }] });
+      try {
+        const res = await post('/api/targets', { entry: folder, target: '~/p/a', shared: false });
+        assert.equal(res.status, 409);
+        assert.equal('field' in (await res.json()), false);
       } finally {
         await h.stop();
       }

@@ -217,12 +217,13 @@ export function setTarget(state, entry, stored, { shared = false, onAccess = nul
   if (stored === null) return { ...state, ...carry(state), targets: rest };
   const other = rest.find((t) => sameTarget(t.target, stored));
   if (other) {
-    throw makeCodedError('CONFLICT', `Ziel ist schon vergeben an ${entryLabel(other)}.`);
+    // field: der Dialog »Ziel ändern« zeigt den Fehler unter dem Pfadfeld.
+    throw Object.assign(makeCodedError('CONFLICT', `Ziel ist schon vergeben an ${entryLabel(other)}.`), { field: 'target' });
   }
   // Verschachtelte Ziele (eines enthält das andere) würden Ordner und Links in einen fremden Mount legen.
   const overlapping = rest.find((t) => overlapsTarget(t.target, stored));
   if (overlapping) {
-    throw makeCodedError('INVALID', `Ziel überschneidet sich mit dem Ziel von ${entryLabel(overlapping)}.`);
+    throw Object.assign(makeCodedError('INVALID', `Ziel überschneidet sich mit dem Ziel von ${entryLabel(overlapping)}.`), { field: 'target' });
   }
   const next = { ...entry, target: stored, ...(shared || access ? { shared: true } : {}), ...(access ? { onAccess: access } : {}) };
   const updated = { ...state, ...carry(state), targets: [...rest, next] };
@@ -947,14 +948,19 @@ export function setGroupCollapsed(state, name, collapsed) {
   };
 }
 
+// Prüft die SMB-Serverdaten; der Fehler nennt das erste ungültige Feld, damit der Dialog ihn dort zeigt (#15).
+function checkSmbServer(host, user, domain) {
+  const field = !isValidHost(host) ? 'host' : !isValidCredField(user) ? 'user' : !isValidCredField(domain) ? 'domain' : null;
+  if (field) throw Object.assign(makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.'), { field });
+}
+
+const smbDuplicate = (host) =>
+  Object.assign(makeCodedError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`), { field: 'host' });
+
 export function addSmbServer(state, { host, user = '', domain = '', group = '' } = {}) {
-  if (!isValidHost(host) || !isValidCredField(user) || !isValidCredField(domain)) {
-    throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
-  }
+  checkSmbServer(host, user, domain);
   const smb = normalizeSmbServers(state.smb);
-  if (findSmbServer(smb, host)) {
-    throw makeCodedError('DUPLICATE', `SMB-Server "${host}" existiert bereits.`);
-  }
+  if (findSmbServer(smb, host)) throw smbDuplicate(host);
   const key = smbKey(host);
   if (group !== '') {
     const grouped = setHostGroup(ensureGroup(state, group), key, group);
@@ -1057,13 +1063,9 @@ export function editSmbServer(state, host, { host: newHost, user = '', domain = 
   if (!current) {
     throw makeCodedError('UNKNOWN_SERVER', `Unbekannter SMB-Server "${host}".`);
   }
-  if (!isValidHost(newHost) || !isValidCredField(user) || !isValidCredField(domain)) {
-    throw makeCodedError('INVALID', 'Ungültige SMB-Serverdaten.');
-  }
+  checkSmbServer(newHost, user, domain);
   const clash = findSmbServer(smb, newHost);
-  if (clash && clash !== current) {
-    throw makeCodedError('DUPLICATE', `SMB-Server "${newHost}" existiert bereits.`);
-  }
+  if (clash && clash !== current) throw smbDuplicate(newHost);
   const oldKey = smbKey(current.host);
   const moved = rekey(state, {
     isOld: (e) => e.kind === 'smb' && smbKey(e.host) === oldKey,

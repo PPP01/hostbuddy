@@ -27,7 +27,8 @@ const DIRECTIVE_RE = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/;
 export const HOST_FILE_HEADER =
   '# Von HostDock verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostDock bei jeder Änderung neu.';
 
-const fail = (error) => ({ ok: false, error });
+// where: { field: 'alias' } oder { option: <Index in options> }, damit der Dialog den Fehler am Feld zeigt.
+const fail = (error, where = {}) => ({ ok: false, error, ...where });
 const configChanged = () => makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfiguration wurde zwischenzeitlich geändert.');
 
 /**
@@ -37,43 +38,44 @@ const configChanged = () => makeCodedError('CONFIG_CHANGED', 'Die SSH-Konfigurat
 export function validateHostInput(input, { existingAliases = [], previousAlias } = {}) {
   if (!input || typeof input !== 'object') return fail('Ungültige Eingabe.');
   const { alias, options } = input;
-  if (typeof alias !== 'string' || !ALIAS_RE.test(alias)) return fail('Ungültiger Alias.');
+  if (typeof alias !== 'string' || !ALIAS_RE.test(alias)) return fail('Ungültiger Alias.', { field: 'alias' });
   const lowerAlias = alias.toLowerCase();
   const previousLower = typeof previousAlias === 'string' ? previousAlias.toLowerCase() : null;
   if (existingAliases.some((a) => {
     const lower = a.toLowerCase();
     return lower === lowerAlias && lower !== previousLower;
   })) {
-    return fail('Alias existiert bereits.');
+    return fail('Alias existiert bereits.', { field: 'alias' });
   }
   if (!Array.isArray(options) || options.length > MAX_OPTIONS) return fail('Ungültige Optionen.');
 
   const seen = new Set();
   const clean = [];
-  for (const option of options) {
-    if (!option || typeof option !== 'object') return fail('Ungültige Optionen.');
+  for (const [index, option] of options.entries()) {
+    const at = { option: index };
+    if (!option || typeof option !== 'object') return fail('Ungültige Optionen.', at);
     const { key } = option;
-    if (typeof key !== 'string' || !KEY_RE.test(key)) return fail('Ungültiger Optionsname.');
+    if (typeof key !== 'string' || !KEY_RE.test(key)) return fail('Ungültiger Optionsname.', at);
     const lowerKey = key.toLowerCase();
-    if (FORBIDDEN_KEYS.has(lowerKey)) return fail(`Option ${key} ist hier nicht erlaubt.`);
+    if (FORBIDDEN_KEYS.has(lowerKey)) return fail(`Option ${key} ist hier nicht erlaubt.`, at);
 
     const raw = lowerKey === 'port' && typeof option.value === 'number' ? String(option.value) : option.value;
-    if (typeof raw !== 'string') return fail(`Ungültiger Wert für ${key}.`);
+    if (typeof raw !== 'string') return fail(`Ungültiger Wert für ${key}.`, at);
     const value = raw.trim();
     if (value.length < 1 || value.length > MAX_VALUE_LENGTH || CONTROL_RE.test(value) || value.includes('#')) {
-      return fail(`Ungültiger Wert für ${key}.`);
+      return fail(`Ungültiger Wert für ${key}.`, at);
     }
 
-    if (lowerKey === 'hostname' && !isValidToken(value)) return fail('Ungültiger HostName.');
-    if (lowerKey === 'user' && !isValidToken(value)) return fail('Ungültiger Benutzername.');
-    if (lowerKey === 'identityfile' && !isValidToken(value)) return fail('Ungültiger Schlüsselname.');
+    if (lowerKey === 'hostname' && !isValidToken(value)) return fail('Ungültiger HostName.', at);
+    if (lowerKey === 'user' && !isValidToken(value)) return fail('Ungültiger Benutzername.', at);
+    if (lowerKey === 'identityfile' && !isValidToken(value)) return fail('Ungültiger Schlüsselname.', at);
     if (lowerKey === 'port') {
       const num = /^\d{1,5}$/.test(value) ? Number(value) : NaN;
-      if (!Number.isInteger(num) || num < 1 || num > 65535) return fail('Ungültiger Port.');
+      if (!Number.isInteger(num) || num < 1 || num > 65535) return fail('Ungültiger Port.', at);
     }
 
     if (SINGLE_KEYS.has(lowerKey)) {
-      if (seen.has(lowerKey)) return fail(`Option ${SINGLE_KEYS.get(lowerKey)} doppelt.`);
+      if (seen.has(lowerKey)) return fail(`Option ${SINGLE_KEYS.get(lowerKey)} doppelt.`, at);
       seen.add(lowerKey);
     }
     clean.push({ key, value });
