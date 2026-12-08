@@ -123,13 +123,17 @@ function setup() {
     ''
   ].join('\n');
 
-  // umount: mit tmp/umount.busy »target is busy« und Exit 32.
+  // umount: mit tmp/umount.busy »target is busy« und Exit 32, mit tmp/umount.fails ein anderer Fehler (Exit 1).
   const umount = [
     ...head('umount'),
     'if [ -f "$TMP/umount.busy" ]; then',
     '  mp=""; for a in "$@"; do mp="$a"; done',
     '  echo "umount: $mp: target is busy." >&2',
     '  exit 32',
+    'fi',
+    'if [ -f "$TMP/umount.fails" ]; then',
+    '  echo "umount: kaputt" >&2',
+    '  exit 1',
     'fi',
     'rm -f "$TMP/findmnt.out"',
     'exit 0',
@@ -407,6 +411,16 @@ describe('ssm-automount', () => {
     assert.equal(fs.existsSync(t.mp('ha-1a2b')), true);
   });
 
+  it('disarm meldet Exit 4, wenn der Automount sich nicht stoppen lässt', () => {
+    assert.equal(t.runHelper(arm()).status, 0);
+    t.setMounts('autofs');
+    fs.writeFileSync(path.join(t.tmp, 'stop.fails'), '');
+    const r = t.runHelper(['disarm', 'ha-1a2b']);
+    assert.equal(r.status, 4);
+    assert.match(r.stderr, /Automount lässt sich nicht stoppen/);
+    assert.equal(fs.existsSync(t.mp('ha-1a2b')), true);
+  });
+
   it('disarm und unmount erreichen nur Units unter dem eigenen Baum', () => {
     for (const args of [
       ['disarm', '../x'], ['disarm', 'a/b'], ['disarm', '-x'], ['disarm'], ['disarm', 'a', 'b'],
@@ -462,6 +476,16 @@ describe('ssm-automount', () => {
     const r = t.runHelper(['unmount', 'ha-1a2b']);
     assert.equal(r.status, 5);
     assert.match(r.stderr, /belegt/);
+  });
+
+  it('unmount meldet Exit 4 bei einem anderen umount-Fehler und gibt dessen Text aus', () => {
+    assert.equal(t.runHelper(arm()).status, 0);
+    t.setMounts('autofs', 'fuse.sshfs');
+    fs.writeFileSync(path.join(t.tmp, 'umount.fails'), '');
+    const r = t.runHelper(['unmount', 'ha-1a2b']);
+    assert.equal(r.status, 4);
+    assert.match(r.stderr, /umount: kaputt/);
+    assert.doesNotMatch(r.stderr, /belegt/);
   });
 
   it('--probe liest drei Zeilen und --version gibt die Version aus', () => {

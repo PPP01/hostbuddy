@@ -218,7 +218,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     'tree="$ROOT/$USERNAME/$name"',
     '# Zeilen am Baumpfad entfernen: alle (disarm) oder nur fuse.sshfs (unmount)',
     'drop() {',
-    '  tmp="$PROC.tmp.$"',
+    '  tmp="$PROC.tmp.$$"',
     '  SSM_AWK_MP="$tree" SSM_AWK_ALL="$1" awk \'$2 != ENVIRON["SSM_AWK_MP"] || (ENVIRON["SSM_AWK_ALL"] != "1" && $3 != "fuse.sshfs")\' "$PROC" > "$tmp"',
     '  mv "$tmp" "$PROC"',
     '}',
