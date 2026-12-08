@@ -86,8 +86,10 @@
     color: var(--gedaempft);
   }
 
+  /* Der Grund bricht als Ganzes um, nicht mitten im Satz. */
   .reason {
     font-size: 12.5px;
+    white-space: nowrap;
   }
 
   .invalid {
