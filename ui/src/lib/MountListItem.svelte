@@ -4,7 +4,7 @@
   import { openContextMenu } from './contextMenu.svelte.js';
   import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
+  import StatusIcon from './parts/StatusIcon.svelte';
   import PersistMark from './parts/PersistMark.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
@@ -35,7 +35,7 @@
 >
   {@render handle?.()}
   <button type="button" class="select" aria-current={mark === 'selected' ? 'true' : undefined} onclick={() => onSelect(target)}>
-    <StatusDot mounted={target.mounted} partial={target.partial} />
+    <StatusIcon {target} />
     <!-- Name wie in der Eingehängt-Leiste: Server, dahinter gedämpft Pfad bzw. Freigabe -->
     <span class="alias"
       >{parts.name}{#if parts.sub}{' '}<span class="sub" class:mono={target.kind === KIND.SSH_FOLDER}>{parts.sub}</span>{/if}</span

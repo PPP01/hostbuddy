@@ -5,7 +5,7 @@
   import ActionButton from './ActionButton.svelte';
   import Button from './parts/Button.svelte';
   import Icon from './parts/Icon.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
+  import StatusIcon from './parts/StatusIcon.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
   // Startschirm ohne Auswahl: Eingehängtes und gepinnte Einträge als Kacheln, »Zuletzt« als Pillen. mountedRows
@@ -42,7 +42,7 @@
         >
       </span>
       <ErrorMark text={error?.text} />
-      <StatusDot mounted={target.mounted} partial={target.partial} />
+      <StatusIcon {target} />
     </button>
     <!-- Reihenfolge wie Kombi: erst die Öffnen-Aktionen, Ein-/Aushängen zuletzt als Symbolknopf wie in den
          Favoritenzeilen (MountRow) – mit Text passten fünf Knöpfe bei 1280 px nicht in eine Reihe. -->
@@ -122,7 +122,7 @@
             title={`Eingehängt am ${new Date(entry.at).toLocaleString('de-DE')}`}
             onclick={() => onSelect(target)}
           >
-            <StatusDot mounted={target.mounted} partial={target.partial} />
+            <StatusIcon {target} size={14} />
             <span>{parts.name}{#if parts.sub}{' '}<span class="sub">{parts.sub}</span>{/if}</span>
           </button>
         {/each}

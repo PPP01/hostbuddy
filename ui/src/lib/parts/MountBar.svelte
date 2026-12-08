@@ -3,7 +3,7 @@
   import { canSetTarget, configLocked, defaultMountPath } from '../viewModel.js';
   import ActionButton from '../ActionButton.svelte';
   import LoginSwitch from './LoginSwitch.svelte';
-  import StatusDot from './StatusDot.svelte';
+  import StatusIcon from './StatusIcon.svelte';
 
   // Mount-Balken der Detailansicht: Zustand mit einer Pfadangabe (eingehängt: wo; sonst: Ziel), Textlink zum Dialog
   // »Ziel ändern« (nur Arten mit eigenem Ziel), Schalter »Beim Login einhängen« und Ein- bzw. Aushängen.
@@ -22,7 +22,7 @@
 </script>
 
 <div class="mount-bar">
-  <StatusDot mounted={target.mounted} partial={target.partial} />
+  <StatusIcon {target} />
   <div class="text">
     {#if target.mounted}
       Eingehängt unter <span class="mono">{target.mountLocation}</span>

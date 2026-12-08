@@ -3,7 +3,7 @@
   import { labelParts } from './mountTarget.js';
   import { openContextMenu } from './contextMenu.svelte.js';
   import Button from './parts/Button.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
+  import StatusIcon from './parts/StatusIcon.svelte';
   import ErrorMark from './parts/ErrorMark.svelte';
 
   // Leiste »Eingehängt« über den Spalten: ein Chip je Eintrag aus mountedItems (Zeilen { key, host, path }).
@@ -38,7 +38,7 @@
         aria-current={selectionMark(target, selection) === 'selected' ? 'true' : undefined}
         onclick={() => onSelect(target)}
       >
-        <StatusDot mounted={target.mounted} partial={target.partial} />
+        <StatusIcon {target} size={14} />
         <span class="name">{parts.name}{#if parts.sub}{" "}<span class="sub">{parts.sub}</span>{/if}</span>
         <ErrorMark text={actions.visibleError(target)?.text} />
       </button>

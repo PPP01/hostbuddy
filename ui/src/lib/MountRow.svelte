@@ -7,10 +7,10 @@
   import Button from './parts/Button.svelte';
   import MarkButton from './parts/MarkButton.svelte';
   import PersistMark from './parts/PersistMark.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
+  import StatusIcon from './parts/StatusIcon.svelte';
 
   // Eine Zeile für Favoriten-Ordner, eingehängte Ordner und SMB-Freigaben; Aktionen laufen am target.
-  // Statuspunkt, Name (mit onSelect ein Knopf zur Detailansicht), Kennzeichen »beim Login«, Merken, die festen
+  // Art-Symbol mit Zustand, Name (mit onSelect ein Knopf zur Detailansicht), Kennzeichen »beim Login«, Merken, die festen
   // Aktionsplätze und Ein-/Aushängen als Symbolknopf. Login und »Ziel ändern« stehen in der Detailansicht und im
   // Kontextmenü. disabled (SSH-Konfiguration unvollständig) sperrt nur das Merken eines SSH-Ziels (configLocked).
   let { target, actions, label = target.label, disabled = false, mono = false, onSelect } = $props();
@@ -25,7 +25,7 @@
 <li class="row" oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target))}>
   <HostActions {target} {actions}>
     <div class="line">
-      <StatusDot mounted={target.mounted} />
+      <StatusIcon {target} />
       <span class="name">
         {#if onSelect}
           <button

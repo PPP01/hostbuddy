@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { KIND, KIND_TABLE, kindOf, labelParts, mountTarget, openSlots } from '../ui/src/lib/mountTarget.js';
+import { KIND, KIND_TABLE, kindOf, labelParts, mountTarget, openSlots, statusIconOf, statusText } from '../ui/src/lib/mountTarget.js';
 import { canSetTarget, mountedItems, rowTarget, smbShareHost } from '../ui/src/lib/viewModel.js';
 import { buildSmbHosts } from '../server/smb.js';
 
@@ -401,5 +401,34 @@ describe('labelParts: Name und gedämpfter Teil (Seitenleiste, Eingehängt-Leist
 
   it('»/« bleibt als Pfad stehen', () => {
     assert.deepEqual(labelParts(mountTarget({ alias: 'ha' }, '/')), { name: 'ha', sub: '/' });
+  });
+});
+
+describe('statusText und statusIconOf (#24)', () => {
+  it('Symbol und Beschriftung je Art', () => {
+    const sshHost = mountTarget({ alias: 'web', mounted: true });
+    assert.deepEqual(statusIconOf(sshHost), { icon: 'host', state: 'mounted', label: 'SSH-Server: Eingehängt' });
+    const folder = mountTarget({ alias: 'web', mounted: false }, '/etc');
+    assert.deepEqual(statusIconOf(folder), { icon: 'folder', state: 'unmounted', label: 'Ordner: Nicht eingehängt' });
+    const share = mountTarget(smbShareHost(nasData, 'Filme'));
+    assert.deepEqual(statusIconOf(share), { icon: 'folder', state: 'mounted', label: 'Freigabe: Eingehängt' });
+    const server = mountTarget(nasServer);
+    assert.equal(statusIconOf(server).icon, 'smb');
+    assert.match(statusIconOf(server).label, /^SMB-Server: /);
+  });
+
+  it('drei Zustände, partial hat Vorrang', () => {
+    assert.equal(statusIconOf({ kind: KIND.SSH, mounted: false, partial: false }).state, 'unmounted');
+    assert.equal(statusIconOf({ kind: KIND.SSH, mounted: true, partial: false }).state, 'mounted');
+    assert.equal(statusIconOf({ kind: KIND.SSH, mounted: false, partial: true }).state, 'partial');
+    assert.equal(statusIconOf({ kind: KIND.SSH, mounted: true, partial: true }).state, 'partial');
+    assert.equal(statusText({ mounted: true, partial: true }), 'Teilweise eingehängt');
+    assert.equal(statusText({ mounted: true }), 'Eingehängt');
+    assert.equal(statusText({ mounted: false }), 'Nicht eingehängt');
+    assert.equal(statusIconOf({ kind: KIND.SMB_SERVER, partial: true }).label, 'SMB-Server: Teilweise eingehängt');
+  });
+
+  it('Nur-Konfiguration hat kein Art-Symbol', () => {
+    assert.equal(statusIconOf(mountTarget({ alias: 'x', configOnly: true })), null);
   });
 });

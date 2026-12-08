@@ -37,7 +37,8 @@ const folderParent = (host) => ({ alias: host.alias, label: host.alias });
 const shareParent = (host) => ({ alias: smbServerAlias(host.host), label: host.host });
 const shareSubPath = (host) => `/${host.share}`;
 
-// Je Art: Aktionen zum Zustand, Stern (canFavorite), Pin (canPin) und Anker erlaubt, Symbol (icons.js), Anzeigename ohne Umgebung.
+// Je Art: Aktionen zum Zustand, Stern (canFavorite), Pin (canPin) und Anker erlaubt, Symbol (icons.js), Anzeigename ohne Umgebung,
+// statusIcon – Symbol vor der Zeile (zeigt Art und Zustand, StatusIcon.svelte), kindLabel – Art in Worten (Beschriftung des Symbols).
 // needsCompleteConfig: Stern, Pin und Anker ändern den Zustand über Routen, die bei unvollständig gelesener
 // SSH-Konfiguration ablehnen (/api/favorites, /api/persistent für SSH).
 // Optional, nur wo eine Art abweicht (Standard in mountTarget): server – Schlüssel der Server-Familie für die
@@ -52,6 +53,8 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: true,
     icon: 'host',
+    statusIcon: 'host',
+    kindLabel: 'SSH-Server',
     label: (host) => host.alias,
     partial: (host) => !host.mounted && (host.mounts ?? []).length > 0
   }),
@@ -62,6 +65,8 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: true,
     icon: 'folder',
+    statusIcon: 'folder',
+    kindLabel: 'Ordner',
     label: (host, path) => mountLabel(folderParent(host), path),
     parent: folderParent,
     subPath: (host, path) => path
@@ -73,6 +78,8 @@ export const KIND_TABLE = Object.freeze({
     canPersist: true,
     needsCompleteConfig: false,
     icon: 'smb',
+    statusIcon: 'folder',
+    kindLabel: 'Freigabe',
     label: (host) => mountLabel(shareParent(host), shareSubPath(host)),
     server: (host) => smbServerAlias(host.host),
     parent: shareParent,
@@ -85,6 +92,8 @@ export const KIND_TABLE = Object.freeze({
     canPersist: false,
     needsCompleteConfig: false,
     icon: 'smb',
+    statusIcon: 'smb',
+    kindLabel: 'SMB-Server',
     label: (host) => host.host,
     // Ein Server ist selbst nie eingehängt, nur seine Freigaben.
     partial: (host) => (host.mountedCount ?? 0) > 0
@@ -164,6 +173,19 @@ export function mountTarget(host, path) {
   const actions = configOnly ? [] : entry.actions(target);
   // toggle: Ein- oder Aushängen, wo die Art es kennt (der SMB-Server nicht).
   return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
+}
+
+// Zustand in Worten; partial (nicht selbst, aber etwas darunter eingehängt) hat Vorrang vor mounted.
+export function statusText(target) {
+  return target.partial ? 'Teilweise eingehängt' : target.mounted ? 'Eingehängt' : 'Nicht eingehängt';
+}
+
+// Art-Symbol mit Zustand für die Zeile; Nur-Konfiguration (#18) hat keins und behält den Statuspunkt (null).
+export function statusIconOf(target) {
+  if (target.configOnly) return null;
+  const entry = KIND_TABLE[target.kind];
+  const state = target.partial ? 'partial' : target.mounted ? 'mounted' : 'unmounted';
+  return { icon: entry.statusIcon, state, label: `${entry.kindLabel}: ${statusText(target)}` };
 }
 
 // Beschriftung in zwei Teilen: Name des Servers und gedämpfter Rest (»ha« + »/opt/fhem«, »nas« + »Filme«).

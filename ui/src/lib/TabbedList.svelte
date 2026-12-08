@@ -451,9 +451,11 @@
     font-weight: 500;
   }
 
+  /* Wie in den Gruppen (GroupBlock): die Hosts leicht eingerückt. */
   .config-only .body {
     display: flex;
     flex-direction: column;
+    padding-left: 12px;
   }
 
   .clear {

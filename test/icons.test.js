@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ICONS } from '../ui/src/lib/icons.js';
+import { KIND_TABLE } from '../ui/src/lib/mountTarget.js';
 import { ACTIONS } from '../ui/src/lib/viewModel.js';
 
 const NAMEN = [
@@ -29,6 +30,12 @@ describe('Symbolsatz (#13)', () => {
   it('jede Aktion in ACTIONS hat ein Symbol in ICONS', () => {
     for (const [key, def] of Object.entries(ACTIONS)) {
       assert.ok(Array.isArray(ICONS[def.icon]), `Aktion ${key}: Symbol »${def.icon}« fehlt in ICONS`);
+    }
+  });
+
+  it('jedes statusIcon der Arten hat ein Symbol in ICONS (#24)', () => {
+    for (const [kind, entry] of Object.entries(KIND_TABLE)) {
+      assert.ok(Array.isArray(ICONS[entry.statusIcon]), `Art ${kind}: Symbol »${entry.statusIcon}« fehlt in ICONS`);
     }
   });
 });

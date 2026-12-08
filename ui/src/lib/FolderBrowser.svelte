@@ -8,7 +8,7 @@
   import Icon from './parts/Icon.svelte';
   import PopupMenu from './PopupMenu.svelte';
   import MarkButton from './parts/MarkButton.svelte';
-  import StatusDot from './parts/StatusDot.svelte';
+  import StatusIcon from './parts/StatusIcon.svelte';
 
   // root: Ordner, dessen Unterordner der Baum zeigt (Standard: ganzer Host). startOpen: sofort geladen und ohne
   // Aufklapp-Knopf (Detailansicht eines Ordners); sonst klappt »Ordner durchsuchen« den Baum erst auf Klick auf.
@@ -105,7 +105,7 @@
                 onclick={() => toggleNode(dir.path)}
               >
                 <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
-                <Icon name="folder" size={16} />
+                <StatusIcon target={folder} />
                 <span class="label">{dir.name}</span>
               </button>
               <!-- Kennzeichen bleiben stehen; die Aktionen erscheinen beim Überfahren und bei Tastaturfokus. -->
@@ -129,7 +129,6 @@
                   title={`Weitere Aktionen: ${dir.path}`}
                 />
               </div>
-              {#if folder.mounted}<StatusDot mounted />{/if}
               {#if mark === 1}
                 <span class="mark"><Icon name="pinned" size={16} filled label="Pinned" /></span>
               {:else if mark === 2}

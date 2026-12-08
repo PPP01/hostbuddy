@@ -208,9 +208,11 @@
     color: var(--text);
   }
 
+  /* Server unter dem Gruppenkopf leicht eingerückt; die flachen Listen der Reiter »Eingehängt« und »Pinned« nutzen GroupBlock nicht. */
   .body {
     display: flex;
     flex-direction: column;
+    padding-left: 12px;
   }
 
   .empty {
