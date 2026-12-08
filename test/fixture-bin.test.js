@@ -540,3 +540,113 @@ describe('Fake-secret-tool', () => {
 function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+describe('Fake-ssm-automount (#15)', () => {
+  function setupAutomount() {
+    const t = setup();
+    const automountRoot = path.join(t.home, 'automount');
+    const automountUser = 'tester';
+    fs.mkdirSync(automountRoot, { recursive: true });
+    createFakeBinaries(t.bin, { procFile: t.procFile, busyFile: t.busyFile, keyringDir: t.keyringDir, mountRoot: t.mountRoot, automountRoot, automountUser });
+    const tree = path.join(automountRoot, automountUser, 'docker1');
+    const helper = (...args) => run('ssm-automount', args, { env: t.env });
+    const trigger = () => run('ssm-automount-trigger', [tree], { env: t.env });
+    return { ...t, tree, helper, trigger };
+  }
+
+  it('legt die Skripte nur mit automountRoot an', () => {
+    const t = setup();
+    try {
+      assert.equal(fs.existsSync(path.join(t.bin, 'ssm-automount')), false);
+    } finally {
+      t.cleanup();
+    }
+    const a = setupAutomount();
+    try {
+      for (const name of ['ssm-automount', 'ssm-automount-trigger']) assert.equal(fs.statSync(path.join(a.bin, name)).mode & 0o777, 0o755);
+    } finally {
+      a.cleanup();
+    }
+  });
+
+  it('--version und --probe gelingen', async () => {
+    const t = setupAutomount();
+    try {
+      assert.equal((await t.helper('--version')).stdout.trim(), 'ssm-automount 1');
+      assert.equal((await t.helper('--probe')).code, 0);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('arm trägt autofs ein und legt den Baumordner an', async () => {
+    const t = setupAutomount();
+    try {
+      assert.equal((await t.helper('arm', 'docker1', 'docker1', '/srv', '-', '600', '-')).code, 0);
+      assert.equal(t.read(), `systemd-1 ${t.tree} autofs rw 0 0\n`);
+      assert.equal(fs.statSync(t.tree).isDirectory(), true);
+      assert.equal((await t.helper('arm', 'docker1')).code, 2);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Trigger hängt fuse.sshfs neben autofs ein, einmalig', async () => {
+    const t = setupAutomount();
+    try {
+      await t.helper('arm', 'docker1', 'docker1', '/srv', '-', '600', '-');
+      assert.equal((await t.trigger()).code, 0);
+      assert.equal(t.read(), `systemd-1 ${t.tree} autofs rw 0 0\ndocker1:/srv/ ${t.tree} fuse.sshfs rw,nosuid,nodev,relatime,user_id=0,group_id=0,allow_other 0 0\n`);
+      assert.equal(fs.existsSync(path.join(t.tree, 'beispiel.txt')), true);
+      await t.trigger();
+      assert.equal(t.read().split('\n').filter(Boolean).length, 2);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('Trigger: Pfad / ergibt Quelle alias:/, ohne autofs passiert nichts, Alias fehler bleibt aus', async () => {
+    const t = setupAutomount();
+    try {
+      assert.equal((await t.trigger()).code, 0);
+      assert.equal(t.read(), '');
+      await t.helper('arm', 'docker1', 'docker1', '/', '-', '600', '-');
+      await t.trigger();
+      assert.match(t.read(), /^docker1:\/ /m);
+      await t.helper('disarm', 'docker1');
+      await t.helper('arm', 'docker1', 'fehler', '/', '-', '600', '-');
+      assert.notEqual((await t.trigger()).code, 0);
+      assert.equal(t.read(), `systemd-1 ${t.tree} autofs rw 0 0\n`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('unmount entfernt nur fuse.sshfs; belegt → Exit 5, --lazy trotzdem', async () => {
+    const t = setupAutomount();
+    try {
+      await t.helper('arm', 'docker1', 'docker1', '/', '-', '600', '-');
+      await t.trigger();
+      fs.writeFileSync(t.busyFile, '');
+      assert.equal((await t.helper('unmount', 'docker1')).code, 5);
+      assert.match(t.read(), /fuse\.sshfs/);
+      assert.equal((await t.helper('unmount', 'docker1', '--lazy')).code, 0);
+      assert.equal(t.read(), `systemd-1 ${t.tree} autofs rw 0 0\n`);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('disarm entfernt beide Zeilen und den Baumordner', async () => {
+    const t = setupAutomount();
+    try {
+      await t.helper('arm', 'docker1', 'docker1', '/', '-', '600', '-');
+      await t.trigger();
+      assert.equal((await t.helper('disarm', 'docker1')).code, 0);
+      assert.equal(t.read(), '');
+      assert.equal(fs.existsSync(t.tree), false);
+    } finally {
+      t.cleanup();
+    }
+  });
+});

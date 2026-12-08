@@ -13,10 +13,11 @@ export const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
  * oder einfache Schlüsselbund- und CIFS-Operationen simulieren.
  *
  * Binaries: sshfs, fusermount3, ssh, sudo, ssm-cifs, smbclient, secret-tool,
- *           wezterm, code, xdg-open, systemctl, notify-send.
+ *           wezterm, code, xdg-open, systemctl, notify-send;
+ *           mit automountRoot (#15) zusätzlich ssm-automount und ssm-automount-trigger.
  * kein gio mehr (gvfs entfällt).
  */
-export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyringDir, mountRoot }) {
+export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyringDir, mountRoot, automountRoot, automountUser }) {
   fs.mkdirSync(dir, { recursive: true });
 
   // ── sshfs ─────────────────────────────────────────────────────────────────
@@ -202,6 +203,77 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     ''
   ].join('\n');
 
+  // ── ssm-automount (#15) ───────────────────────────────────────────────────
+  // Simuliert den root-Helfer: arm trägt autofs am Baumpfad <root>/<benutzer>/<name> ein und legt den Ordner an;
+  // unmount entfernt nur die fuse.sshfs-Zeile (autofs bleibt, wie beim echten Helfer); disarm entfernt beide.
+  // Alias und Pfad merkt sich arm in <root>/.arm/<name> für den Fake-Trigger. Exit 5 = belegt (busyFile).
+  const ssm_automount = [
+    '#!/usr/bin/env bash',
+    `PROC=${q(procFile)}`,
+    `BUSY=${q(busyFile)}`,
+    `ROOT=${q(automountRoot ?? '')}`,
+    `USERNAME=${q(automountUser ?? '')}`,
+    'cmd="$1"',
+    'name="$2"',
+    'tree="$ROOT/$USERNAME/$name"',
+    '# Zeilen am Baumpfad entfernen: alle (disarm) oder nur fuse.sshfs (unmount)',
+    'drop() {',
+    '  tmp="$PROC.tmp.$"',
+    '  SSM_AWK_MP="$tree" SSM_AWK_ALL="$1" awk \'$2 != ENVIRON["SSM_AWK_MP"] || (ENVIRON["SSM_AWK_ALL"] != "1" && $3 != "fuse.sshfs")\' "$PROC" > "$tmp"',
+    '  mv "$tmp" "$PROC"',
+    '}',
+    'case "$cmd" in',
+    '  --version) echo "ssm-automount 1"; exit 0 ;;',
+    '  --probe) exit 0 ;;',
+    '  arm)',
+    '    [ "$#" -eq 7 ] || { echo "ssm-automount: arm erwartet sechs Argumente" >&2; exit 2; }',
+    '    mkdir -p "$tree" "$ROOT/.arm"',
+    '    printf \'%s\\n%s\\n\' "$3" "$4" > "$ROOT/.arm/$name"',
+    '    drop 1',
+    '    printf \'systemd-1 %s autofs rw 0 0\\n\' "$tree" >> "$PROC"',
+    '    exit 0 ;;',
+    '  unmount)',
+    '    if [ -e "$BUSY" ] && [ "$3" != "--lazy" ]; then',
+    '      echo "ssm-automount: belegt: »$tree« ist eingehängt" >&2',
+    '      exit 5',
+    '    fi',
+    '    rm -f "$tree/beispiel.txt"',
+    '    drop 0',
+    '    exit 0 ;;',
+    '  disarm)',
+    '    rm -f "$tree/beispiel.txt" "$ROOT/.arm/$name"',
+    '    rmdir "$tree" 2>/dev/null || true',
+    '    drop 1',
+    '    exit 0 ;;',
+    'esac',
+    'echo "ssm-automount: Unbekannter Befehl: »$cmd«" >&2',
+    'exit 2',
+    ''
+  ].join('\n');
+
+  // ── ssm-automount-trigger (#15) ───────────────────────────────────────────
+  // Ersetzt den Zugriff auf den Baumpfad: steht dort autofs und noch kein fuse.sshfs, hängt er mit der Quelle
+  // <alias>:<pfad>/ ein (Alias »fehler« bleibt unerreichbar) und legt eine Beispieldatei ab.
+  const ssm_automount_trigger = [
+    '#!/usr/bin/env bash',
+    `PROC=${q(procFile)}`,
+    `ROOT=${q(automountRoot ?? '')}`,
+    'tree="${1%/}"',
+    'name="${tree##*/}"',
+    'awk -v mp="$tree" \'$2 == mp && $3 == "autofs" { f = 1 } END { exit !f }\' "$PROC" || exit 0',
+    'awk -v mp="$tree" \'$2 == mp && $3 == "fuse.sshfs" { f = 1 } END { exit f ? 0 : 1 }\' "$PROC" && exit 0',
+    '{ IFS= read -r alias; IFS= read -r rpath; } < "$ROOT/.arm/$name" || exit 1',
+    'if [ "$alias" = "fehler" ]; then',
+    '  echo "ls: cannot access \'$tree\': Input/output error" >&2',
+    '  exit 2',
+    'fi',
+    '# Die echte Quelle endet auf /, auch bei Pfad /',
+    'printf \'%s:%s/ %s fuse.sshfs rw,nosuid,nodev,relatime,user_id=0,group_id=0,allow_other 0 0\\n\' "$alias" "${rpath%/}" "$tree" >> "$PROC"',
+    'touch "$tree/beispiel.txt"',
+    'exit 0',
+    ''
+  ].join('\n');
+
   // ── smbclient ──────────────────────────────────────────────────────────────
   // Simuliert »smbclient -L <host> -g«: ohne -N Passwort-Prompt auf stdout,
   // Passwort von stdin lesen. nas.test verlangt »geheim«, gast.test erlaubt
@@ -313,6 +385,7 @@ export function createFakeBinaries(dir, { procFile, busyFile, launchLog, keyring
     ['smbclient', smbclient],
     ['secret-tool', secret_tool]
   ];
+  if (automountRoot) scripts.push(['ssm-automount', ssm_automount], ['ssm-automount-trigger', ssm_automount_trigger]);
   for (const name of ['wezterm', 'code', 'xdg-open', 'systemctl', 'notify-send']) scripts.push([name, starter(name)]);
 
   for (const [name, text] of scripts) {

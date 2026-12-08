@@ -73,13 +73,26 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
   const mountRoot = path.join(home, 'cifs-mnt');
   const binDir = path.join(home, 'fake-bin');
   const runtimeDir = path.join(home, 'run');
+  // Einhängen bei Zugriff (#15): Baum des Fake-Helfers und eine fstab-Testdatei.
+  const automountRoot = path.join(home, 'automount');
+  const fstabFile = path.join(home, 'fstab');
 
   fs.writeFileSync(procFile, '', { mode: 0o600 });
   fs.mkdirSync(keyringDir, { recursive: true });
   fs.mkdirSync(mountRoot, { recursive: true });
   fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(automountRoot, { recursive: true });
+  // Ziel ~/Server/web1 (in der Oberfläche als Ziel von web1 eintragen) trifft den fstab-Hinweis; der Rest ist Kommentar.
+  fs.writeFileSync(
+    fstabFile,
+    [
+      '# /etc/fstab (Fixture)',
+      '# UUID=0000-0000 / ext4 defaults 0 1',
+      `web1:/ ${path.join(home, 'Server', 'web1')} fuse.sshfs noauto,x-systemd.automount,_netdev 0 0`
+    ].join('\n') + '\n'
+  );
 
-  createFakeBinaries(binDir, { procFile, busyFile, launchLog, keyringDir, mountRoot });
+  createFakeBinaries(binDir, { procFile, busyFile, launchLog, keyringDir, mountRoot, automountRoot, automountUser: os.userInfo().username });
 
   const env = {
     HOME: home,
@@ -88,9 +101,13 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
     SSM_CIFS_MOUNT_ROOT: mountRoot,
     SSM_FAKE_MOUNT_ROOT: mountRoot,
     SSM_SMB_PROBE: '0',
+    SSM_AUTOMOUNT_HELPER: path.join(binDir, 'ssm-automount'),
+    SSM_AUTOMOUNT_ROOT: automountRoot,
+    SSM_AUTOMOUNT_TRIGGER: path.join(binDir, 'ssm-automount-trigger'),
+    SSM_FSTAB: fstabFile,
     PATH: `${binDir}:${process.env.PATH}`
   };
-  return { home, procFile, busyFile, launchLog, keyringDir, mountRoot, binDir, runtimeDir, env };
+  return { home, procFile, busyFile, launchLog, keyringDir, mountRoot, binDir, runtimeDir, automountRoot, fstabFile, env };
 }
 
 function isDirectRun() {
