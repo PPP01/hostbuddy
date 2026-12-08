@@ -13,6 +13,13 @@ export const ICONS = {
   folder: [p(FOLDER)],
   favorite: [p('M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z')],
   pinned: [p('M6 4h12v16l-6-4-6 4z')],
+  // »Nicht gemerkt«: Stern aus »favorite« mit Schrägstrich; der Umriss setzt dort aus, wo der Strich ihn kreuzt.
+  // Offene Linienzüge, daher nie füllen (fill="none"), auch wenn das Menü den gewählten Eintrag füllt.
+  unmark: [
+    'M10.4 6.7L12 3.5l2.6 5.3 5.9.9-3.6 3.5',
+    'M14.5 18.2L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l2.2-.3',
+    'M4 4l16 16',
+  ].map((d) => ({ tag: 'path', attrs: { d, fill: 'none' } })),
   mount: [p('M12 4v10M8 10l4 4 4-4M4 19h16')],
   unmount: [p('M12 5l7 8H5z'), p('M5 18h14')],
   login: [p('M12 3v7'), p('M6.5 7a8 8 0 1 0 11 0')],

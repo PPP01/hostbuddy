@@ -824,7 +824,7 @@ describe('markState und markAction', () => {
   });
 
   it('MARK_LEVELS: Reihenfolge Nicht gemerkt, Favorit, Pinned', () => {
-    assert.deepEqual(MARK_LEVELS.map((l) => [l.level, l.label, l.icon]), [[0, 'Nicht gemerkt', null], [2, 'Favorit', 'favorite'], [1, 'Pinned', 'pinned']]);
+    assert.deepEqual(MARK_LEVELS.map((l) => [l.level, l.label, l.icon]), [[0, 'Nicht gemerkt', 'unmark'], [2, 'Favorit', 'favorite'], [1, 'Pinned', 'pinned']]);
   });
 });
 
@@ -861,7 +861,7 @@ describe('targetMenuItems', () => {
       ['extra']
     ]);
     assert.deepEqual(items.filter((i) => i.icon).map((i) => i.icon), [
-      'code', 'files', 'remote', 'terminal', 'unmount', 'login', 'folder', 'favorite', 'pinned'
+      'code', 'files', 'remote', 'terminal', 'unmount', 'login', 'folder', 'unmark', 'favorite', 'pinned'
     ]);
   });
 

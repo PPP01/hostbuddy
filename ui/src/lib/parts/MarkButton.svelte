@@ -30,7 +30,7 @@
     {size}
     named
     on={state.level > 0}
-    icon={current.icon ?? 'favorite'}
+    icon={state.level === 0 ? 'favorite' : current.icon}
     filled={state.level > 0}
     label={state.level === 0 ? 'Merken' : current.label}
     title={`Merken: ${target.label}`}

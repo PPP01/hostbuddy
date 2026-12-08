@@ -50,7 +50,7 @@ export function orderedCodeModes(defaultMode) {
 
 // Stufen des Merkens: 0 nicht gemerkt, 1 gepinnt (zugleich Favorit), 2 Favorit ohne Pin.
 export const MARK_LEVELS = [
-  { level: 0, label: 'Nicht gemerkt', icon: null },
+  { level: 0, label: 'Nicht gemerkt', icon: 'unmark' },
   { level: 2, label: 'Favorit', hint: 'Im Server-Panel unter »Favoriten«', icon: 'favorite' },
   { level: 1, label: 'Pinned', hint: 'Favorit und zusätzlich links im Reiter »Pinned«', icon: 'pinned' }
 ];

@@ -2,12 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ICONS } from '../ui/src/lib/icons.js';
 import { KIND_TABLE } from '../ui/src/lib/mountTarget.js';
-import { ACTIONS } from '../ui/src/lib/viewModel.js';
+import { ACTIONS, MARK_LEVELS } from '../ui/src/lib/viewModel.js';
 
 const NAMEN = [
   'host', 'smb', 'folder', 'favorite', 'pinned', 'mount', 'unmount', 'login', 'code', 'files',
   'remote', 'terminal', 'password', 'search', 'recent', 'reload', 'settings', 'add', 'more',
-  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'forward', 'error', 'drag', 'logo',
+  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'forward', 'error', 'drag', 'logo', 'unmark',
 ];
 const TAGS = new Set(['path', 'rect', 'circle']);
 
@@ -37,5 +37,15 @@ describe('Symbolsatz (#13)', () => {
     for (const [kind, entry] of Object.entries(KIND_TABLE)) {
       assert.ok(Array.isArray(ICONS[entry.statusIcon]), `Art ${kind}: Symbol »${entry.statusIcon}« fehlt in ICONS`);
     }
+  });
+
+  it('jedes Symbol einer Merk-Stufe ist in ICONS (#25)', () => {
+    for (const l of MARK_LEVELS) {
+      assert.ok(Array.isArray(ICONS[l.icon]), `Stufe ${l.label}: Symbol »${l.icon}« fehlt in ICONS`);
+    }
+  });
+
+  it('»unmark« bleibt ungefüllt, auch wenn das Menü den gewählten Eintrag füllt (#25)', () => {
+    for (const el of ICONS.unmark) assert.equal(el.attrs.fill, 'none');
   });
 });
