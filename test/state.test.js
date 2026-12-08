@@ -61,6 +61,9 @@ import {
   renameSshAlias,
   isConfigOnly,
   activePersistentCount,
+  findOnAccess,
+  onAccessTargets,
+  loginRunCount,
   setConfigOnly,
   isConfigOnlyCandidate,
   presetConfigOnly,
@@ -1831,5 +1834,98 @@ describe('configOnly: Nur-Konfiguration-Hosts', () => {
     assert.equal(gh.pinned, false);
     assert.equal(gh.persistent, false);
     assert.deepEqual(buildView(hosts, base, []).configOnly, []);
+  });
+});
+
+describe('Einhängen bei Zugriff (onAccess)', () => {
+  const folder = { kind: 'ssh', alias: 'a', path: '/p' };
+  const host = { kind: 'ssh', alias: 'b' };
+  const share = { kind: 'smb', host: 'nas', share: 'F' };
+  const oa = (extra = {}) => ({ idleMinutes: 10, ...extra });
+
+  it('normalisiert onAccess: nur SSH, nur mit shared, Minuten ganzzahlig 1–1440', () => {
+    const t = (item) => normalizeTargets([item])[0];
+    assert.deepEqual(t({ ...host, target: '~/b', shared: true, onAccess: oa() }), { ...host, target: '~/b', shared: true, onAccess: { idleMinutes: 10 } });
+    assert.equal('onAccess' in t({ ...share, target: '~/f', shared: true, onAccess: oa() }), false);
+    assert.equal('onAccess' in t({ ...host, target: '~/b', onAccess: oa() }), false);
+    for (const bad of [0, 1441, 2.5, '10', null]) {
+      assert.equal('onAccess' in t({ ...host, target: '~/b', shared: true, onAccess: { idleMinutes: bad } }), false, String(bad));
+    }
+    assert.equal('onAccess' in t({ ...host, target: '~/b', shared: true, onAccess: 'x' }), false);
+    assert.equal(t({ ...host, target: '~/b', shared: true, onAccess: { idleMinutes: 1440 } }).onAccess.idleMinutes, 1440);
+  });
+
+  it('speichert followSymlinks nur bei genau true', () => {
+    const get = (v) => normalizeTargets([{ ...host, target: '~/b', shared: true, onAccess: { idleMinutes: 5, followSymlinks: v } }])[0].onAccess;
+    assert.deepEqual(get(true), { idleMinutes: 5, followSymlinks: true });
+    for (const v of ['ja', 1, false, undefined, null]) assert.deepEqual(get(v), { idleMinutes: 5 });
+  });
+
+  it('setTarget mit onAccess setzt shared und entfernt ⚓ desselben Eintrags', () => {
+    let s = setPersistent(emptyState(), host, true);
+    s = setPersistent(s, folder, true);
+    s = setTarget(s, host, '~/b', { onAccess: oa({ followSymlinks: true }) });
+    assert.deepEqual(s.targets, [{ ...host, target: '~/b', shared: true, onAccess: { idleMinutes: 10, followSymlinks: true } }]);
+    assert.deepEqual(s.persistent, [folder]);
+  });
+
+  it('setTarget: onAccess ohne Ziel oder bei SMB oder ungültig → INVALID', () => {
+    assert.throws(() => setTarget(emptyState(), host, null, { onAccess: oa() }), { code: 'INVALID' });
+    assert.throws(() => setTarget(emptyState(), share, '~/f', { onAccess: oa() }), { code: 'INVALID' });
+    assert.throws(() => setTarget(emptyState(), host, '~/b', { onAccess: { idleMinutes: 0 } }), { code: 'INVALID' });
+  });
+
+  it('setPersistent(true) wirft CONFLICT bei onAccess, false und andere Einträge nicht', () => {
+    const s = setTarget(emptyState(), host, '~/b', { onAccess: oa() });
+    assert.throws(() => setPersistent(s, { ...host, alias: 'B' }, true), { code: 'CONFLICT', message: 'Wird bei Zugriff eingehängt.' });
+    assert.deepEqual(setPersistent(s, host, false).persistent, []);
+    assert.deepEqual(setPersistent(s, folder, true).persistent, [folder]);
+    assert.deepEqual(setTarget(s, host, '~/b', { shared: true }).targets[0].onAccess, undefined);
+  });
+
+  it('resolveMountTarget, findOnAccess und targetsView liefern onAccess', () => {
+    const s = setTarget(setTarget(emptyState(), host, '~/b', { onAccess: oa() }), folder, '~/x', { shared: true });
+    assert.deepEqual(resolveMountTarget(s, host, '/home/u'), { path: '/home/u/b', shared: true, onAccess: { idleMinutes: 10, followSymlinks: false } });
+    assert.equal(resolveMountTarget(s, folder, '/home/u').onAccess, undefined);
+    assert.deepEqual(findOnAccess(s, { ...host, alias: 'B' }), { idleMinutes: 10, followSymlinks: false });
+    assert.equal(findOnAccess(s, folder), null);
+    assert.equal(findOnAccess(s, { kind: 'ssh', alias: 'zz' }), null);
+    const view = targetsView(s, '/home/u');
+    assert.deepEqual(view.find((t) => t.alias === 'b').onAccess, { idleMinutes: 10, followSymlinks: false });
+    assert.equal(view.find((t) => t.alias === 'a').onAccess, null);
+  });
+
+  it('onAccessTargets und loginRunCount zählen ohne Nur-Konfiguration', () => {
+    let s = setTarget(emptyState(), host, '~/b', { onAccess: oa({ followSymlinks: true }) });
+    s = setTarget(s, folder, '~/x', { onAccess: oa({ idleMinutes: 3 }) });
+    s = setTarget(s, { kind: 'ssh', alias: 'c' }, '~/c', { onAccess: oa() });
+    s = setPersistent(s, { kind: 'ssh', alias: 'd' }, true);
+    s = setConfigOnly(s, 'c', true);
+    const list = onAccessTargets(s);
+    assert.deepEqual(list.map((x) => [x.entry, x.target, x.idleMinutes, x.followSymlinks]), [
+      [host, '~/b', 10, true],
+      [folder, '~/x', 3, false]
+    ]);
+    assert.equal(loginRunCount(s), 3);
+    assert.equal(loginRunCount({}), 0);
+  });
+
+  it('buildView trennt Host und Ordner bei onAccess und waiting; eingehängt kommt nur aus mounted', () => {
+    const hosts = [{ alias: 'a', sourceFile: 'c' }, { alias: 'b', sourceFile: 'c' }];
+    let s = setTarget(emptyState(), { kind: 'ssh', alias: 'a', path: '/p' }, '~/x', { onAccess: oa() });
+    s = setTarget(s, { kind: 'ssh', alias: 'b' }, '~/b', { onAccess: oa() });
+    const access = (e) => (e.alias === 'b' && e.path === undefined ? 'waiting' : e.path === '/p' ? 'mounted' : 'off');
+    const mounted = [{ alias: 'a', remotePath: '/p', mountpoint: '/home/u/x', partial: true }];
+    const [a, b] = buildView(hosts, s, mounted, [], { access }).groups[0].hosts;
+    assert.deepEqual([a.onAccess, a.waiting, a.mounted, a.onAccessPaths, a.waitingPaths], [false, false, false, ['/p'], []]);
+    assert.deepEqual([b.onAccess, b.waiting, b.mounted, b.onAccessPaths, b.waitingPaths], [true, true, false, [], []]);
+    const access2 = (e) => (e.path === '/p' ? 'waiting' : 'off');
+    const [a2] = buildView(hosts, s, [], [], { access: access2 }).groups[0].hosts;
+    assert.deepEqual([a2.waiting, a2.waitingPaths], [false, ['/p']]);
+    // Standard: alles aus; waiting nur für Einträge mit onAccess.
+    const [a3] = buildView(hosts, s, []).groups[0].hosts;
+    assert.deepEqual([a3.waiting, a3.waitingPaths], [false, []]);
+    const [a4] = buildView(hosts, emptyState(), [], [], { access: () => 'waiting' }).groups[0].hosts;
+    assert.deepEqual([a4.onAccess, a4.waiting, a4.waitingPaths, a4.onAccessPaths], [false, false, [], []]);
   });
 });

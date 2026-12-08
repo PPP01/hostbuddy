@@ -2948,7 +2948,7 @@ describe('Eigene Mount-Ziele (#9)', () => {
       let res = await post('/api/targets', { entry: folder, target: '~/projekte/app', shared: false });
       assert.equal(res.status, 200);
       assert.deepEqual(h.getState().targets, [{ ...folder, target: '~/projekte/app' }]);
-      assert.deepEqual((await (await get('/api/hosts')).json()).targets, [{ ...folder, target: '~/projekte/app' }]);
+      assert.deepEqual((await (await get('/api/hosts')).json()).targets, [{ ...folder, target: '~/projekte/app', onAccess: null }]);
 
       res = await post('/api/targets', { entry: folder, target: `${h.home}/projekte/app2`, shared: true });
       assert.equal(res.status, 200);

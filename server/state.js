@@ -169,9 +169,19 @@ const overlapsTarget = (a, b) => {
 };
 
 /**
+ * Normalisiert »Einhängen bei Zugriff« (#15): `idleMinutes` ganzzahlig 1–1440, `followSymlinks` nur bei genau `true`
+ * gespeichert (Standard aus). Ungültiges ergibt undefined.
+ */
+function normalizeOnAccess(raw) {
+  if (!isPlainObject(raw) || !Number.isInteger(raw.idleMinutes) || raw.idleMinutes < 1 || raw.idleMinutes > 1440) return undefined;
+  return { idleMinutes: raw.idleMinutes, ...(raw.followSymlinks === true ? { followSymlinks: true } : {}) };
+}
+
+/**
  * Normalisiert die eigenen Mount-Ziele (#9): Eintrag wie `normalizeEntry` plus `target` (gespeicherte Form, muss sich
  * auflösen lassen) und `shared: true` nur bei SSH. Doppelte nach entryKey fallen weg, der erste bleibt. Ob ein Ziel
- * im Home liegt, prüft erst die Route (die Normalisierung kennt das Home nicht).
+ * im Home liegt, prüft erst die Route (die Normalisierung kennt das Home nicht). `onAccess` (#15) gilt nur bei SSH mit
+ * `shared: true`.
  */
 export function normalizeTargets(raw) {
   if (!Array.isArray(raw)) return [];
@@ -182,7 +192,9 @@ export function normalizeTargets(raw) {
     if (!entry || seen.has(entryKey(entry))) continue;
     if (expandTarget(item.target, PLACEHOLDER_HOME) === null) continue;
     seen.add(entryKey(entry));
-    out.push({ ...entry, target: item.target, ...(entry.kind === 'ssh' && item.shared === true ? { shared: true } : {}) });
+    const shared = entry.kind === 'ssh' && item.shared === true;
+    const onAccess = shared ? normalizeOnAccess(item.onAccess) : undefined;
+    out.push({ ...entry, target: item.target, ...(shared ? { shared: true } : {}), ...(onAccess ? { onAccess } : {}) });
   }
   return out;
 }
@@ -190,10 +202,15 @@ export function normalizeTargets(raw) {
 /**
  * Setzt (`stored` als bereits geprüfte, gespeicherte Form) oder entfernt (`null`) das eigene Ziel eines Eintrags.
  * Ein Ziel, das ein anderer Eintrag schon hat, ergibt CONFLICT; der Haken `shared` ist nur bei SSH erlaubt.
+ * Mit `onAccess` (#15, Einhängen bei Zugriff) wird `shared` immer gesetzt und ein ⚓ desselben Eintrags entfällt.
  */
-export function setTarget(state, entry, stored, { shared = false } = {}) {
-  if (shared && entry.kind !== 'ssh') {
+export function setTarget(state, entry, stored, { shared = false, onAccess = null } = {}) {
+  if ((shared || onAccess) && entry.kind !== 'ssh') {
     throw makeCodedError('INVALID', 'Freigabe für andere gibt es nur bei SSH.');
+  }
+  const access = onAccess ? normalizeOnAccess(onAccess) : undefined;
+  if (onAccess && (!access || stored === null)) {
+    throw makeCodedError('INVALID', 'Einhängen bei Zugriff braucht ein Ziel und 1–1440 Minuten.');
   }
   const key = entryKey(entry);
   const rest = normalizeTargets(state.targets).filter((t) => entryKey(t) !== key);
@@ -207,7 +224,10 @@ export function setTarget(state, entry, stored, { shared = false } = {}) {
   if (overlapping) {
     throw makeCodedError('INVALID', `Ziel überschneidet sich mit dem Ziel von ${entryLabel(overlapping)}.`);
   }
-  return { ...state, ...carry(state), targets: [...rest, { ...entry, target: stored, ...(shared ? { shared: true } : {}) }] };
+  const next = { ...entry, target: stored, ...(shared || access ? { shared: true } : {}), ...(access ? { onAccess: access } : {}) };
+  const updated = { ...state, ...carry(state), targets: [...rest, next] };
+  // Bei Zugriff und beim Login einhängen schließen sich aus.
+  return access ? setEntryMembership(updated, 'persistent', normalizeEntry(entry), false, { allowFolder: true }) : updated;
 }
 
 /** Eigenes Ziel eines Eintrags (Schreibweise des Alias egal) oder undefined. */
@@ -216,14 +236,30 @@ export function findTarget(state, entry) {
   if (!normalized) return undefined;
   const key = entryKey(normalized);
   const found = normalizeTargets(state.targets).find((t) => entryKey(t) === key);
-  return found ? { target: found.target, shared: found.shared === true } : undefined;
+  return found ? { target: found.target, shared: found.shared === true, ...(found.onAccess ? { onAccess: found.onAccess } : {}) } : undefined;
 }
 
-/** Eigenes Ziel als absoluter Pfad für das Einhängen (`{ path, shared }`) oder undefined. */
+// Einhängen bei Zugriff nach außen: followSymlinks immer als Boolean.
+const onAccessOut = (o) => ({ idleMinutes: o.idleMinutes, followSymlinks: o.followSymlinks === true });
+
+/** Einhängen bei Zugriff (#15) eines Eintrags (`{ idleMinutes, followSymlinks }`) oder null. */
+export function findOnAccess(state, entry) {
+  const found = findTarget(state, entry);
+  return found?.onAccess ? onAccessOut(found.onAccess) : null;
+}
+
+/** Alle Einträge mit Einhängen bei Zugriff, die der Automount-Dienst wirklich bedient (ohne Nur-Konfiguration-Hosts). */
+export function onAccessTargets(state) {
+  return normalizeTargets(state?.targets)
+    .filter((t) => t.onAccess && !(t.kind === 'ssh' && isConfigOnly(state, t.alias)))
+    .map(({ target, onAccess, shared: _shared, ...entry }) => ({ entry, target, ...onAccessOut(onAccess) }));
+}
+
+/** Eigenes Ziel als absoluter Pfad für das Einhängen (`{ path, shared, onAccess? }`) oder undefined. */
 export function resolveMountTarget(state, entry, home) {
   const found = findTarget(state, entry);
   if (!found || !targetUsable(state, found.target, home)) return undefined;
-  return { path: expandTarget(found.target, home), shared: found.shared };
+  return { path: expandTarget(found.target, home), shared: found.shared, ...(found.onAccess ? { onAccess: onAccessOut(found.onAccess) } : {}) };
 }
 
 /** Standard-Basisverzeichnis (#8), gespeicherte Form. */
@@ -254,7 +290,10 @@ function targetUsable(state, stored, home) {
 
 /** Ziele für die Oberfläche: wie gespeichert, ungültige mit `invalid: true` (werden beim Verwenden ignoriert). */
 export function targetsView(state, home) {
-  return normalizeTargets(state.targets).map((t) => (targetUsable(state, t.target, home) ? t : { ...t, invalid: true }));
+  return normalizeTargets(state.targets).map((t) => {
+    const view = { ...t, onAccess: t.onAccess ? onAccessOut(t.onAccess) : null };
+    return targetUsable(state, t.target, home) ? view : { ...view, invalid: true };
+  });
 }
 
 function normalizeMountBase(raw) {
@@ -368,6 +407,11 @@ export function isConfigOnly(state, alias) {
 /** Anzahl der Login-Einträge, die der Automount-Dienst wirklich einhängt (ohne Nur-Konfiguration-Hosts, #18). */
 export function activePersistentCount(state) {
   return (state?.persistent ?? []).filter((e) => !(e.kind === 'ssh' && isConfigOnly(state, e.alias))).length;
+}
+
+/** Anzahl der Einträge, die der Automount-Dienst beim Login bedient: Login-Einhängen plus Einhängen bei Zugriff (#15). */
+export function loginRunCount(state) {
+  return activePersistentCount(state) + onAccessTargets(state).length;
 }
 
 /** Kennzeichnet einen SSH-Alias als »Nur Konfiguration« oder hebt es auf; trägt ihn immer in presetChecked ein. */
@@ -1036,6 +1080,9 @@ export function setPersistent(state, entry, persistent) {
   if (!normalized || typeof persistent !== 'boolean') {
     throw makeCodedError('INVALID', 'Ungültiger Eintrag.');
   }
+  if (persistent && findOnAccess(state, normalized)) {
+    throw makeCodedError('CONFLICT', 'Wird bei Zugriff eingehängt.');
+  }
   return setEntryMembership(state, 'persistent', normalized, persistent, { allowFolder: true });
 }
 
@@ -1086,7 +1133,7 @@ export function migrateSmbGroups(state) {
 /**
  * Erzeugt das gruppierte Ansichtsmodell für die Oberfläche.
  */
-export function buildView(hosts, state, mounted, smbHosts = []) {
+export function buildView(hosts, state, mounted, smbHosts = [], { access = () => 'off' } = {}) {
   // Ganz-Host-Mount je Alias; Teilmounts (partial) zählen nicht als »eingehängt«, sondern stehen in `mounts`.
   const mountMap = new Map();
   const partialMap = new Map();
@@ -1105,6 +1152,8 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
   const pinnedKeys = new Set(favorites.filter((e) => e.level === 1).map(entryKey));
   const persistentEntries = normalizePinned(state.persistent).filter((e) => e.kind === 'ssh');
   const persistentSshKeys = new Set(persistentEntries.filter((e) => e.path === undefined).map(entryKey));
+  const onAccessEntries = onAccessTargets(state).map((t) => t.entry);
+  const onAccessSshKeys = new Set(onAccessEntries.filter((e) => e.path === undefined).map(entryKey));
   const passwordSet = new Set(normalizePasswords(state.passwords));
   const noRemoteSet = new Set(normalizeNoRemote(state.noRemote));
   const configOnlySet = new Set(normalizeConfigOnly(state.configOnly));
@@ -1121,6 +1170,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
     const groupName = groupKey !== undefined ? state.hostGroup[groupKey] : '';
     const ownFolders = sshFolders.filter((e) => e.alias.toLowerCase() === host.alias.toLowerCase());
     const mount = mountMap.get(host.alias.toLowerCase());
+    const ownOnAccess = onAccessEntries.filter((e) => e.path !== undefined && e.alias.toLowerCase() === host.alias.toLowerCase());
 
     const isCfgOnly = host.kind !== 'smb-server' && configOnlySet.has(host.alias.toLowerCase());
     const inGroup = Boolean(groupName) && groupSet.has(groupName);
@@ -1142,10 +1192,14 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
           persistentPaths: persistentEntries
             .filter((e) => e.path !== undefined && e.alias.toLowerCase() === host.alias.toLowerCase())
             .map((e) => e.path),
+          onAccessPaths: ownOnAccess.map((e) => e.path),
+          waitingPaths: ownOnAccess.filter((e) => access(e) === 'waiting').map((e) => e.path),
           favorites: ownFolders.map((e) => e.path).sort((a, b) => a.localeCompare(b, 'de')),
           pinnedPaths: ownFolders.filter((e) => e.level === 1).map((e) => e.path),
           pinned: pinnedKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
           persistent: persistentSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
+          onAccess: onAccessSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })),
+          waiting: onAccessSshKeys.has(entryKey({ kind: 'ssh', alias: host.alias })) && access({ kind: 'ssh', alias: host.alias }) === 'waiting',
           configOnly: isCfgOnly,
           hasPassword: passwordSet.has(passwordKey('ssh', host.alias)),
           remote: !noRemoteSet.has(host.alias.toLowerCase())
@@ -1153,7 +1207,7 @@ export function buildView(hosts, state, mounted, smbHosts = []) {
 
     if (isCfgOnly) {
       // Ausgeblendet, nicht gelöscht: Favoriten, Pins und Login-Einhängen bleiben im Zustand.
-      configOnlyHosts.push({ ...viewEntry, favorites: [], pinnedPaths: [], persistentPaths: [], pinned: false, persistent: false });
+      configOnlyHosts.push({ ...viewEntry, favorites: [], pinnedPaths: [], persistentPaths: [], onAccessPaths: [], waitingPaths: [], pinned: false, persistent: false, onAccess: false, waiting: false });
     } else if (inGroup) {
       buckets.get(groupName).push(viewEntry);
     } else {

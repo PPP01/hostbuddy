@@ -23,7 +23,7 @@ import {
   isRemoteEnabled,
   setConfigOnly,
   isConfigOnly,
-  activePersistentCount,
+  loginRunCount,
   presetConfigOnly,
   setFavoriteLevel,
   setFavoritesOrder,
@@ -299,7 +299,7 @@ export function createApp(deps) {
   // Einstellungen und Klappzustand hängen nicht von der SSH-Konfiguration ab.
   // Nach dem Speichern den Automount-Dienst abgleichen; dessen Hinweis (falls vorhanden) geht an die Oberfläche.
   async function syncAutomount(next) {
-    const sync = await automountService.sync(activePersistentCount(next));
+    const sync = await automountService.sync(loginRunCount(next));
     return sync?.note ? { note: sync.note } : {};
   }
 

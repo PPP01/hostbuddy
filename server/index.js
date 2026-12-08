@@ -17,7 +17,7 @@ import { createHostFile } from './hostfile.js';
 import { createRemote } from './remote.js';
 import { createSecrets } from './secrets.js';
 import { run as defaultRun } from './run.js';
-import { activePersistentCount, loadState, migrateStateFile, mountBasePath, saveState, smbLinkTargets } from './state.js';
+import { loadState, loginRunCount, migrateStateFile, mountBasePath, saveState, smbLinkTargets } from './state.js';
 import { expandTarget } from './targets.js';
 import { procMountsReader, readSystemProcMounts } from './procmounts.js';
 import { createWorkspace } from './workspace.js';
@@ -250,7 +250,7 @@ export async function main() {
 
     // Dienst beim Start abgleichen (verschobenes Projekt, von Hand deaktiviert); Fehler nur auf stderr.
     Promise.resolve()
-      .then(() => automountService.sync(activePersistentCount(loadState(statePath))))
+      .then(() => automountService.sync(loginRunCount(loadState(statePath))))
       .then((r) => {
         if (r?.note) process.stderr.write(`Hinweis: ${r.note}\n`);
       })
