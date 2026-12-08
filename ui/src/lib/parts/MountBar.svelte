@@ -28,11 +28,8 @@
   <div class="text">
     {#if target.mounted}
       Eingehängt unter <span class="mono">{target.mountLocation}</span>
-    {:else if target.waiting}
-      Wartet auf Zugriff
-      {#if ownTarget}· <span class="muted">Ziel</span> <span class="mono">{path}</span>{/if}
     {:else}
-      {wholeHost ? 'Ganzer Host nicht eingehängt' : 'Nicht eingehängt'}
+      {target.waiting ? 'Wartet auf Zugriff' : wholeHost ? 'Ganzer Host nicht eingehängt' : 'Nicht eingehängt'}
       {#if ownTarget}· <span class="muted">Ziel</span> <span class="mono">{path}</span>{/if}
     {/if}
     {#if info?.shared}<span class="muted">· für andere freigegeben</span>{/if}

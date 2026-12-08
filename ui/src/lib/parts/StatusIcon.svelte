@@ -4,7 +4,7 @@
   import StatusDot from './StatusDot.svelte';
 
   // Art-Symbol mit Zustand statt Statuspunkt: Umriss gedämpft (nicht eingehängt), gefüllt grün (eingehängt),
-  // linke Hälfte gefüllt (teilweise), grüner gestrichelter Umriss (wartet auf Zugriff, #15). Nur-Konfiguration-Hosts (#18) haben kein Art-Symbol und behalten den Punkt.
+  // linke Hälfte gefüllt (teilweise), grüner gestrichelter Umriss (wartet auf Zugriff, #15).
   // icon ersetzt das Symbol der Art, wo ein anderes schon eingeführt ist (Kacheln im Überblick: Freigabe als SMB).
   let { target, size = 16, icon = undefined } = $props();
 
@@ -50,7 +50,7 @@
     </svg>
   </span>
 {:else}
-  <!-- Punkt mittig in Symbolbreite, damit die Namen mit den Zeilen darüber fluchten. -->
+  <!-- Nur-Konfiguration-Hosts (#18) haben kein Art-Symbol und behalten den Punkt, mittig in Symbolbreite, damit die Namen mit den Zeilen darüber fluchten. -->
   <span class="dot-slot" style:width={`${size}px`}><StatusDot mounted={target.mounted} partial={target.partial} /></span>
 {/if}
 

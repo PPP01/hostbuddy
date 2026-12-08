@@ -180,20 +180,31 @@ export function mountTarget(host, path) {
   return { ...target, actions, toggle: actions.find((key) => key === 'mount' || key === 'unmount') };
 }
 
-// Zustand in Worten; Vorrang: partial (nicht selbst, aber etwas darunter eingehängt) > mounted > waiting (scharf,
+// Zustand eines Ziels; Vorrang: partial (nicht selbst, aber etwas darunter eingehängt) > mounted > waiting (scharf,
 // wartet auf Zugriff) > nicht eingehängt.
+export function mountState(target) {
+  if (target.partial) return 'partial';
+  if (target.mounted) return 'mounted';
+  return target.waiting ? 'waiting' : 'unmounted';
+}
+
+const STATE_TEXT = {
+  partial: 'Teilweise eingehängt',
+  mounted: 'Eingehängt',
+  waiting: 'Wartet auf Zugriff',
+  unmounted: 'Nicht eingehängt'
+};
+
+// Zustand in Worten.
 export function statusText(target) {
-  if (target.partial) return 'Teilweise eingehängt';
-  if (target.mounted) return 'Eingehängt';
-  return target.waiting ? 'Wartet auf Zugriff' : 'Nicht eingehängt';
+  return STATE_TEXT[mountState(target)];
 }
 
 // Art-Symbol mit Zustand für die Zeile; Nur-Konfiguration (#18) hat keins und behält den Statuspunkt (null).
 export function statusIconOf(target) {
   if (target.configOnly) return null;
   const entry = KIND_TABLE[target.kind];
-  const state = target.partial ? 'partial' : target.mounted ? 'mounted' : target.waiting ? 'waiting' : 'unmounted';
-  return { icon: entry.statusIcon, state, label: `${entry.kindLabel}: ${statusText(target)}` };
+  return { icon: entry.statusIcon, state: mountState(target), label: `${entry.kindLabel}: ${statusText(target)}` };
 }
 
 // Beschriftung in zwei Teilen: Name des Servers und gedämpfter Rest (»ha« + »/opt/fhem«, »nas« + »Filme«).

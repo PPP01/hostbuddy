@@ -34,6 +34,8 @@
   // Ein schon eingeschalteter Haken bleibt bedienbar, damit man ihn ausschalten kann.
   const accessBlock = $derived(onAccessBlock({ available: onAccessAvailable, hasPassword: request?.hasPassword === true }));
   const accessDisabled = $derived(accessBlock !== null && !onAccess);
+  // »Bei Zugriff einhängen« gibt immer für andere frei (allow_other).
+  const effectiveShared = $derived(shared || onAccess);
 
   // Beim Öffnen vorbelegen.
   $effect(() => {
@@ -71,7 +73,7 @@
   function onSubmit(e) {
     e.preventDefault();
     const access = isSsh && onAccess ? { idleMinutes: Number(idleMinutes), followSymlinks } : null;
-    save(value.trim() === '' ? null : value.trim(), isSsh && (shared || onAccess), access);
+    save(value.trim() === '' ? null : value.trim(), isSsh && effectiveShared, access);
   }
 </script>
 
@@ -126,7 +128,7 @@
         {/if}
       </div>
       <label class="check">
-        <input type="checkbox" checked={shared || onAccess} disabled={onAccess} onchange={(e) => (shared = e.currentTarget.checked)} aria-describedby={hintId} />
+        <input type="checkbox" checked={effectiveShared} disabled={onAccess} onchange={(e) => (shared = e.currentTarget.checked)} aria-describedby={hintId} />
         <span>Auch für andere Benutzer und Container freigeben</span>
       </label>
       <p class="hint" id={hintId}>
