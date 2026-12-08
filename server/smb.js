@@ -5,7 +5,7 @@ import { procMountEntries } from './procmounts.js';
 import { createKeyedQueue } from './queue.js';
 import { makeCodedError, makePermanentError, redactSecret } from './errors.js';
 import { run as defaultRun } from './run.js';
-import { runFailure } from './runFailure.js';
+import { runFailure, SUDO_DENIED_RE } from './runFailure.js';
 import { mountWith, occupiedError, unmountWith } from './mountFlow.js';
 import { CONTROL_CHARS_RE } from './paths.js';
 
@@ -293,13 +293,6 @@ export function defaultProbe(host, { port = 445, timeoutMs = 3000 } = {}) {
     socket.once('error', () => finish(false));
   });
 }
-
-// Sudo-Fehlermuster, die auf eine fehlende/falsche sudoers-Konfiguration
-// hinweisen (in dieser Reihenfolge nach mount-error-Mustern prüfen).
-// Schreibweise-unabhängig, damit »Sorry, user … is not allowed to execute …«
-// und »Sorry, try again.« erfasst werden.
-const SUDO_DENIED_RE =
-  /sudo: a password is required|is not allowed|is not in the sudoers|no tty present|sorry/i;
 
 /** NOT_INSTALLED-Fehler für fehlenden oder (per sudo) nicht freigegebenen CIFS-Helfer. */
 function helperMissingError() {

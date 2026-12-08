@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 /** Steuerzeichen (\x00-\x1f, \x7f); gemeinsam für Pfade, Namen und Zustandswerte. */
@@ -31,4 +32,13 @@ export function parseFolderPath(raw) {
   const normalized = normalizeRemotePath(raw);
   if (normalized === null || normalized === '') return { ok: false };
   return { ok: true, path: normalized === '/' ? undefined : normalized };
+}
+
+/** Ziel mit echtem Elternordner: so steht es in /proc/mounts und /etc/fstab, auch bei verlinktem Home. Nicht auflösbar → p. */
+export function realParentPath(p, fsImpl = fs) {
+  try {
+    return path.join(fsImpl.realpathSync(path.dirname(p)), path.basename(p));
+  } catch {
+    return p;
+  }
 }

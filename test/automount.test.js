@@ -507,6 +507,7 @@ describe('runAutomount: Einhängen bei Zugriff (#15)', () => {
     env.deps.home = '/home/u';
     env.deps.onAccess = {
       state: (name) => (mountedNames.includes(name) ? 'mounted' : 'off'),
+      agentSocket: () => '/run/user/1000/keyring/ssh',
       arm: async (args) => {
         armCalls.push(args);
         if (arm) await arm(args);

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createOnAccess, fstabAutomountAt, onAccessLinks, onAccessName, systemdPathUnit } from '../server/onAccess.js';
+import { createOnAccess, fstabAutomountAt, onAccessLinks, onAccessName, remotePathAllowed, systemdPathUnit } from '../server/onAccess.js';
+import { entryKey } from '../server/state.js';
 import { makeTempHome } from './helpers.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -523,5 +524,40 @@ describe('onAccessLinks', () => {
       ]
     };
     assert.deepEqual(onAccessLinks(state, '/home/patric'), new Map([[onAccessName({ alias: 'gut' }), '/home/patric/p/gut']]));
+  });
+});
+
+describe('onAccessName: Namen bestehender Units bleiben byte-gleich', () => {
+  // Die Bildung vor der Wiederverwendung von partialMountName, wörtlich als Referenz.
+  function referenceName({ alias, path: remotePath }) {
+    const raw = remotePath === undefined ? alias : `${alias}.${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
+    let slug = raw.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 55);
+    if (!/^[a-z0-9]/.test(slug)) slug = `x${slug}`.slice(0, 55);
+    return `${slug}-${hex(entryKey({ kind: 'ssh', alias, path: remotePath }))}`;
+  }
+
+  it('liefert für Ganz-Host und viele Pfade denselben Namen wie die frühere Bildung', () => {
+    const paths = [
+      undefined, '/', '/opt', '/opt/app', '/opt/app/sub/dir', '/a b/c', '/Gross/Klein', '/ä/ö', '/a.b/c_d-e', '/.hidden', '/-x', '/a/b/',
+      `/${'x'.repeat(80)}`, '/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/0/1/2/3/4/5/6/7/8/9', '/$HOME/`x`/(y)'
+    ];
+    for (const alias of ['ha', 'HA', 'nas-1', 'a.b', 'Server_2']) {
+      for (const p of paths) {
+        assert.equal(onAccessName({ alias, path: p }), referenceName({ alias, path: p }), `${alias} ${p}`);
+      }
+    }
+  });
+});
+
+describe('remotePathAllowed: spiegelt die Prüfung in system/ssm-automount', () => {
+  const allowed = ['/', '/opt', '/opt/app', '/opt/app/', '/a b/c', '/ä/ö', '/a..b', '/..a/b', '/a/b..', '/.hidden', '/a/./b', '/a//b', "/it's", '/a;b|c', '/$x`y`', '/a\u0080b'];
+  const refused = ['', 'opt', 'a/b', '/a,b', ',', '/a\\b', '/a/../b', '/..', '/../a', '/a/..', '/a/../', '/a\nb', '/a\tb', '/a\u0000b', '/a\u007fb', '/a\u001fb', null, undefined, 5, {}];
+
+  it('lässt die erlaubten Pfade zu', () => {
+    for (const p of allowed) assert.equal(remotePathAllowed(p), true, JSON.stringify(p));
+  });
+
+  it('lehnt die übrigen ab', () => {
+    for (const p of refused) assert.equal(remotePathAllowed(p), false, JSON.stringify(p));
   });
 });

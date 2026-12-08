@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeCodedError, makePermanentError } from './errors.js';
 import { decodeOctalEscapes, procMountEntries } from './procmounts.js';
-import { normalizeRemotePath } from './paths.js';
+import { normalizeRemotePath, realParentPath } from './paths.js';
+import { partialMountName } from './mounts.js';
 import { run as defaultRun } from './run.js';
-import { runFailure } from './runFailure.js';
+import { runFailure, SUDO_DENIED_RE } from './runFailure.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { entryKey, onAccessTargets, targetUsable } from './state.js';
 import { expandTarget } from './targets.js';
@@ -30,16 +31,13 @@ const CHECK_TIMEOUT_MS = 15000;
 export const HELPER_MISSING = 'Dafür fehlt der Helfer: sudo bin/install-automount';
 const TIMEOUT_TEXT = 'Server antwortet nicht (Zeitlimit beim Einhängen).';
 
-// Wie in smb.js: sudo verweigert (Regel fehlt oder verlangt ein Passwort).
-const SUDO_DENIED_RE = /sudo: a password is required|is not allowed|is not in the sudoers|no tty present|sorry/i;
-
 /**
  * Name eines Eintrags im Helferbaum: Alias (klein), bei Ordnern ».« plus Pfad-Slug wie partialMountName, auf
  * [a-z0-9._-] gefiltert und auf 55 Zeichen gekürzt, dann »-« und 8 Hex-Zeichen aus sha1 von entryKey. Hängt nur vom
  * Eintrag ab, nicht vom Ziel – ein Zielwechsel ändert also nur den Link. Erfüllt ^[a-z0-9][a-z0-9._-]{0,63}$.
  */
 export function onAccessName({ alias, path: remotePath }) {
-  const raw = remotePath === undefined ? alias : `${alias}.${remotePath.replace(/^\//, '').replaceAll('/', '-')}`;
+  const raw = remotePath === undefined ? alias : partialMountName(alias, remotePath);
   let slug = raw.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, NAME_SLUG_MAX);
   if (!/^[a-z0-9]/.test(slug)) slug = `x${slug}`.slice(0, NAME_SLUG_MAX);
   const hash = crypto.createHash('sha1').update(entryKey({ kind: 'ssh', alias, path: remotePath })).digest('hex');
@@ -67,10 +65,8 @@ export function onAccessLinks(state, home) {
  * der Server solche Ordner vorab mit Grund ablehnt, statt erst den Helfer scheitern zu lassen.
  */
 export function remotePathAllowed(remotePath) {
-  if (typeof remotePath !== 'string' || !remotePath.startsWith('/')) return false;
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(remotePath) || /[\\,]/.test(remotePath)) return false;
-  return !`${remotePath}/`.includes('/../');
+  if (typeof remotePath !== 'string' || !remotePath.startsWith('/') || remotePath.includes(',')) return false;
+  return normalizeRemotePath(remotePath) !== null;
 }
 
 // Zeichen, die systemd in Unit-Namen unverändert lässt (VALID_CHARS ohne »-« und »\«).
@@ -217,7 +213,7 @@ export function createOnAccess({
   /** Schaltet scharf; den Agenten gibt es nur als Socket unter /run/user/<uid>/ (der Helfer prüft ihn erneut). */
   function arm({ name, alias, remotePath = '/', idleMinutes = 10, followSymlinks = false }) {
     const agent = agentSocket();
-    const args = ['arm', name, alias, remotePath, agent, String(idleMinutes * 60), followSymlinks === true ? 'follow' : '-'];
+    const args = ['arm', name, alias, remotePath, agent, String(idleMinutes * 60), followSymlinks ? 'follow' : '-'];
     return callHelper(args, { action: 'Bei Zugriff einhängen ließ sich nicht einrichten' });
   }
 
@@ -319,7 +315,7 @@ export function createOnAccess({
       } else if (info?.isDirectory()) {
         // Erst /proc/mounts, dann readdir: ein Zugriff auf einen Mountpunkt (z. B. alter fstab-Automount) würde einhängen.
         // Der Kernel trägt den echten Pfad ein, daher zählt auch der Ordner unter dem aufgelösten Elternordner.
-        const real = path.join(fsImpl.realpathSync(path.dirname(targetPath)), path.basename(targetPath));
+        const real = realParentPath(targetPath, fsImpl);
         if (procMountEntries(readProcMounts()).some((e) => e.mountpoint === targetPath || e.mountpoint === real)) throw busy();
         if (fsImpl.readdirSync(targetPath).length > 0) throw busy();
         fsImpl.rmdirSync(targetPath);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findCoveringMount, resolveOpenPath } from './mounts.js';
-import { normalizeRemotePath, parseFolderPath } from './paths.js';
+import { normalizeRemotePath, parseFolderPath, realParentPath } from './paths.js';
 import { MODES as OPEN_MODES } from './workspace.js';
 import { ALIAS_RE, findHost } from './sshconfig.js';
 import { validateHostInput } from './hostfile.js';
@@ -236,15 +236,6 @@ function notes(...list) {
   return text ? { note: text } : {};
 }
 
-// Ziel mit echtem Elternordner: so steht es in /proc/mounts und /etc/fstab, auch bei verlinktem Home (#15).
-function realParentPath(p) {
-  try {
-    return path.join(fs.realpathSync(path.dirname(p)), path.basename(p));
-  } catch {
-    return p;
-  }
-}
-
 // »Bei Zugriff einhängen« im Body (#15): fehlt oder null = aus; sonst ein Objekt, followSymlinks nur als Boolean.
 // Minuten und Art prüft setTarget im Trockenlauf.
 function onAccessInputOk(raw) {
@@ -367,7 +358,7 @@ export function createApp(deps) {
       const mountTarget = resolveMountTarget(state, entry, home);
       if (!mountTarget) continue;
       try {
-        await onAccess.arm({ name, alias: entry.alias, remotePath: entry.path ?? '/', idleMinutes, followSymlinks });
+        await onAccess.arm({ name, alias: entry.alias, remotePath: entry.path, idleMinutes, followSymlinks });
         onAccess.syncLink(mountTarget.path, name, true);
       } catch (err) {
         errors.push(`${entryLabel(entry)}: ${err.message}`);

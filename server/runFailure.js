@@ -1,5 +1,9 @@
 import { makeCodedError, redactSecret } from './errors.js';
 
+// Sudo-Fehlermuster, die auf eine fehlende/falsche sudoers-Konfiguration hinweisen (smb.js, onAccess.js).
+// Schreibweise-unabhängig, damit »Sorry, user … is not allowed to execute …« und »Sorry, try again.« erfasst werden.
+export const SUDO_DENIED_RE = /sudo: a password is required|is not allowed|is not in the sudoers|no tty present|sorry/i;
+
 /**
  * Wertet das Ergebnis von run() für alle Werkzeuge gleich aus.
  * Liefert null bei Erfolg (Exit 0 ohne spawnError, ohne Zeitüberschreitung), sonst einen Error mit .code:

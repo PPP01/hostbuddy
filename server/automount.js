@@ -167,7 +167,7 @@ export async function runAutomount(deps) {
       // Ein bereits eingehängtes Ziel nie neu scharf schalten: Das würde die laufende Verbindung kappen.
       if (onAccess.state(name) !== 'mounted') {
         // Ohne Agent bleibt der Automount bis zum nächsten Scharfschalten ohne Schlüssel – Spur im Log (kein Verhaltenswechsel).
-        if (onAccess.agentSocket?.() === '-') log(`${label}: scharf ohne SSH-Agent (SSH_AUTH_SOCK fehlt oder liegt nicht unter /run/user/<uid>/)`);
+        if (onAccess.agentSocket() === '-') log(`${label}: scharf ohne SSH-Agent (SSH_AUTH_SOCK fehlt oder liegt nicht unter /run/user/<uid>/)`);
         try {
           await onAccess.arm({ name, alias: entry.alias, remotePath: entry.path, idleMinutes, followSymlinks });
         } catch (err) {
