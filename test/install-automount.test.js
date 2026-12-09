@@ -153,6 +153,30 @@ describe('install-automount', () => {
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   });
 
+  it('warnt nicht bei ausgeschaltetem log_input oder in Kommentaren', () => {
+    t.fakeAllPackages();
+    t.fakeVisudo(0);
+
+    // So sehen die eigenen Regeln aus: !log_input schaltet das Protokoll gerade aus
+    fs.writeFileSync(path.join(t.sudoersD, 'ssm-automount-tester'), 'Defaults!/usr/local/sbin/ssm-automount env_reset, !use_pty, !log_input\n');
+    fs.writeFileSync(path.join(t.tmp, 'sudoers'), '# Defaults log_input\nDefaults !log_stdin\n');
+
+    const r = t.runInstaller([], { SUDO_USER: 'tester' });
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /Warnung/);
+  });
+
+  it('warnt bei log_input hinter weiteren Optionen', () => {
+    t.fakeAllPackages();
+    t.fakeVisudo(0);
+
+    fs.writeFileSync(path.join(t.sudoersD, 'andere'), 'Defaults:tester !use_pty,log_input\n');
+
+    const r = t.runInstaller([], { SUDO_USER: 'tester' });
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+    assert.match(r.stdout, /Warnung: .*andere enthält log_input/);
+  });
+
   it('räumt temporäre Dateien auf, wenn visudo oder cp scheitert', () => {
     t.fakeAllPackages();
 
