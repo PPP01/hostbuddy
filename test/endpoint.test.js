@@ -8,8 +8,8 @@ import { PROTOCOL, endpointPath, readEndpoint, removeEndpoint, writeEndpoint } f
 const KEY = 'a'.repeat(64);
 
 describe('Endpunktdatei', () => {
-  it('liegt im Cache-Ordner von hostdock', () => {
-    assert.equal(endpointPath('/home/x'), '/home/x/.cache/hostdock/endpoint.json');
+  it('liegt im Cache-Ordner von hostbuddy', () => {
+    assert.equal(endpointPath('/home/x'), '/home/x/.cache/hostbuddy/endpoint.json');
   });
 
   it('schreibt atomar mit Modus 0600 und Protokollnummer', () => {

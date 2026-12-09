@@ -2,7 +2,7 @@ import { isValidHost, isValidPassword } from './smb.js';
 import { ALIAS_RE } from './sshconfig.js';
 import { makeCodedError } from './errors.js';
 import { run as defaultRun } from './run.js';
-import { APP_ID, APP_NAME, LEGACY_ID } from './appId.js';
+import { APP_ID, APP_NAME, LEGACY_IDS } from './appId.js';
 
 // Schlüsselbund-Zugriff über `secret-tool` (Paket libsecret-tools).
 // Jede Operation bekommt genau die Attribute application/kind/host;
@@ -38,13 +38,13 @@ function mapRunError(res) {
   return makeCodedError('KEYRING_FAILED', 'Schlüsselbund-Fehler.');
 }
 
-/** Attribut-Paare für secret-tool (application, kind, host); id = LEGACY_ID findet Einträge aus ssh-mounter. */
+/** Attribut-Paare für secret-tool (application, kind, host); id aus LEGACY_IDS findet Einträge aus früheren Namen. */
 const attrs = (kind, host, id = APP_ID) => ['application', id, 'kind', kind, 'host', host.toLowerCase()];
 
 /**
  * Schlüsselbund-Zugriff mit injizierbarem `run`.
  * Gibt { get, set, remove } zurück; alle Methoden sind async.
- * Einträge aus ssh-mounter (application=ssh-mounter) ziehen beim ersten Lesen auf den neuen Namen um.
+ * Einträge früherer Namen (LEGACY_IDS, neuester zuerst) ziehen beim ersten Lesen auf den neuen Namen um.
  */
 export function createSecrets(deps = {}) {
   const runFn = deps.run ?? defaultRun;
@@ -74,12 +74,14 @@ export function createSecrets(deps = {}) {
     );
   }
 
-  /** Entfernt einen Eintrag aus ssh-mounter; Fehler sind egal (dann bleibt er eben liegen). */
+  /** Entfernt die Einträge aller früheren Namen; Fehler sind egal (dann bleibt einer eben liegen). */
   async function clearLegacy(kind, host) {
-    try {
-      await runFn('secret-tool', ['clear', ...attrs(kind, host, LEGACY_ID)], { timeoutMs: 5000, env: ENV });
-    } catch {
-      // ignoriert
+    for (const id of LEGACY_IDS) {
+      try {
+        await runFn('secret-tool', ['clear', ...attrs(kind, host, id)], { timeoutMs: 5000, env: ENV });
+      } catch {
+        // ignoriert
+      }
     }
   }
 
@@ -94,19 +96,22 @@ export function createSecrets(deps = {}) {
     const current = await lookup(kind, host, APP_ID);
     if (current !== null) return current;
 
-    let legacy;
-    try {
-      legacy = await lookup(kind, host, LEGACY_ID);
-    } catch {
-      return null;
+    for (const id of LEGACY_IDS) {
+      let legacy;
+      try {
+        legacy = await lookup(kind, host, id);
+      } catch {
+        continue; // gescheiterter Lookup unter einem alten Namen gilt als »nicht gefunden«
+      }
+      if (legacy === null) continue;
+      try {
+        if ((await store(kind, host, legacy)).code === 0) await clearLegacy(kind, host);
+      } catch {
+        // Umziehen gescheitert: das Passwort gilt trotzdem, die alten Einträge bleiben.
+      }
+      return legacy;
     }
-    if (legacy === null) return null;
-    try {
-      if ((await store(kind, host, legacy)).code === 0) await clearLegacy(kind, host);
-    } catch {
-      // Umziehen gescheitert: das Passwort gilt trotzdem, der alte Eintrag bleibt.
-    }
-    return legacy;
+    return null;
   }
 
   /**
@@ -126,7 +131,7 @@ export function createSecrets(deps = {}) {
   }
 
   /**
-   * Löscht einen gespeicherten Schlüsselbund-Eintrag (auch einen aus ssh-mounter).
+   * Löscht einen gespeicherten Schlüsselbund-Eintrag (auch einen des früheren Namens).
    */
   async function remove({ kind, host }) {
     const invalid = validate(kind, host);

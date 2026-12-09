@@ -363,7 +363,7 @@ describe('createRunMemory', () => {
   it('Datei 0600, Ordner 0700, Rundreise', () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const dir = path.join(home, 'rt', 'hostdock');
+      const dir = path.join(home, 'rt', 'hostbuddy');
       const mem = createRunMemory(dir);
       assert.deepEqual(mem.load(), { firstRunAt: null, notified: [] });
       mem.save({ firstRunAt: 'T', notified: ['ssh:a'] });
@@ -615,8 +615,8 @@ describe('main: Verdrahtung des Login-Laufs (#15)', () => {
     const writes = [];
     const origWrite = process.stdout.write;
     try {
-      fs.mkdirSync(path.join(home, '.config', 'hostdock'), { recursive: true });
-      fs.writeFileSync(path.join(home, '.config', 'hostdock', 'state.json'), JSON.stringify({
+      fs.mkdirSync(path.join(home, '.config', 'hostbuddy'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.config', 'hostbuddy', 'state.json'), JSON.stringify({
         persistent: [],
         targets: [{ kind: 'ssh', alias: 'alpha', target: '~/ziel/a', shared: true, onAccess: { idleMinutes: 10 } }]
       }));

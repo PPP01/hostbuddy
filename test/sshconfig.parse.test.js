@@ -237,8 +237,8 @@ describe('parseSshConfig', () => {
   it('kennzeichnet Hosts der verwalteten Datei mit managed', () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const managed = write(home, '.ssh/hostdock.config', 'Host m\n    HostName 1.1.1.1\n');
-      const cfg = write(home, '.ssh/config', 'Include ~/.ssh/hostdock.config\nHost x\n    HostName 2.2.2.2\n');
+      const managed = write(home, '.ssh/hostbuddy.config', 'Host m\n    HostName 1.1.1.1\n');
+      const cfg = write(home, '.ssh/config', 'Include ~/.ssh/hostbuddy.config\nHost x\n    HostName 2.2.2.2\n');
       const { hosts } = parseSshConfig(cfg, { home, managedPath: managed });
       assert.equal(hosts.find((h) => h.alias === 'm').managed, true);
       assert.equal(hosts.find((h) => h.alias === 'x').managed, false);

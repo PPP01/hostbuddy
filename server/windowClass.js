@@ -1,5 +1,5 @@
 // Gibt die Fensterkennung des App-Fensters aus (für StartupWMClass in bin/install-desktop); bei unbekanntem
-// Browser nichts. Aufruf über `bin/hostdock --window-class`.
+// Browser nichts. Aufruf über `bin/hostbuddy --window-class`.
 
 import fs from 'node:fs';
 import os from 'node:os';

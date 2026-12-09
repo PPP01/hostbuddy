@@ -1,4 +1,4 @@
-// Startprogramm für bin/hostdock und die GNOME-Erweiterung: Server sicherstellen (starten, bei veraltetem
+// Startprogramm für bin/hostbuddy und die GNOME-Erweiterung: Server sicherstellen (starten, bei veraltetem
 // Code neu starten), Fenster anfordern, beenden. Spricht die API über den Client-Schlüssel aus endpoint.json.
 //
 // Aufruf: node server/client.js ensure|window|quit|ping
@@ -121,7 +121,7 @@ export async function ensure({
     if (!gone) throw new Error(`Laufender ${APP_NAME}-Server ließ sich nicht beenden.`);
   }
 
-  // Daten aus ssh-mounter übernehmen, bevor der neue Cache-Ordner entsteht – sonst gälte er als »schon vorhanden«.
+  // Daten aus dem früheren Namen übernehmen, bevor der neue Cache-Ordner entsteht – sonst gälte er als »schon vorhanden«.
   for (const n of (await migrate(home)).notes) process.stderr.write(`Hinweis: ${n}\n`);
 
   const cacheDir = appCacheDir(home);

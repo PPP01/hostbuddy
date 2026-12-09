@@ -3,11 +3,11 @@ set -euo pipefail
 
 SCRIPT_PATH="$(readlink -f "$0")"
 ROOT_DIR="$(dirname "$(dirname "$SCRIPT_PATH")")"
-EXEC_PATH="$ROOT_DIR/bin/hostdock"
-ICON_PATH="$ROOT_DIR/desktop/hostdock.svg"
+EXEC_PATH="$ROOT_DIR/bin/hostbuddy"
+ICON_PATH="$ROOT_DIR/desktop/hostbuddy.svg"
 # Früherer Name der App; nur für das Aufräumen beim Umstieg.
-LEGACY_ID="ssh-mounter"
-LEGACY_UUID="ssh-mounter@patric"
+LEGACY_ID="hostdock"
+LEGACY_UUID="hostdock@patric"
 
 escape_exec() {
   local s="$1"
@@ -20,7 +20,7 @@ escape_exec() {
 APPS_DIR="$HOME/.local/share/applications"
 EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
 
-# Umstieg von ssh-mounter: Konfiguration, Cache und systemd-Units übernehmen (idempotent), dann alte Links
+# Umstieg von hostdock: Konfiguration, Cache und systemd-Units übernehmen (idempotent), dann alte Links
 # entfernen – nur Symlinks, nie fremde Dateien gleichen Namens.
 "$EXEC_PATH" --migrate || echo "Hinweis: Übernahme aus $LEGACY_ID nicht vollständig (siehe oben)." >&2
 if [[ -L "$APPS_DIR/$LEGACY_ID.desktop" ]]; then rm -f "$APPS_DIR/$LEGACY_ID.desktop"; fi
@@ -28,7 +28,7 @@ rm -f "$ROOT_DIR/desktop/$LEGACY_ID.desktop"
 if [[ -L "$EXT_DIR/$LEGACY_UUID" ]]; then rm -f "$EXT_DIR/$LEGACY_UUID"; fi
 
 ESCAPED_EXEC="$(escape_exec "$EXEC_PATH")"
-DESKTOP_FILE="$ROOT_DIR/desktop/hostdock.desktop"
+DESKTOP_FILE="$ROOT_DIR/desktop/hostbuddy.desktop"
 mkdir -p "$APPS_DIR"
 
 # Die Datei liegt im Projekt (enthält den absoluten Pfad, daher nicht im Git);
@@ -36,7 +36,7 @@ mkdir -p "$APPS_DIR"
 cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=HostDock
+Name=HostBuddy
 Comment=Terminal, VS Code und Mounts für deine Server
 Exec="$ESCAPED_EXEC"
 Icon=$ICON_PATH
@@ -49,13 +49,13 @@ WM_CLASS="$("$EXEC_PATH" --window-class 2>/dev/null || true)"
 if [[ -n "$WM_CLASS" ]]; then
   echo "StartupWMClass=$WM_CLASS" >>"$DESKTOP_FILE"
 else
-  echo "Hinweis: Fensterkennung unbekannt – das Dock zeigt für HostDock evtl. kein Icon." >&2
+  echo "Hinweis: Fensterkennung unbekannt – das Dock zeigt für HostBuddy evtl. kein Icon." >&2
 fi
 
-ln -sfn "$DESKTOP_FILE" "$APPS_DIR/hostdock.desktop"
+ln -sfn "$DESKTOP_FILE" "$APPS_DIR/hostbuddy.desktop"
 
 # GNOME-Erweiterung (Tray-Menü): Symlink auf diesen Checkout und in die Liste der aktiven Erweiterungen eintragen.
-EXT_UUID="hostdock@patric"
+EXT_UUID="hostbuddy@patric"
 EXT_SRC="$ROOT_DIR/gnome-extension/$EXT_UUID"
 GSETTINGS="${SSM_GSETTINGS:-gsettings}"
 if [[ -d "$EXT_SRC" ]]; then

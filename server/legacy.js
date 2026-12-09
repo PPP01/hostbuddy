@@ -1,5 +1,6 @@
-// Einmalige Übernahme aus ssh-mounter (früherer Name): Konfiguration und Cache verschieben, alte systemd-Units
-// ersetzen. Idempotent und wirft nie; läuft beim Serverstart und über `bin/hostdock --migrate` (install-desktop).
+// Einmalige Übernahme aus dem früheren Namen (hostdock): Konfiguration, Cache und eigene SSH-Datei verschieben,
+// das Include in ~/.ssh/config umbiegen, alte systemd-Units ersetzen. Idempotent und wirft nie; läuft beim
+// Serverstart und über `bin/hostbuddy --migrate` (install-desktop).
 //
 // Aufruf: node server/legacy.js
 
@@ -7,18 +8,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LEGACY_ID, cacheDir, configDir, unitPrefix } from './appId.js';
+import { LEGACY_IDS, cacheDir, configDir, hostFilePath, unitPrefix } from './appId.js';
 import { createAutomountService } from './automountService.js';
 import { profileProcessIds } from './browser.js';
 import { request } from './client.js';
 import { endpointPath, readEndpoint } from './endpoint.js';
-import { isServerProcess } from './lifecycle.js';
+import { renameInclude } from './hostfile.js';
+import { looksLikeServerProcess } from './lifecycle.js';
 import { run as defaultRun } from './run.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER_ENTRY = path.join(ROOT_DIR, 'server', 'index.js');
-const OLD_MAIN = `${unitPrefix(LEGACY_ID)}.service`;
-const OLD_FAILED = `${unitPrefix(LEGACY_ID)}-failed.service`;
+const OLD_MAIN = `${unitPrefix(LEGACY_IDS[0])}.service`;
+const OLD_FAILED = `${unitPrefix(LEGACY_IDS[0])}-failed.service`;
 const STOP_TIMEOUT_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,8 +34,12 @@ async function waitUntil(check, timeoutMs, pollMs) {
   }
 }
 
-/** Alter Server aus diesem Checkout (PID der alten endpoint.json führt unser server/index.js aus)? */
-const defaultIsOldServer = (pid) => isServerProcess(pid, SERVER_ENTRY);
+/**
+ * Läuft unter der PID der alten endpoint.json noch ein server/index.js? Nur am Text erkannt, weil der
+ * Projektordner inzwischen umbenannt sein kann. Der eigene Prozess ist es nie, auch wenn die PID nach
+ * einem Neustart zufällig wieder an uns vergeben wurde.
+ */
+const defaultIsOldServer = (pid) => pid !== process.pid && looksLikeServerProcess(pid);
 
 /** Bittet den alten Server per /api/quit um das Ende und wartet darauf; true, wenn er beendet ist. */
 async function defaultStopOld(ep) {
@@ -51,7 +56,7 @@ async function defaultStopOld(ep) {
   return !defaultIsOldServer(ep.pid);
 }
 
-/** Verschiebt from nach to, wenn nur from existiert; sonst Hinweis bzw. nichts. */
+/** Verschiebt from nach to (Ordner oder Datei, Rechte bleiben), wenn nur from existiert; sonst Hinweis bzw. nichts. */
 function moveDir(from, to, moved, notes) {
   if (!fs.existsSync(from)) return false;
   if (fs.existsSync(to)) {
@@ -67,9 +72,32 @@ function moveDir(from, to, moved, notes) {
 /** Laufzeitdateien des alten Servers gehören nicht in den neuen Cache. */
 function removeRuntimeFiles(dir) {
   for (const name of fs.readdirSync(dir)) {
-    if (['endpoint.json', 'lock', `${LEGACY_ID}.code-workspace`].includes(name) || /^start-[0-9a-f]+\.html$/.test(name)) {
+    if (['endpoint.json', 'lock', `${LEGACY_IDS[0]}.code-workspace`].includes(name) || /^start-[0-9a-f]+\.html$/.test(name)) {
       fs.rmSync(path.join(dir, name), { force: true });
     }
+  }
+}
+
+/**
+ * Verschiebt die eigene SSH-Datei und biegt danach das Include in ~/.ssh/config um. Fehler landen als Hinweis,
+ * damit die Units trotzdem ersetzt werden; der nächste Lauf versucht das Include erneut.
+ */
+async function moveHostFile(home, now, moved, notes) {
+  const from = hostFilePath(home, LEGACY_IDS[0]);
+  const to = hostFilePath(home);
+  const configPath = path.join(home, '.ssh', 'config');
+  try {
+    const fileMoved = moveDir(from, to, moved, notes);
+    // Existieren beide, bleibt das Include auf der alten Datei, die ja weiter gilt.
+    if (!fs.existsSync(from)) {
+      if (await renameInclude({ configPath, from, to, home, now })) moved.push(configPath);
+      else if (fileMoved) {
+        const show = (p) => (p.startsWith(`${home}${path.sep}`) ? `~/${path.relative(home, p)}` : p);
+        notes.push(`In ${show(configPath)} fand sich kein Include auf ${show(from)} – bitte prüfen, ob ${show(to)} eingebunden ist.`);
+      }
+    }
+  } catch (err) {
+    notes.push(`Übernahme von ${from} unvollständig: ${err?.message ?? err}`);
   }
 }
 
@@ -90,11 +118,12 @@ async function replaceUnits({ unitDir, run, syncUnits }, moved, notes) {
 }
 
 /**
- * Übernimmt Konfiguration, Cache und Units aus ssh-mounter. Liefert { moved, notes }; wirft nie.
- * Läuft ein alter Server, wird er zuerst beendet; endet er nicht, bleiben die Ordner unberührt.
+ * Übernimmt Konfiguration, Cache, eigene SSH-Datei und Units aus dem früheren Namen. Liefert { moved, notes };
+ * wirft nie. Läuft ein alter Server, wird er zuerst beendet; endet er nicht, bleiben Ordner und SSH-Datei unberührt.
  */
 export async function migrateLegacy({
   home,
+  now = () => new Date(),
   unitDir = path.join(home, '.config', 'systemd', 'user'),
   run = defaultRun,
   isOldServer = defaultIsOldServer,
@@ -108,23 +137,24 @@ export async function migrateLegacy({
   const notes = [];
   try {
     let skipDirs = false;
-    const ep = readEndpoint(endpointPath(home, LEGACY_ID));
+    const ep = readEndpoint(endpointPath(home, LEGACY_IDS[0]));
     if (ep && isOldServer(ep.pid) && !(await stopOld(ep))) {
-      notes.push(`Alter ssh-mounter-Server läuft noch (PID ${ep.pid}) – Übernahme der Ordner übersprungen.`);
+      notes.push(`Alter ${LEGACY_IDS[0]}-Server läuft noch (PID ${ep.pid}) – Übernahme von Ordnern und SSH-Datei übersprungen; HostDock-Fenster schließen und bin/install-desktop erneut ausführen.`);
       skipDirs = true;
     }
     // Der Server beendet seine Fenster nur per SIGTERM; der Browser schreibt beim Herunterfahren noch ins Profil.
-    if (!skipDirs && !(await waitUntil(() => !profileBusy(path.join(cacheDir(home, LEGACY_ID), 'profile')), busyTimeoutMs, busyPollMs))) {
-      notes.push('Ein Browserfenster von ssh-mounter läuft noch – Übernahme der Ordner übersprungen.');
+    if (!skipDirs && !(await waitUntil(() => !profileBusy(path.join(cacheDir(home, LEGACY_IDS[0]), 'profile')), busyTimeoutMs, busyPollMs))) {
+      notes.push(`Ein Browserfenster von ${LEGACY_IDS[0]} läuft noch – Übernahme von Ordnern und SSH-Datei übersprungen; Fenster schließen und bin/install-desktop erneut ausführen.`);
       skipDirs = true;
     }
     if (!skipDirs) {
-      moveDir(configDir(home, LEGACY_ID), configDir(home), moved, notes);
-      if (moveDir(cacheDir(home, LEGACY_ID), cacheDir(home), moved, notes)) removeRuntimeFiles(cacheDir(home));
+      moveDir(configDir(home, LEGACY_IDS[0]), configDir(home), moved, notes);
+      if (moveDir(cacheDir(home, LEGACY_IDS[0]), cacheDir(home), moved, notes)) removeRuntimeFiles(cacheDir(home));
+      await moveHostFile(home, now, moved, notes);
     }
     await replaceUnits({ unitDir, run, syncUnits }, moved, notes);
   } catch (err) {
-    notes.push(`Übernahme aus ssh-mounter unvollständig: ${err?.message ?? err}`);
+    notes.push(`Übernahme aus ${LEGACY_IDS[0]} unvollständig: ${err?.message ?? err}`);
   }
   return { moved, notes };
 }

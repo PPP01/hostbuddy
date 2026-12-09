@@ -456,7 +456,7 @@
         </label>
       {:else}
         <button type="button" class="brand" title="Zum Überblick" onclick={() => (selection = null)}>
-          <span class="logo"><Icon name="logo" size={16} /></span>HostDock
+          <span class="logo"><Icon name="logo" size={16} /></span>HostBuddy
         </button>
       {/if}
       {#if columnsShown}

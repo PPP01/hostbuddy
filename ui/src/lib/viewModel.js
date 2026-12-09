@@ -11,8 +11,8 @@ export const DEFAULT_SETTINGS = { theme: 'system', codeOpen: 'replace', recentLi
 export const RECENT_LIMITS = [5, 10, 15, 20];
 
 export const CODE_MODES = [
-  { value: 'replace', label: 'Im HostDock-Fenster ersetzen' },
-  { value: 'add', label: 'Zusätzlich ins HostDock-Fenster' },
+  { value: 'replace', label: 'Im HostBuddy-Fenster ersetzen' },
+  { value: 'add', label: 'Zusätzlich ins HostBuddy-Fenster' },
   { value: 'new', label: 'Neues Fenster' }
 ];
 
@@ -256,11 +256,11 @@ export function findHostInGroups(groups, alias, configOnly = []) {
 }
 
 /**
- * Home-Verzeichnis, abgeleitet aus dem Pfad der eigenen Host-Datei (…/.ssh/hostdock.config) eines eigenen Hosts.
+ * Home-Verzeichnis, abgeleitet aus dem Pfad der eigenen Host-Datei (…/.ssh/hostbuddy.config) eines eigenen Hosts.
  * null, wenn kein eigener Host da ist oder der Pfad anders aussieht: dann zeigt tildePath alles unverändert.
  */
 export function homeDir(groups) {
-  const suffix = '/.ssh/hostdock.config';
+  const suffix = '/.ssh/hostbuddy.config';
   for (const group of groups) {
     for (const host of group.hosts) {
       if (host.managed && typeof host.sourceFile === 'string' && host.sourceFile.endsWith(suffix)) {

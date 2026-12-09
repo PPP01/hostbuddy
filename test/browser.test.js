@@ -7,9 +7,9 @@ import { makeTempHome } from './helpers.js';
 import { browserArgs, createBrowser, pickBrowser, windowClass } from '../server/browser.js';
 
 describe('pickBrowser', () => {
-  it('nimmt HOSTDOCK_BROWSER, wenn vorhanden, sonst nichts', () => {
-    assert.equal(pickBrowser({ HOSTDOCK_BROWSER: 'foo' }, (c) => c === 'foo'), 'foo');
-    assert.equal(pickBrowser({ HOSTDOCK_BROWSER: 'foo' }, () => false), null);
+  it('nimmt HOSTBUDDY_BROWSER, wenn vorhanden, sonst nichts', () => {
+    assert.equal(pickBrowser({ HOSTBUDDY_BROWSER: 'foo' }, (c) => c === 'foo'), 'foo');
+    assert.equal(pickBrowser({ HOSTBUDDY_BROWSER: 'foo' }, () => false), null);
   });
 
   it('bevorzugt microsoft-edge vor brave-browser', () => {
@@ -31,12 +31,12 @@ describe('browserArgs', () => {
   });
 });
 
-// Gemessen am 02.12.2026 (Edge, Wayland): msedge-__home_patric_.cache_hostdock_start-d710629b9eadcb32.html-Default
+// Schema gemessen am 02.12.2026 (Edge, Wayland) unter dem früheren Namen hostdock: msedge-__home_patric_.cache_hostdock_start-d710629b9eadcb32.html-Default
 describe('windowClass', () => {
   it('bildet die Fensterkennung von Edge aus dem Pfad der Startdatei', () => {
     assert.equal(
-      windowClass('microsoft-edge', '/home/patric/.cache/hostdock/start.html'),
-      'msedge-__home_patric_.cache_hostdock_start.html-Default'
+      windowClass('microsoft-edge', '/home/patric/.cache/hostbuddy/start.html'),
+      'msedge-__home_patric_.cache_hostbuddy_start.html-Default'
     );
     assert.equal(windowClass('microsoft-edge-stable', '/h/s.html'), 'msedge-__h_s.html-Default');
   });
@@ -79,7 +79,7 @@ describe('createBrowser', () => {
     await assert.rejects(browser.open('file:///s.html'), /Kein unterstützter Browser gefunden \(microsoft-edge oder brave-browser\)\./);
   });
 
-  it('beendet nur Browser-Hauptprozesse mit dem hostdock-Profil', () => {
+  it('beendet nur Browser-Hauptprozesse mit dem hostbuddy-Profil', () => {
     const { home: procRoot, cleanup } = makeTempHome();
     try {
       const proc = (pid, args) => {

@@ -1,8 +1,0 @@
-{
-  "uuid": "hostdock@patric",
-  "name": "HostDock",
-  "description": "Schnellstart für SSH-Terminal, VS Code und Mounts aus HostDock.",
-  "shell-version": ["46"],
-  "session-modes": ["user", "unlock-dialog"],
-  "version": 1
-}

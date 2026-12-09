@@ -1,3 +1,3 @@
-# HostDock
+# HostBuddy
 
 @.claude/lessons.md

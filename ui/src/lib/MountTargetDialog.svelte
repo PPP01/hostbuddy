@@ -246,7 +246,7 @@
     {#if showPathHint}
       <p class="hint" id={pathHintId}>
         Tab ergänzt Ordnernamen wie in der Konsole, Umschalt+Tab verlässt das Feld. Das Ordnersymbol zeigt die Ordner im
-        Home-Verzeichnis. Fehlende Ordner legt HostDock beim Einhängen an.
+        Home-Verzeichnis. Fehlende Ordner legt HostBuddy beim Einhängen an.
       </p>
     {/if}
     {#if suggestions}

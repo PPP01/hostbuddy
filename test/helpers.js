@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export function makeTempHome() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hostdock-test-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hostbuddy-test-'));
   return {
     home,
     cleanup() {

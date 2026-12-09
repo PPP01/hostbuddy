@@ -50,7 +50,7 @@
       shared ? sharedReason : busy && !ignoreBusy ? 'Erst aushängen.' : undefined;
     const editReason = reasonFor(foreign);
     const removeReason = reasonFor(false);
-    // Umschalten (#18) gilt auch für fremde Hosts: es ändert nur den HostDock-Zustand, nicht die SSH-Datei.
+    // Umschalten (#18) gilt auch für fremde Hosts: es ändert nur den HostBuddy-Zustand, nicht die SSH-Datei.
     const configOnlyReason = !host.configOnly && busy ? 'Erst aushängen.' : undefined;
     return [
       {
@@ -73,7 +73,7 @@
       }
     ];
   });
-  const sourceLabel = $derived(foreign ? tildePath(host.sourceFile, home) : '~/.ssh/hostdock.config');
+  const sourceLabel = $derived(foreign ? tildePath(host.sourceFile, home) : '~/.ssh/hostbuddy.config');
   const headExtra = $derived([...(recentExtra?.(target) ?? []), ...hostItems]);
   const isFolder = $derived(target.kind === KIND.SSH_FOLDER);
 </script>
@@ -116,7 +116,7 @@
       />
     </div>
     {#if target.configOnly}
-      <p class="note">Nur Konfiguration – HostDock bietet für diesen Eintrag keine Server-Aktionen an, z. B. weil er nur für git den Schlüssel festlegt.</p>
+      <p class="note">Nur Konfiguration – HostBuddy bietet für diesen Eintrag keine Server-Aktionen an, z. B. weil er nur für git den Schlüssel festlegt.</p>
     {:else}
       <MountBar {target} {actions} {disabled} />
       <ActionRow {target} {actions} />
@@ -170,8 +170,8 @@
 
 <ConfirmDialog
   open={confirmAdopt}
-  title={`${host.alias} in HostDock übernehmen?`}
-  text={`Der Eintrag zieht aus ${sourceLabel} nach ~/.ssh/hostdock.config um (beide Dateien werden vorher gesichert). Er steht dann vor allen Einträgen in ~/.ssh/config, auch vor Host *: Seine Werte haben damit Vorrang vor allgemeinen Vorgaben.`}
+  title={`${host.alias} in HostBuddy übernehmen?`}
+  text={`Der Eintrag zieht aus ${sourceLabel} nach ~/.ssh/hostbuddy.config um (beide Dateien werden vorher gesichert). Er steht dann vor allen Einträgen in ~/.ssh/config, auch vor Host *: Seine Werte haben damit Vorrang vor allgemeinen Vorgaben.`}
   confirmLabel="Übernehmen"
   onConfirm={() => {
     confirmAdopt = false;

@@ -204,7 +204,7 @@
       <input type="checkbox" bind:checked={configOnly} disabled={submitting} />
       Nur Konfiguration (kein Server, z. B. für git)
     </label>
-    <small>Der Eintrag bleibt in der SSH-Konfiguration, HostDock bietet dafür aber keine Server-Aktionen an.</small>
+    <small>Der Eintrag bleibt in der SSH-Konfiguration, HostBuddy bietet dafür aber keine Server-Aktionen an.</small>
   </div>
 
   <!-- Bei »Nur Konfiguration« ohne Bedeutung: der Wert bleibt erhalten, falls der Haken wieder entfällt. -->

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { APP_ID, APP_NAME } from './appId.js';
 import { makeCodedError } from './errors.js';
 import { run as defaultRun } from './run.js';
 import {
@@ -25,7 +26,7 @@ const CONTROL_RE_GLOBAL = new RegExp(CONTROL_RE.source, 'g');
 const DIRECTIVE_RE = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/;
 
 export const HOST_FILE_HEADER =
-  '# Von HostDock verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostDock bei jeder Änderung neu.';
+  `# Von ${APP_NAME} verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt ${APP_NAME} bei jeder Änderung neu.`;
 
 // where: { field: 'alias' } oder { option: <Index in options> }, damit der Dialog den Fehler am Feld zeigt.
 const fail = (error, where = {}) => ({ ok: false, error, ...where });
@@ -181,7 +182,7 @@ async function replaceFile(filePath, before, content, { verify, backup = true, n
 }
 
 const UNSUPPORTED_MESSAGE =
-  '~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). ' +
+  `~/.ssh/${APP_ID}.config enthält Einträge, die ${APP_NAME} nicht verwaltet (z. B. Host *, Match). ` +
   'Bitte nach ~/.ssh/config verschieben.';
 
 // Zeile für Meldungen: ohne Steuerzeichen, auf etwa 60 Zeichen gekürzt.
@@ -251,6 +252,47 @@ const sameOptions = (a, b) =>
 function includeTarget(managedPath, home) {
   const rel = path.relative(home, managedPath);
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel}` : managedPath;
+}
+
+// Ein Argument einer Include-Zeile, wie es splitTokens zerlegt: in "…", in '…' oder bis zum Leerraum.
+const INCLUDE_ARG_RE = /"([^"]*)"|'([^']*)'|(\S+)/g;
+
+/**
+ * Biegt in configPath jedes Include-Muster, das auf `from` zeigt, auf `to` um. Andere Muster, der Rest
+ * der Zeile und alle übrigen Zeilen bleiben unverändert. Schreibt atomar mit Sicherung, aber nur, wenn
+ * ein Muster passt; liefert dann true. Fehlt configPath, false. Wirft bei Schreibfehlern und (CONFIG_INVALID),
+ * wenn die Datei kein gültiges UTF-8 ist, weil das Zurückschreiben fremde Bytes verfälschen würde.
+ */
+export function renameInclude({ configPath, from, to, home, now = () => new Date() }) {
+  return enqueue(async () => {
+    const config = readTarget(configPath);
+    if (!config.exists) return false;
+    if (!Buffer.from(config.content, 'utf8').equals(fs.readFileSync(config.target))) {
+      throw makeCodedError(
+        'CONFIG_INVALID',
+        `${includeTarget(configPath, home)} ist kein gültiges UTF-8 – Include bitte von Hand von ${includeTarget(from, home)} auf ${includeTarget(to, home)} ändern.`
+      );
+    }
+    const wanted = path.resolve(from);
+    const target = includeTarget(to, home);
+    const replacement = /\s/.test(target) ? `"${target}"` : target;
+    let changed = false;
+    const lines = config.content.split('\n').map((line) => {
+      const eol = line.endsWith('\r') ? '\r' : '';
+      const text = eol ? line.slice(0, -1) : line;
+      const m = INCLUDE_RE.exec(text);
+      if (m === null) return line;
+      const args = m[1].replace(INCLUDE_ARG_RE, (raw, dq, sq, bare) => {
+        if (expandPattern(dq ?? sq ?? bare, home) !== wanted) return raw;
+        changed = true;
+        return replacement;
+      });
+      return text.slice(0, text.length - m[1].length) + args + eol;
+    });
+    if (!changed) return false;
+    await replaceFile(configPath, config, lines.join('\n'), { now });
+    return true;
+  });
 }
 
 /**
@@ -323,7 +365,7 @@ export function createHostFile({
   function requireManaged(hosts, alias) {
     const host = findHost(hosts, alias);
     if (!host) throw makeCodedError('UNKNOWN_HOST', `Unbekannter Host »${alias}«.`);
-    if (!host.managed) throw makeCodedError('NOT_MANAGED', `Host »${alias}« wird nicht von HostDock verwaltet.`);
+    if (!host.managed) throw makeCodedError('NOT_MANAGED', `Host »${alias}« wird nicht von ${APP_NAME} verwaltet.`);
     return host;
   }
 

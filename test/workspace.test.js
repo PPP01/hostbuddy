@@ -7,7 +7,7 @@ import { createWorkspace } from '../server/workspace.js';
 
 function setup(opts = {}) {
   const { home, cleanup } = makeTempHome();
-  const file = path.join(home, 'cache', 'hostdock.code-workspace');
+  const file = path.join(home, 'cache', 'hostbuddy.code-workspace');
   const calls = [];
   const launcher = {
     async openWorkspace(f) {
@@ -96,7 +96,7 @@ test('Dateimodus 0600 und keine temporären Reste', async () => {
     await t.ws.open('/a', 'replace');
     await t.ws.open('/b', 'add');
     assert.equal(fs.statSync(t.file).mode & 0o777, 0o600);
-    assert.deepEqual(fs.readdirSync(path.dirname(t.file)), ['hostdock.code-workspace']);
+    assert.deepEqual(fs.readdirSync(path.dirname(t.file)), ['hostbuddy.code-workspace']);
   } finally { t.cleanup(); }
 });
 

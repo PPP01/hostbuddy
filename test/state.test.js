@@ -89,7 +89,7 @@ describe('loadState & saveState', () => {
   it('führt Laden/Speichern-Rundlauf aus und legt korruptes JSON beiseite', () => {
     const { home, cleanup } = makeTempHome();
     try {
-      const statePath = path.join(home, '.config/hostdock/state.json');
+      const statePath = path.join(home, '.config/hostbuddy/state.json');
       const empty = loadState(statePath);
       assert.deepEqual(empty, { seeded: false, groups: [], hostGroup: {}, favorites: [], persistent: [], targets: [], recent: [], settings: DEFAULT_SETTINGS, collapsed: [], order: {}, smb: [], smbGrouped: false, passwords: [], noRemote: [], configOnly: [], presetChecked: [] });
 
@@ -233,7 +233,7 @@ describe('Einstellungen und Zuklappen', () => {
   function withState(content, fn) {
     const { home, cleanup } = makeTempHome();
     try {
-      const p = path.join(home, '.config/hostdock/state.json');
+      const p = path.join(home, '.config/hostbuddy/state.json');
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, JSON.stringify(content), 'utf8');
       fn(p);
@@ -372,7 +372,7 @@ describe('Favoriten', () => {
   function withDir(fn) {
     const { home, cleanup } = makeTempHome();
     try {
-      const p = path.join(home, '.config/hostdock/state.json');
+      const p = path.join(home, '.config/hostbuddy/state.json');
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fn(p);
     } finally {
@@ -604,7 +604,7 @@ describe('Reihenfolge (order)', () => {
   function withState(content, fn) {
     const { home, cleanup } = makeTempHome();
     try {
-      const p = path.join(home, '.config/hostdock/state.json');
+      const p = path.join(home, '.config/hostbuddy/state.json');
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, JSON.stringify(content), 'utf8');
       fn(p);

@@ -137,8 +137,8 @@ describe('viewModel', () => {
     assert.deepEqual(orderedCodeModes('add').map((m) => m.value), ['add', 'replace', 'new']);
     assert.deepEqual(orderedCodeModes('new').map((m) => m.value), ['new', 'replace', 'add']);
     assert.deepEqual(orderedCodeModes('x'), CODE_MODES);
-    assert.equal(CODE_MODES[0].label, 'Im HostDock-Fenster ersetzen');
-    assert.equal(CODE_MODES[1].label, 'Zusätzlich ins HostDock-Fenster');
+    assert.equal(CODE_MODES[0].label, 'Im HostBuddy-Fenster ersetzen');
+    assert.equal(CODE_MODES[1].label, 'Zusätzlich ins HostBuddy-Fenster');
   });
 
   it('Aktions-Menüpunkte beschriften und rufen run mit dem Schlüssel', () => {
@@ -1359,7 +1359,7 @@ describe('Verlauf im Detailkopf', () => {
 describe('homeDir und tildePath', () => {
   const groups = [{ name: '', hosts: [
     { alias: 'fremd', managed: false, sourceFile: '/home/p/.ssh/config' },
-    { alias: 'eigen', managed: true, sourceFile: '/home/p/.ssh/hostdock.config' }
+    { alias: 'eigen', managed: true, sourceFile: '/home/p/.ssh/hostbuddy.config' }
   ] }];
 
   it('homeDir leitet das Home-Verzeichnis aus der eigenen Datei ab', () => {
