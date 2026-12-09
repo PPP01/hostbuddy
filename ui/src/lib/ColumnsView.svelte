@@ -25,12 +25,12 @@
     onDeleteHost,
     onSetConfigOnly,
     onAdoptHost,
-    searchOpen = false,
+    query = '',
     selection = $bindable(null),
     sideWidth = $bindable(0)
   } = $props();
 
-  // searchOpen: Suchfeld der Seitenleiste (Lupe in der Kopfzeile von App).
+  // query: Suchbegriff aus dem Suchfeld der Kopfzeile (App), gefiltert wird in TabbedList.
   // sideWidth: gemessene Breite der Seitenleiste; App richtet daran Stift und Lupe in der Kopfzeile aus.
 
   const picked = $derived(resolveSelection(view.groups, smbEntries(smb), selection, view.configOnly));
@@ -138,7 +138,7 @@
 
 <div class="columns" class:dragging bind:this={containerEl}>
   <aside class="side" aria-label="Server" bind:this={leftEl} bind:offsetWidth={sideWidth} style:flex-basis={shownWidth}>
-    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit} {searchOpen}>
+    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit} {query}>
       {#snippet row(host, handle, menuExtra, path, pinMark)}
         {@render item(mountTarget(host, path), handle, menuExtra, pinMark)}
       {/snippet}

@@ -21,7 +21,8 @@
 
   // row(host, handle, menuExtra, path, pinMark) zeichnet eine Zeile im Reiterinhalt; pinMark false blendet das
   // Pinned-Kennzeichen aus (im Reiter »Pinned« ist jeder Eintrag gepinnt).
-  // searchOpen: Suchfeld eingeblendet (Lupe in der Kopfzeile von App); standardmäßig aus und nicht gespeichert.
+  // query: Suchbegriff aus dem Suchfeld der Kopfzeile (App). Mit Suchbegriff stehen die Treffer aller drei Reiter
+  // untereinander; ein Klick auf einen Reiter zeigt nur dessen Treffer.
   let {
     view,
     smb = [],
@@ -32,7 +33,7 @@
     onError,
     onToggleEdit,
     row,
-    searchOpen = false
+    query = ''
   } = $props();
 
   const uid = $props.id();
@@ -56,23 +57,28 @@
 
   // Startreiter einmalig beim Einblenden; spätere Änderungen an den gepinnten Einträgen wechseln den Reiter nicht.
   let tab = $state(initialTab(loadTab(), untrack(() => view.favorites.filter((e) => e.level === 1).length)));
-  // Suchbegriff: bleibt beim Reiterwechsel stehen, wird nicht gespeichert.
-  let query = $state('');
   let tabEls = $state([]);
-  let searchEl = $state();
 
-  // Lupe an: Feld fokussieren. Lupe aus: Suchbegriff leeren, sonst filterte ein unsichtbarer Begriff weiter.
+  const filtering = $derived(query.trim() !== '');
+
+  // Reiterfilter während der Suche, getrennt vom gemerkten Reiter: null = Treffer aller drei Reiter untereinander.
+  // Jede neue Suche beginnt ohne Filter; nach der Suche gilt wieder der gemerkte Reiter.
+  let searchTab = $state(null);
   $effect(() => {
-    if (searchOpen) searchEl?.focus();
-    else untrack(() => (query = ''));
+    if (!filtering) untrack(() => (searchTab = null));
   });
+  // Angezeigter Inhalt: ein Reiter oder null (alle Abschnitte).
+  const current = $derived(filtering ? searchTab : tab);
 
   // Beim Einschalten des Bearbeiten-Modus auf »Alle« wechseln (ohne zu speichern); danach bleibt der Reiterwechsel frei.
   let wasEditing = false;
   $effect(() => {
     const editing = editMode;
     untrack(() => {
-      if (editing && !wasEditing) tab = 'all';
+      if (editing && !wasEditing) {
+        tab = 'all';
+        if (filtering) searchTab = 'all';
+      }
       wasEditing = editing;
     });
   });
@@ -103,8 +109,6 @@
     }
   }
 
-  const filtering = $derived(query.trim() !== '');
-
   // Links stehen nur gepinnte Einträge (Stufe 1); Stufe 2 (nur Stern) erscheint im rechten Panel.
   const pinnedEntries = $derived(view.favorites.filter((e) => e.level === 1));
   const pinnedRows = $derived(resolveEntries(pinnedEntries, view.groups, smb));
@@ -113,7 +117,7 @@
   const recentRows = $derived(resolveEntries(view.recent, view.groups, smb));
   // Gleiches ID-Schema wie bei den Favoriten; der Zeitpunkt steht als Tooltip am Eintrag.
   const recentVisible = $derived(
-    favoriteItems(recentRows.filter((r) => matchesQuery(r.host, query))).map((item) => ({
+    favoriteItems(recentRows.filter((r) => matchesQuery(r.host, query, smbShareNames(r.host, smb), r.path))).map((item) => ({
       ...item,
       title: `Eingehängt am ${new Date(item.entry.at).toLocaleString('de-DE')}`
     }))
@@ -126,7 +130,12 @@
   const configOnlyVisible = $derived(filterConfigOnly(view.configOnly ?? [], query));
   const configOnlyShown = $derived(filtering || configOnlyOpen);
 
+  // Ohne Suche: Reiter wählen und merken. Mit Suche: nur nach dem Reiter filtern, ein zweiter Klick hebt das auf.
   function select(id) {
+    if (filtering) {
+      searchTab = searchTab === id ? null : id;
+      return;
+    }
     tab = id;
     saveTab(id);
   }
@@ -135,14 +144,9 @@
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     const next = (index + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
-    select(TABS[next].id);
+    if (filtering) searchTab = TABS[next].id;
+    else select(TABS[next].id);
     tabEls[next]?.focus();
-  }
-
-  function onQueryKeydown(e) {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    query = '';
   }
 
   async function refreshQuietly() {
@@ -179,33 +183,75 @@
   {@render row(item.host, undefined, recentMenu(item.entry))}
 {/snippet}
 
-<div class="tabbed">
-  {#if searchOpen}
-    <label class="search">
-      <Icon name="search" size={16} />
-      <input
-        type="search"
-        placeholder="Server suchen …"
-        aria-label="Server suchen"
-        autocomplete="off"
-        spellcheck="false"
-        bind:this={searchEl}
-        bind:value={query}
-        onkeydown={onQueryKeydown}
-      />
-    </label>
-  {/if}
+{#snippet pinnedList()}
+  <EntryList
+    items={pinnedVisible}
+    sortable={!filtering}
+    emptyText={pinnedRows.length === 0
+      ? 'Noch nichts gepinnt – in der Detailansicht oder per Rechtsklick pinnen.'
+      : 'Keine Treffer.'}
+    onReorder={reorder}
+    row={pinnedRow}
+  />
+{/snippet}
 
+{#snippet recentList()}
+  <EntryList
+    items={recentVisible}
+    emptyText={recentRows.length === 0 ? 'Noch nichts über die App eingehängt.' : 'Keine Treffer.'}
+    row={recentRow}
+  />
+{/snippet}
+
+{#snippet allList()}
+  {#if filtering && allView.groups.length === 0 && configOnlyVisible.length === 0}
+    <p class="empty">Keine Treffer.</p>
+  {:else}
+    {#if !filtering || allView.groups.length > 0}
+      <SortableLayout view={allView} editMode={editMode && !filtering} {disabled} {api} {onRefresh} {onError} {row} />
+    {/if}
+    {#if !editMode && configOnlyVisible.length > 0}
+      <!-- Nicht Teil von Drag & Drop: die Hosts stehen nicht in den Gruppen. -->
+      <section class="config-only">
+        <header>
+          <button
+            type="button"
+            class="toggle"
+            aria-expanded={configOnlyShown}
+            aria-controls={`${uid}-config-only`}
+            title={configOnlyShown ? 'Bereich zuklappen' : 'Bereich aufklappen'}
+            aria-label={`Nur Konfiguration ${configOnlyShown ? 'zuklappen' : 'aufklappen'}`}
+            disabled={filtering}
+            onclick={() => (configOnlyOpen = !configOnlyOpen)}
+          >
+            <Icon name={configOnlyShown ? 'chevronDown' : 'chevronRight'} size={14} />
+            <span class="name">Nur Konfiguration</span>
+            <span class="count">({configOnlyVisible.length})</span>
+          </button>
+        </header>
+        {#if configOnlyShown}
+          <div id={`${uid}-config-only`} class="body">
+            {#each configOnlyVisible as host (host.alias)}
+              {@render row(host)}
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {/if}
+{/snippet}
+
+<div class="tabbed">
   <div class="seg" role="tablist" aria-label="Serverlisten">
     {#each TABS as t, i (t.id)}
       <button
         type="button"
         role="tab"
         id={`${uid}-tab-${t.id}`}
-        aria-selected={tab === t.id}
+        aria-selected={current === t.id}
         aria-controls={`${uid}-panel`}
-        tabindex={tab === t.id ? 0 : -1}
-        class:on={tab === t.id}
+        tabindex={current === t.id || (current === null && i === 0) ? 0 : -1}
+        class:on={current === t.id}
         bind:this={tabEls[i]}
         onclick={() => select(t.id)}
         onkeydown={(e) => onTabKeydown(e, i)}
@@ -240,60 +286,46 @@
     </div>
   {/if}
 
-  <div class="panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${tab}`}>
-    {#if tab === 'pinned'}
-      <EntryList
-        items={pinnedVisible}
-        sortable={!filtering}
-        emptyText={pinnedRows.length === 0
-          ? 'Noch nichts gepinnt – in der Detailansicht oder per Rechtsklick pinnen.'
-          : 'Keine Treffer.'}
-        onReorder={reorder}
-        row={pinnedRow}
-      />
-    {:else if tab === 'recent'}
-      <EntryList
-        items={recentVisible}
-        emptyText={recentRows.length === 0 ? 'Noch nichts über die App eingehängt.' : 'Keine Treffer.'}
-        row={recentRow}
-      />
+  <div
+    class="panel"
+    role="tabpanel"
+    id={`${uid}-panel`}
+    aria-labelledby={current ? `${uid}-tab-${current}` : undefined}
+    aria-label={current ? undefined : 'Suchtreffer'}
+  >
+    {#if current === null}
+      <!-- Suche ohne Reiterfilter: Treffer je Reiter untereinander; Abschnitte ohne Treffer entfallen. -->
+      {@const allHits = allView.groups.length > 0 || configOnlyVisible.length > 0}
+      {#if pinnedVisible.length === 0 && recentVisible.length === 0 && !allHits}
+        <p class="empty">Keine Treffer.</p>
+      {/if}
+      {#if pinnedVisible.length > 0}
+        <section class="hits">
+          <h3><Icon name="pinned" size={14} filled />Pinned</h3>
+          {@render pinnedList()}
+        </section>
+      {/if}
+      {#if recentVisible.length > 0}
+        <section class="hits">
+          <h3><Icon name="recent" size={14} />Zuletzt</h3>
+          {@render recentList()}
+        </section>
+      {/if}
+      {#if allHits}
+        <section class="hits">
+          <h3><Icon name="host" size={14} />Alle</h3>
+          {@render allList()}
+        </section>
+      {/if}
+    {:else if current === 'pinned'}
+      {@render pinnedList()}
+    {:else if current === 'recent'}
+      {@render recentList()}
       {#if view.recent.length > 0}
         <div class="clear"><Button size="sm" icon="close" label="Verlauf leeren" onclick={clearRecent} /></div>
       {/if}
-    {:else if filtering && allView.groups.length === 0 && configOnlyVisible.length === 0}
-      <p class="empty">Keine Treffer.</p>
     {:else}
-      {#if !filtering || allView.groups.length > 0}
-        <SortableLayout view={allView} editMode={editMode && !filtering} {disabled} {api} {onRefresh} {onError} {row} />
-      {/if}
-      {#if !editMode && configOnlyVisible.length > 0}
-        <!-- Nicht Teil von Drag & Drop: die Hosts stehen nicht in den Gruppen. -->
-        <section class="config-only">
-          <header>
-            <button
-              type="button"
-              class="toggle"
-              aria-expanded={configOnlyShown}
-              aria-controls={`${uid}-config-only`}
-              title={configOnlyShown ? 'Bereich zuklappen' : 'Bereich aufklappen'}
-              aria-label={`Nur Konfiguration ${configOnlyShown ? 'zuklappen' : 'aufklappen'}`}
-              disabled={filtering}
-              onclick={() => (configOnlyOpen = !configOnlyOpen)}
-            >
-              <Icon name={configOnlyShown ? 'chevronDown' : 'chevronRight'} size={14} />
-              <span class="name">Nur Konfiguration</span>
-              <span class="count">({configOnlyVisible.length})</span>
-            </button>
-          </header>
-          {#if configOnlyShown}
-            <div id={`${uid}-config-only`} class="body">
-              {#each configOnlyVisible as host (host.alias)}
-                {@render row(host)}
-              {/each}
-            </div>
-          {/if}
-        </section>
-      {/if}
+      {@render allList()}
     {/if}
   </div>
 </div>
@@ -308,41 +340,12 @@
     gap: 10px;
   }
 
-  .search,
   .seg,
   .editbar {
     flex: none;
   }
 
-  /* Suchfeld und Segment-Schalter nach Kombi (.search, .seg). */
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    box-sizing: border-box;
-    padding: 0 10px;
-    border: 1px solid var(--linie);
-    border-radius: 8px;
-    background: var(--grund);
-    color: var(--gedaempft);
-  }
-
-  .search:focus-within {
-    outline: 2px solid var(--akzent);
-    outline-offset: -1px;
-  }
-
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    outline: none;
-  }
-
+  /* Segment-Schalter nach Kombi (.seg). */
   .seg {
     display: flex;
     gap: 2px;
@@ -430,6 +433,32 @@
     margin: 0 -12px;
     padding: 0 12px 12px;
     overflow-y: auto;
+  }
+
+  /* Abschnitte der Suche (Pinned, Zuletzt, Alle): Kopf wie im Überblick, aber in Textfarbe, damit er sich von
+     den gedämpften Gruppenköpfen abhebt; ab dem zweiten Abschnitt mit Trennlinie. */
+  .hits {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hits + .hits {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--linie);
+  }
+
+  .hits h3 {
+    margin: 0 0 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text);
   }
 
   /* Der globale Leertext (theme.css) ist kleiner; hier bleibt die Listenschrift. */

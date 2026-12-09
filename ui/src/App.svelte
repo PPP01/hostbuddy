@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import { createApi } from './lib/api.js';
   import { DEFAULT_SETTINGS, resolveTheme, findEntry, resolveSelection, findHostInGroups, smbEntries, withFavorites, mountedItems, targetInfo, needsLogin, loginErrorText } from './lib/viewModel.js';
   import { smbServerAlias } from './lib/mountTarget.js';
@@ -41,6 +42,10 @@
   let selection = $state(null);
   // Suchfeld der Seitenleiste: per Lupe in der Kopfzeile ein- und ausblenden, startet ausgeblendet.
   let searchOpen = $state(false);
+  // Suchbegriff des Felds in der Kopfzeile; gefiltert wird in der Seitenleiste (TabbedList).
+  let query = $state('');
+  let lensEl = $state();
+  let searchEl = $state();
   // Breite der Seitenleiste (von ColumnsView gemessen): Stift und Lupe stehen rechtsbündig über ihr.
   let sideWidth = $state(0);
   let serverCodeOpened = false;
@@ -356,6 +361,31 @@
     editMode = false;
   }
 
+  // Lupe an: Feld fokussieren (ausdrücklich, denn autofocus greift nicht, solange die Lupe den Fokus hat).
+  // Lupe aus: Suchbegriff leeren, sonst filterte ein unsichtbarer Begriff weiter.
+  async function toggleSearch() {
+    searchOpen = !searchOpen;
+    if (!searchOpen) {
+      query = '';
+      return;
+    }
+    await tick();
+    searchEl?.focus();
+  }
+
+  // Escape leert erst den Suchbegriff und schließt danach die Suche; der Fokus geht zurück auf die Lupe.
+  async function onQueryKeydown(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (query !== '') {
+      query = '';
+      return;
+    }
+    toggleSearch();
+    await tick();
+    lensEl?.focus();
+  }
+
   function toggleEditMode() {
     if (editMode) endEditMode();
     else editMode = true;
@@ -409,9 +439,26 @@
          Stift (Gruppen sortieren) und Lupe (Suchfeld). Abzug von der Spaltenbreite: Innenabstand der Kopfzeile
          links (16 px), Innenabstand (12 px) und Trennlinie (1 px) der Seitenleiste rechts. -->
     <div class="hdr-side" style:width={columnsShown && sideWidth > 0 ? `${sideWidth - 29}px` : undefined}>
-      <button type="button" class="brand" title="Zum Überblick" onclick={() => (selection = null)}>
-        <span class="logo"><Icon name="logo" size={16} /></span>HostDock
-      </button>
+      {#if searchOpen && columnsShown}
+        <!-- Bei offener Suche steht das Feld an der Stelle von Logo und Namen. -->
+        <label class="hdr-search">
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            placeholder="Server suchen …"
+            aria-label="Server suchen"
+            autocomplete="off"
+            spellcheck="false"
+            bind:this={searchEl}
+            bind:value={query}
+            onkeydown={onQueryKeydown}
+          />
+        </label>
+      {:else}
+        <button type="button" class="brand" title="Zum Überblick" onclick={() => (selection = null)}>
+          <span class="logo"><Icon name="logo" size={16} /></span>HostDock
+        </button>
+      {/if}
       {#if columnsShown}
         <div class="hdr-tools">
           <button
@@ -433,7 +480,8 @@
             title={searchOpen ? 'Suche ausblenden' : 'Server suchen'}
             aria-label="Suchfeld"
             aria-expanded={searchOpen}
-            onclick={() => (searchOpen = !searchOpen)}
+            bind:this={lensEl}
+            onclick={toggleSearch}
           >
             <Icon name="search" size={16} />
           </button>
@@ -510,7 +558,7 @@
       {onDeleteHost}
       {onSetConfigOnly}
       {onAdoptHost}
-      {searchOpen}
+      {query}
       bind:selection
       bind:sideWidth
     />
@@ -608,7 +656,38 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
+  }
+
+  /* Suchfeld nach Kombi (.search), so hoch wie Stift und Lupe; füllt den Platz von Logo und Namen. */
+  .hdr-search {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid var(--linie);
+    border-radius: 8px;
+    background: var(--grund);
+    color: var(--gedaempft);
+  }
+
+  .hdr-search:focus-within {
+    outline: 2px solid var(--akzent);
+    outline-offset: -1px;
+  }
+
+  .hdr-search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    outline: none;
   }
 
   .hdr-tools {
