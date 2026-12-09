@@ -119,10 +119,16 @@ if ! check_packages; then
 fi
 
 # -- Logging-Warnung --
+# Eingeschaltetes log_input/log_stdin: nicht in Kommentaren und nicht
+# negiert (!log_input schaltet aus, so steht es in den eigenen Regeln).
+# Ein einzelnes grep statt einer Pipe: Mit pipefail könnte grep -q per
+# SIGPIPE einen Treffer als Fehler melden.
+LOGGING_RE='^([^#]*[^!#_[:alnum:]])?(log_input|log_stdin)([^_[:alnum:]]|$)'
+
 warn_logging() {
   # Hauptdatei prüfen
   if [[ -f "$SUDOERS_FILE" ]]; then
-    if grep -qE '(log_input|log_stdin)' "$SUDOERS_FILE" 2>/dev/null; then
+    if grep -qE "$LOGGING_RE" "$SUDOERS_FILE" 2>/dev/null; then
       echo "Warnung: $SUDOERS_FILE enthält log_input/log_stdin – stdin wird protokolliert"
     fi
   fi
@@ -130,7 +136,7 @@ warn_logging() {
   if [[ -d "$SUDOERS_DIR" ]]; then
     for f in "$SUDOERS_DIR"/*; do
       [[ -f "$f" ]] || continue
-      if grep -qE '(log_input|log_stdin)' "$f" 2>/dev/null; then
+      if grep -qE "$LOGGING_RE" "$f" 2>/dev/null; then
         echo "Warnung: $f enthält log_input/log_stdin – stdin wird protokolliert"
       fi
     done
