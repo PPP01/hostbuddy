@@ -44,6 +44,26 @@ check_tree_dir() {
   fi
 }
 
+# Prüft den Benutzerordner (Verzeichnis, kein Symlink, Eigentümer gleich
+# EUID) und stellt ihn auf Gruppe des Benutzers und Modus 0750: allow_other
+# öffnet die Mounts darunter, der Ordner hält andere Benutzer trotzdem
+# draußen. Stellt auch Ordner älterer Versionen (0755) um. Der Baum darüber
+# gehört root, niemand sonst kann den Eintrag zwischen Prüfung und chmod
+# austauschen.
+secure_user_dir() {
+  if [[ -L "$user_dir" ]]; then
+    die "Symlink im Baum: »$user_dir«" 3
+  fi
+  if [[ ! -d "$user_dir" ]]; then
+    die "Kein Verzeichnis: »$user_dir«" 3
+  fi
+  if [[ "$(stat -c %u "$user_dir")" -ne $EUID ]]; then
+    die "Falscher Eigentümer: »$user_dir«" 3
+  fi
+  chown "$EUID:$gid" "$user_dir"
+  chmod 0750 "$user_dir"
+}
+
 # Gibt 0 zurück, wenn am Mountpunkt ein Mount des Typs $2 steht. Über
 # findmnt -C (ohne Kanonisierung): Der Mountpunkt selbst wird nie per
 # stat angefasst, das würde den Automount auslösen. Nach einem Zugriff
@@ -175,11 +195,11 @@ stop_units() {
 
 # -- Arm --
 if [[ "$cmd" == "arm" ]]; then
-  # Baum anlegen – jede Komponente einzeln mit 0755, damit umask 077 nicht greift
-  for dir in "$TREE" "$user_dir"; do
-    [[ -d "$dir" ]] || install -d -m 0755 "$dir"
-    check_tree_dir "$dir"
-  done
+  # Baum anlegen – jede Komponente einzeln mit festem Modus, damit umask 077 nicht greift
+  [[ -d "$TREE" ]] || install -d -m 0755 "$TREE"
+  check_tree_dir "$TREE"
+  [[ -e "$user_dir" || -L "$user_dir" ]] || install -d -m 0750 "$user_dir"
+  secure_user_dir
 
   # Nichts abreißen, was gerade eingehängt ist
   if has_mount "$mp" fuse.sshfs; then
@@ -226,7 +246,7 @@ if [[ "$cmd" == "disarm" ]]; then
 
   if [[ -e "$user_dir" || -L "$user_dir" ]]; then
     check_tree_dir "$TREE"
-    check_tree_dir "$user_dir"
+    secure_user_dir
     rmdir "$mp" 2>/dev/null || true
   fi
   exit 0
@@ -238,7 +258,7 @@ if [[ "$cmd" == "unmount" ]]; then
     exit 0
   fi
   check_tree_dir "$TREE"
-  check_tree_dir "$user_dir"
+  secure_user_dir
 
   umount_opts=(-c)
   if [[ "${2:-}" == "--lazy" ]]; then

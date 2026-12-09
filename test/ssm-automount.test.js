@@ -218,7 +218,7 @@ describe('ssm-automount', () => {
     return ['arm', a.name, a.alias, a.path, a.agent, a.idle, a.follow];
   };
 
-  it('arm ruft systemd-mount mit den festen Optionen und legt den Baum mit 0755 an', () => {
+  it('arm ruft systemd-mount mit den festen Optionen und legt den Baum an', () => {
     const r = t.runHelper(arm());
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
 
@@ -234,8 +234,22 @@ describe('ssm-automount', () => {
       mp
     ].join('\n') + '\n');
 
-    for (const dir of [t.run, path.join(t.run, user), mp]) {
-      assert.equal(fs.statSync(dir).mode & 0o777, 0o755, `Modus von ${dir}`);
+    assert.equal(fs.statSync(t.run).mode & 0o777, 0o755);
+    assert.equal(fs.statSync(mp).mode & 0o777, 0o755);
+    const userDir = fs.statSync(path.join(t.run, user));
+    assert.equal(userDir.mode & 0o777, 0o750, 'nur Eigentümer und Gruppe kommen hinein');
+    assert.equal(userDir.gid, gid);
+  });
+
+  it('stellt einen Benutzerordner älterer Versionen (0755) auf 0750 um', () => {
+    const userDir = path.join(t.run, user);
+    for (const args of [arm(), ['unmount', 'ha-1a2b'], ['disarm', 'ha-1a2b']]) {
+      fs.mkdirSync(userDir, { recursive: true });
+      fs.chmodSync(userDir, 0o755);
+      if (args[0] === 'unmount') t.setMounts('autofs', 'fuse.sshfs');
+      const r = t.runHelper(args);
+      assert.equal(r.status, 0, `${args[0]}: ${r.stderr}`);
+      assert.equal(fs.statSync(userDir).mode & 0o777, 0o750, args[0]);
     }
   });
 

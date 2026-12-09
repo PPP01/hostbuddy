@@ -284,7 +284,7 @@
         <p class="hint" id={accessReasonId}>{accessBlock}</p>
       {:else if showAccessHint}
         <p class="hint" id={accessHintId}>
-          Bei Zugriff hängt root ein. Damit du die Dateien siehst, sind sie für alle Benutzer dieses Rechners lesbar (allow_other).
+          Bei Zugriff hängt root ein. Damit du die Dateien siehst, ist die Freigabe (allow_other) dabei immer an; andere Benutzer dieses Rechners lässt der Einhängeordner trotzdem nicht hinein.
           Schaltet »Beim Login einhängen« aus.
         </p>
       {/if}
