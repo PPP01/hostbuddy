@@ -30,6 +30,7 @@
   class:selected={mark === 'selected'}
   class:related={mark === 'related'}
   class:busy={st.busy}
+  class:has-quick={!!target.toggle}
   oncontextmenu={(e) => openContextMenu(e, actions.menuFor(target, menuExtra))}
 >
   {@render handle?.()}
@@ -131,7 +132,7 @@
     color: var(--akzenttext);
   }
 
-  /* Die Schnellaktion liegt über den Kennzeichen und erscheint erst bei Überfahren, Tastaturfokus (:focus-visible)
+  /* Die Schnellaktion steht rechts in der Zeile und erscheint erst bei Überfahren, Tastaturfokus (:focus-visible)
      oder Auswahl; laufende Aktionen lassen sie stehen. opacity statt visibility, damit sie per Tab erreichbar bleibt. */
   .quick {
     position: absolute;
@@ -148,5 +149,14 @@
   .item.busy .quick {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  /* Solange sie sichtbar ist, hält die Zeile ihr den Platz frei (28 px Knopf + Abstand): Pinned- und Fehlerzeichen
+     rücken nach links, ein langer Name wird früher gekürzt, statt darunter zu laufen. */
+  .item.has-quick:hover .select,
+  .item.has-quick:has(:global(:focus-visible)) .select,
+  .item.has-quick.selected .select,
+  .item.has-quick.busy .select {
+    padding-right: 34px;
   }
 </style>
