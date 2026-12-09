@@ -1,6 +1,6 @@
 // Einmalige Übernahme aus dem früheren Namen (hostdock): Konfiguration, Cache und eigene SSH-Datei verschieben,
 // das Include in ~/.ssh/config umbiegen, alte systemd-Units ersetzen. Idempotent und wirft nie; läuft beim
-// Serverstart und über `bin/hostdock --migrate` (install-desktop).
+// Serverstart und über `bin/hostbuddy --migrate` (install-desktop).
 //
 // Aufruf: node server/legacy.js
 

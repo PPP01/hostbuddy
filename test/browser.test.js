@@ -31,7 +31,7 @@ describe('browserArgs', () => {
   });
 });
 
-// Gemessen am 02.12.2026 (Edge, Wayland): msedge-__home_patric_.cache_hostbuddy_start-d710629b9eadcb32.html-Default
+// Schema gemessen am 02.12.2026 (Edge, Wayland) unter dem früheren Namen hostdock: msedge-__home_patric_.cache_hostdock_start-d710629b9eadcb32.html-Default
 describe('windowClass', () => {
   it('bildet die Fensterkennung von Edge aus dem Pfad der Startdatei', () => {
     assert.equal(

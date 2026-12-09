@@ -886,7 +886,7 @@ export function createApp(deps) {
 
   // Aliase (klein geschrieben) mit laufendem Einhängen bzw. laufendem Schreiben der Host-Datei, je mit Zähler, weil
   // mehrere Einhängungen desselben Hosts gleichzeitig laufen können. Prüfen und Eintragen geschehen ohne `await`
-  // dazwischen. Gilt nur im Prozess des Servers; `bin/hostdock --automount` läuft separat und ist nicht abgedeckt.
+  // dazwischen. Gilt nur im Prozess des Servers; `bin/hostbuddy --automount` läuft separat und ist nicht abgedeckt.
   const mountingAliases = new Map();
   const writingAliases = new Map();
 

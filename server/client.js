@@ -1,4 +1,4 @@
-// Startprogramm für bin/hostdock und die GNOME-Erweiterung: Server sicherstellen (starten, bei veraltetem
+// Startprogramm für bin/hostbuddy und die GNOME-Erweiterung: Server sicherstellen (starten, bei veraltetem
 // Code neu starten), Fenster anfordern, beenden. Spricht die API über den Client-Schlüssel aus endpoint.json.
 //
 // Aufruf: node server/client.js ensure|window|quit|ping

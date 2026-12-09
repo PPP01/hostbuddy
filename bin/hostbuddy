@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Startet HostDock.
+# Startet HostBuddy.
 #   ohne Argumente  Fenster zeigen (über die GNOME-Erweiterung, sonst Server sicherstellen und Fenster anfordern)
 #   --background    nur den Server sicherstellen (startet ihn bzw. startet ihn bei neuem Code neu); für die Erweiterung
 #   --automount     dauerhafte Einträge einhängen (systemd-Benutzerdienst)
-#   --migrate       Daten aus ssh-mounter (früherer Name) übernehmen; für bin/install-desktop
+#   --migrate       Daten aus hostdock (früherer Name) übernehmen; für bin/install-desktop
 #   --window-class  Fensterkennung des App-Fensters ausgeben (StartupWMClass); für bin/install-desktop
 set -euo pipefail
 umask 077
@@ -37,8 +37,8 @@ fi
 
 # Mit der GNOME-Erweiterung zeigt diese das Fenster (sie kann es unter Wayland auch nach vorn holen).
 if [[ -z "$MODE" && "${SSM_NO_DBUS:-}" != "1" ]] && command -v gdbus >/dev/null 2>&1; then
-  if gdbus call --session --timeout 5 --dest org.gnome.Shell --object-path /de/patric/HostDock \
-    --method de.patric.HostDock.ShowWindow >/dev/null 2>&1; then
+  if gdbus call --session --timeout 5 --dest org.gnome.Shell --object-path /de/patric/HostBuddy \
+    --method de.patric.HostBuddy.ShowWindow >/dev/null 2>&1; then
     exit 0
   fi
 fi
@@ -51,7 +51,7 @@ ui_is_stale() {
   local newer
   newer="$(find "$ROOT_DIR/ui/src" "$ROOT_DIR/ui/index.html" "$ROOT_DIR/vite.config.js" \
     "$ROOT_DIR/package.json" "$ROOT_DIR/package-lock.json" \
-    "$ROOT_DIR/ui/public" "$ROOT_DIR/desktop/hostdock.svg" \
+    "$ROOT_DIR/ui/public" "$ROOT_DIR/desktop/hostbuddy.svg" \
     -newer "$UI_STAMP" -print -quit 2>/dev/null || true)"
   [[ -n "$newer" ]]
 }
@@ -79,7 +79,7 @@ node "$ROOT_DIR/server/client.js" window || EC=$?
 if [[ "$EC" -eq 4 ]]; then
   # Ohne Erweiterung kann unter Wayland niemand das offene Fenster nach vorn holen.
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send HostDock "HostDock ist bereits geöffnet." >/dev/null 2>&1 || true
+    notify-send HostBuddy "HostBuddy ist bereits geöffnet." >/dev/null 2>&1 || true
   fi
   exit 0
 fi

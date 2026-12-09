@@ -36,8 +36,8 @@ const WINDOW_CLASS_PREFIX = {
 
 /**
  * Fensterkennung (Wayland-app_id bzw. WM_CLASS) des App-Fensters, das Chromium für `--app=file://<startFile>`
- * vergibt: Host (leer) + »_« + Pfad mit »/« → »_«, dazu Präfix und Profilname. Gemessen am 02.12.2026 mit Edge:
- * `msedge-__home_patric_.cache_hostbuddy_start-<hex>.html-Default`. null für unbekannte Browser.
+ * vergibt: Host (leer) + »_« + Pfad mit »/« → »_«, dazu Präfix und Profilname. Das Schema wurde am 02.12.2026 mit Edge unter dem früheren Namen hostdock gemessen:
+ * `msedge-__home_patric_.cache_hostdock_start-<hex>.html-Default`. null für unbekannte Browser.
  */
 export function windowClass(browserCmd, startFile) {
   const prefix = browserCmd ? WINDOW_CLASS_PREFIX[path.basename(browserCmd)] : undefined;
