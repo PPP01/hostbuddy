@@ -76,9 +76,10 @@
     background: var(--flaeche-2);
   }
 
-  /* Verwandte Zeile (gleicher Server): schmaler Akzentbalken; die angeklickte trägt die Akzentfläche. */
+  /* Verwandte Zeile (gleicher Server): dünner Akzentrahmen rundum; die angeklickte trägt die Akzentfläche.
+     1 px statt 2 px, damit er sich vom Tastatur-Fokusring (.select:focus-visible) unterscheidet. */
   .item.related {
-    box-shadow: inset 3px 0 0 var(--akzent);
+    box-shadow: inset 0 0 0 1px var(--akzent);
   }
 
   /* Ausgewählt wie AuswahlA (.row.sel): nur die Akzentfläche, die Schrift bleibt. */
