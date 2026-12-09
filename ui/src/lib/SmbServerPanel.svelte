@@ -151,7 +151,7 @@
 <ConfirmDialog
   open={confirmRemove}
   title={`${host.host} entfernen?`}
-  text={`Der Server verschwindet aus HostDock – samt gemerkten Freigaben${host.hasPassword ? ' und dem im Schlüsselbund gemerkten Passwort' : ''}. Eingehängte Freigaben werden dabei nicht ausgehängt und bleiben bis zum Aushängen im Dateisystem eingehängt.`}
+  text={`Der Server verschwindet aus HostBuddy – samt gemerkten Freigaben${host.hasPassword ? ' und dem im Schlüsselbund gemerkten Passwort' : ''}. Eingehängte Freigaben werden dabei nicht ausgehängt und bleiben bis zum Aushängen im Dateisystem eingehängt.`}
   confirmLabel="Entfernen"
   danger
   onConfirm={remove}

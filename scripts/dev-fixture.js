@@ -18,7 +18,7 @@ const loginEnv = {
   ...Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('SSM_') && key !== 'SSM_FAKE_MOUNT_ROOT'))
 };
 const loginVars = Object.entries(loginEnv).map(([key, value]) => `${key}=${value}`).join(' ');
-process.stdout.write(`Einhängen beim Login simulieren: ${loginVars} bin/hostdock --automount\n`);
+process.stdout.write(`Einhängen beim Login simulieren: ${loginVars} bin/hostbuddy --automount\n`);
 process.stdout.write('SMB in der Fixture:\n');
 process.stdout.write('  nas.test   – Passwort »geheim«; Freigaben: Filme, Meine Fotos, Musik, admin$.\n');
 process.stdout.write('  gast.test  – ohne Passwort (-U guest -N); gleiche Freigaben.\n');
