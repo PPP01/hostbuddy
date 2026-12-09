@@ -143,7 +143,8 @@ export function targetMenuItems(target, run, { extra = [], disabled = false } = 
   const persist = persistAction(target);
   const mount = [
     ...target.actions.filter((key) => key === 'mount' || key === 'unmount').map(action),
-    persist && { icon: 'login', label: 'Beim Login einhängen', checked: target.persistent, ...(target.onAccess ? { disabled: true } : lock), onSelect: () => run(...persist) },
+    // Bei Zugriff schließt Login aus: wie im Mount-Balken ausgeblendet statt ausgegraut
+    persist && !target.onAccess && { icon: 'login', label: 'Beim Login einhängen', checked: target.persistent, ...lock, onSelect: () => run(...persist) },
     targetItem(target, run, disabled)
   ];
 

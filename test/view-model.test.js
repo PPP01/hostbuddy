@@ -1207,10 +1207,10 @@ describe('Basisverzeichnis in der Oberfläche (#8)', () => {
     });
   });
 
-  it('Bei Zugriff sperrt Login im Menü', () => {
+  it('Bei Zugriff blendet Login im Menü aus', () => {
     const target = mountTarget({ alias: 'web1', onAccess: true, waiting: true });
     const item = targetMenuItems(target, () => {}).find((i) => i.label === 'Beim Login einhängen');
-    assert.equal(item.disabled, true);
+    assert.equal(item, undefined);
     const plain = targetMenuItems(mountTarget({ alias: 'web1' }), () => {}).find((i) => i.label === 'Beim Login einhängen');
     assert.notEqual(plain.disabled, true);
   });
