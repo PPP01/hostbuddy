@@ -5,11 +5,11 @@
 #
 # Aufruf: scripts/shell-test.sh [Ausgabeordner für den Screenshot]
 # Exit 0, wenn die Erweiterung lädt, das Menü die Fixture-Hosts zeigt, eine Aktion ankommt und ein gestoppter
-# Server als »HostDock starten« erscheint.
+# Server als »HostBuddy starten« erscheint.
 set -euo pipefail
 
 ROOT_DIR="$(dirname "$(dirname "$(readlink -f "$0")")")"
-UUID="hostdock@patric"
+UUID="hostbuddy@patric"
 
 if [[ "${1:-}" != "--inner" ]]; then
   OUT_DIR="$(readlink -f "${1:-$PWD}")"
@@ -131,8 +131,8 @@ echo "Fenster: $(grep -- '--app=' "$T/browser.log" | tail -1)"
 BEFORE="$(grep -c -- '--app=' "$T/browser.log")"
 CALLS=()
 for _ in 1 2; do
-  gdbus call --session --dest org.gnome.Shell --object-path /de/patric/HostDock \
-    --method de.patric.HostDock.ShowWindow >/dev/null &
+  gdbus call --session --dest org.gnome.Shell --object-path /de/patric/HostBuddy \
+    --method de.patric.HostBuddy.ShowWindow >/dev/null &
   CALLS+=($!)
 done
 wait "${CALLS[@]}"
@@ -141,14 +141,14 @@ AFTER="$(grep -c -- '--app=' "$T/browser.log")"
 [[ "$AFTER" -eq $((BEFORE + 1)) ]] || fail "Doppelter ShowWindow-Aufruf öffnete $((AFTER - BEFORE)) Fenster statt 1"
 echo "ShowWindow (doppelt): 1 Fenster"
 
-# Server von außen beenden: Menü muss »HostDock starten« zeigen, Shell bleibt bedienbar.
+# Server von außen beenden: Menü muss »HostBuddy starten« zeigen, Shell bleibt bedienbar.
 node "$(dirname "$0")/../server/client.js" quit
 sleep 1
 ev "$MENU.close(); $MENU.open(false); true" >/dev/null
 sleep 1
 LIST="$(ev "$ITEMS")"
 echo "Menü nach Stopp: $LIST"
-grep -q "HostDock starten" <<<"$LIST" || fail "Menü zeigt nach Stopp nicht »HostDock starten«"
+grep -q "HostBuddy starten" <<<"$LIST" || fail "Menü zeigt nach Stopp nicht »HostBuddy starten«"
 
 if grep -E "JS ERROR|$UUID.*(Error|error)" "$T/shell.log" >/dev/null; then
   grep -E -A5 "JS ERROR|$UUID" "$T/shell.log" | head -40 >&2

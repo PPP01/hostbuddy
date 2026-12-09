@@ -1,0 +1,8 @@
+{
+  "uuid": "hostbuddy@patric",
+  "name": "HostBuddy",
+  "description": "Schnellstart für SSH-Terminal, VS Code und Mounts aus HostBuddy.",
+  "shell-version": ["46"],
+  "session-modes": ["user", "unlock-dialog"],
+  "version": 1
+}
