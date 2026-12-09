@@ -87,9 +87,15 @@ async function moveHostFile(home, now, moved, notes) {
   const to = hostFilePath(home);
   const configPath = path.join(home, '.ssh', 'config');
   try {
-    moveDir(from, to, moved, notes);
+    const fileMoved = moveDir(from, to, moved, notes);
     // Existieren beide, bleibt das Include auf der alten Datei, die ja weiter gilt.
-    if (!fs.existsSync(from) && (await renameInclude({ configPath, from, to, home, now }))) moved.push(configPath);
+    if (!fs.existsSync(from)) {
+      if (await renameInclude({ configPath, from, to, home, now })) moved.push(configPath);
+      else if (fileMoved) {
+        const show = (p) => (p.startsWith(`${home}${path.sep}`) ? `~/${path.relative(home, p)}` : p);
+        notes.push(`In ${show(configPath)} fand sich kein Include auf ${show(from)} – bitte prüfen, ob ${show(to)} eingebunden ist.`);
+      }
+    }
   } catch (err) {
     notes.push(`Übernahme von ${from} unvollständig: ${err?.message ?? err}`);
   }
@@ -133,12 +139,12 @@ export async function migrateLegacy({
     let skipDirs = false;
     const ep = readEndpoint(endpointPath(home, LEGACY_IDS[0]));
     if (ep && isOldServer(ep.pid) && !(await stopOld(ep))) {
-      notes.push(`Alter ${LEGACY_IDS[0]}-Server läuft noch (PID ${ep.pid}) – Übernahme der Ordner übersprungen.`);
+      notes.push(`Alter ${LEGACY_IDS[0]}-Server läuft noch (PID ${ep.pid}) – Übernahme von Ordnern und SSH-Datei übersprungen; HostDock-Fenster schließen und bin/install-desktop erneut ausführen.`);
       skipDirs = true;
     }
     // Der Server beendet seine Fenster nur per SIGTERM; der Browser schreibt beim Herunterfahren noch ins Profil.
     if (!skipDirs && !(await waitUntil(() => !profileBusy(path.join(cacheDir(home, LEGACY_IDS[0]), 'profile')), busyTimeoutMs, busyPollMs))) {
-      notes.push(`Ein Browserfenster von ${LEGACY_IDS[0]} läuft noch – Übernahme der Ordner übersprungen.`);
+      notes.push(`Ein Browserfenster von ${LEGACY_IDS[0]} läuft noch – Übernahme von Ordnern und SSH-Datei übersprungen; Fenster schließen und bin/install-desktop erneut ausführen.`);
       skipDirs = true;
     }
     if (!skipDirs) {

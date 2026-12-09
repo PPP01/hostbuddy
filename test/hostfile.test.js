@@ -262,6 +262,18 @@ describe('renameInclude', () => {
     }
   });
 
+  it('renameInclude schreibt nichts und meldet es, wenn die Datei kein gültiges UTF-8 ist', async () => {
+    const raw = Buffer.from('# Server f\xFCr Br\xFChl\nInclude ~/.ssh/hostdock.config\n', 'latin1');
+    const s = sshHome(raw);
+    try {
+      await assert.rejects(renameInclude(s.args), (err) => err.code === 'CONFIG_INVALID' && err.message.includes('kein gültiges UTF-8'));
+      assert.ok(fs.readFileSync(s.configPath).equals(raw));
+      assert.deepEqual(backups(s.sshDir), []);
+    } finally {
+      s.cleanup();
+    }
+  });
+
   it('renameInclude schreibt nichts, wenn kein Muster passt', async () => {
     const content = 'Include ~/.ssh/hostbuddy.config ~/.ssh/hostdock.config.d/*\n# Include ~/.ssh/hostdock.config\nHost x\n';
     const s = sshHome(content);

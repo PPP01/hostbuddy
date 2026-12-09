@@ -259,13 +259,20 @@ const INCLUDE_ARG_RE = /"([^"]*)"|'([^']*)'|(\S+)/g;
 
 /**
  * Biegt in configPath jedes Include-Muster, das auf `from` zeigt, auf `to` um. Andere Muster, der Rest
- * der Zeile und alle übrigen Zeilen bleiben byte-genau. Schreibt atomar mit Sicherung, aber nur, wenn
- * ein Muster passt; liefert dann true. Fehlt configPath, false. Wirft bei Schreibfehlern.
+ * der Zeile und alle übrigen Zeilen bleiben unverändert. Schreibt atomar mit Sicherung, aber nur, wenn
+ * ein Muster passt; liefert dann true. Fehlt configPath, false. Wirft bei Schreibfehlern und (CONFIG_INVALID),
+ * wenn die Datei kein gültiges UTF-8 ist, weil das Zurückschreiben fremde Bytes verfälschen würde.
  */
 export function renameInclude({ configPath, from, to, home, now = () => new Date() }) {
   return enqueue(async () => {
     const config = readTarget(configPath);
     if (!config.exists) return false;
+    if (!Buffer.from(config.content, 'utf8').equals(fs.readFileSync(config.target))) {
+      throw makeCodedError(
+        'CONFIG_INVALID',
+        `${includeTarget(configPath, home)} ist kein gültiges UTF-8 – Include bitte von Hand von ${includeTarget(from, home)} auf ${includeTarget(to, home)} ändern.`
+      );
+    }
     const wanted = path.resolve(from);
     const target = includeTarget(to, home);
     const replacement = /\s/.test(target) ? `"${target}"` : target;
