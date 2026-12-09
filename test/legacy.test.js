@@ -8,6 +8,26 @@ import { migrateLegacy } from '../server/legacy.js';
 const OLD_MAIN = 'hostdock-automount.service';
 const OLD_FAILED = 'hostdock-automount-failed.service';
 
+const OLD_HOSTS = '# Von HostDock verwaltet.\n\nHost x\n    HostName 1.2.3.4\n';
+const SSH_CONFIG = 'Include ~/.ssh/hostdock.config\n\nHost y\n    User git\n';
+
+// Eigene SSH-Datei des Vorgängers samt Include in ~/.ssh/config, beides 0600 wie bei ssh üblich.
+function setupSsh(home) {
+  const sshDir = path.join(home, '.ssh');
+  fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+  const s = {
+    sshDir,
+    sshConfig: path.join(sshDir, 'config'),
+    oldHosts: path.join(sshDir, 'hostdock.config'),
+    newHosts: path.join(sshDir, 'hostbuddy.config')
+  };
+  fs.writeFileSync(s.oldHosts, OLD_HOSTS, { mode: 0o600 });
+  fs.writeFileSync(s.sshConfig, SSH_CONFIG, { mode: 0o600 });
+  return s;
+}
+
+const now = () => new Date(2026, 11, 9, 12, 0, 0);
+
 function setup(home, { endpointPid = null, units = false } = {}) {
   const oldConfig = path.join(home, '.config/hostdock');
   const oldCache = path.join(home, '.cache/hostdock');
@@ -198,15 +218,94 @@ describe('server/legacy.js – Übernahme aus hostdock', () => {
     }
   });
 
+  it('verschiebt die eigene SSH-Datei und biegt das Include um', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const s = setup(home);
+      const ssh = setupSsh(home);
+      const res = await migrateLegacy({ home, ...fakeDeps(), now });
+      assert.equal(fs.existsSync(ssh.oldHosts), false);
+      assert.equal(fs.readFileSync(ssh.newHosts, 'utf8'), OLD_HOSTS);
+      assert.equal(fs.statSync(ssh.newHosts).mode & 0o777, 0o600);
+      assert.equal(fs.readFileSync(ssh.sshConfig, 'utf8'), 'Include ~/.ssh/hostbuddy.config\n\nHost y\n    User git\n');
+      assert.equal(fs.statSync(ssh.sshConfig).mode & 0o777, 0o600);
+      assert.deepEqual(res.moved, [s.newConfig, s.newCache, ssh.newHosts, ssh.sshConfig]);
+      assert.deepEqual(res.notes, []);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('lässt die SSH-Dateien stehen, wenn beide existieren', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      setup(home);
+      const ssh = setupSsh(home);
+      fs.writeFileSync(ssh.newHosts, 'neu\n', { mode: 0o600 });
+      const res = await migrateLegacy({ home, ...fakeDeps(), now });
+      assert.equal(fs.readFileSync(ssh.oldHosts, 'utf8'), OLD_HOSTS);
+      assert.equal(fs.readFileSync(ssh.newHosts, 'utf8'), 'neu\n');
+      assert.equal(fs.readFileSync(ssh.sshConfig, 'utf8'), SSH_CONFIG);
+      assert.equal(res.moved.includes(ssh.sshConfig), false);
+      assert.ok(
+        res.notes.some((n) => n === `${ssh.newHosts} existiert bereits – ${ssh.oldHosts} bleibt unverändert.`),
+        res.notes.join('\n')
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('lässt die SSH-Datei stehen, solange der alte Server läuft', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      setup(home, { endpointPid: 4242 });
+      const ssh = setupSsh(home);
+      const deps = fakeDeps();
+      deps.isOldServer = () => true;
+      deps.stopOld = async () => false;
+      const res = await migrateLegacy({ home, ...deps, now });
+      assert.equal(fs.readFileSync(ssh.oldHosts, 'utf8'), OLD_HOSTS);
+      assert.equal(fs.existsSync(ssh.newHosts), false);
+      assert.equal(fs.readFileSync(ssh.sshConfig, 'utf8'), SSH_CONFIG);
+      assert.deepEqual(res.moved, []);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('ersetzt die Units auch, wenn sich das Include nicht umbiegen lässt', async () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      setup(home, { units: true });
+      const ssh = setupSsh(home);
+      fs.rmSync(ssh.sshConfig);
+      fs.symlinkSync(path.join(home, 'gibt-es-nicht'), ssh.sshConfig);
+      const res = await migrateLegacy({ home, ...fakeDeps(), now });
+      assert.equal(fs.readFileSync(ssh.newHosts, 'utf8'), OLD_HOSTS);
+      assert.equal(fs.lstatSync(ssh.sshConfig).isSymbolicLink(), true);
+      assert.ok(res.moved.includes(ssh.newHosts));
+      assert.ok(res.moved.includes(OLD_MAIN), 'Units trotzdem ersetzt');
+      assert.ok(res.notes.some((n) => n.includes(ssh.sshConfig) && n.includes('Symlink')), res.notes.join('\n'));
+    } finally {
+      cleanup();
+    }
+  });
+
   it('ist beim zweiten Lauf ein No-op', async () => {
     const { home, cleanup } = makeTempHome();
     try {
       setup(home, { endpointPid: 999999, units: true });
-      await migrateLegacy({ home, ...fakeDeps() });
+      const ssh = setupSsh(home);
+      await migrateLegacy({ home, ...fakeDeps(), now });
+      const sshFiles = fs.readdirSync(ssh.sshDir).sort();
+      const configMtime = fs.statSync(ssh.sshConfig).mtimeMs;
       const deps = fakeDeps();
-      const res = await migrateLegacy({ home, ...deps });
+      const res = await migrateLegacy({ home, ...deps, now });
       assert.deepEqual(res, { moved: [], notes: [] });
       assert.deepEqual(deps.calls, []);
+      assert.deepEqual(fs.readdirSync(ssh.sshDir).sort(), sshFiles, 'keine neue Sicherung in ~/.ssh');
+      assert.equal(fs.statSync(ssh.sshConfig).mtimeMs, configMtime);
     } finally {
       cleanup();
     }

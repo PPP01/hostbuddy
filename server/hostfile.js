@@ -254,6 +254,40 @@ function includeTarget(managedPath, home) {
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel}` : managedPath;
 }
 
+// Ein Argument einer Include-Zeile, wie es splitTokens zerlegt: in "…", in '…' oder bis zum Leerraum.
+const INCLUDE_ARG_RE = /"([^"]*)"|'([^']*)'|(\S+)/g;
+
+/**
+ * Biegt in configPath jedes Include-Muster, das auf `from` zeigt, auf `to` um. Andere Muster, der Rest
+ * der Zeile und alle übrigen Zeilen bleiben byte-genau. Schreibt atomar mit Sicherung, aber nur, wenn
+ * ein Muster passt; liefert dann true. Fehlt configPath, false. Wirft bei Schreibfehlern.
+ */
+export function renameInclude({ configPath, from, to, home, now = () => new Date() }) {
+  return enqueue(async () => {
+    const config = readTarget(configPath);
+    if (!config.exists) return false;
+    const wanted = path.resolve(from);
+    const target = includeTarget(to, home);
+    const replacement = /\s/.test(target) ? `"${target}"` : target;
+    let changed = false;
+    const lines = config.content.split('\n').map((line) => {
+      const eol = line.endsWith('\r') ? '\r' : '';
+      const text = eol ? line.slice(0, -1) : line;
+      const m = INCLUDE_RE.exec(text);
+      if (m === null) return line;
+      const args = m[1].replace(INCLUDE_ARG_RE, (raw, dq, sq, bare) => {
+        if (expandPattern(dq ?? sq ?? bare, home) !== wanted) return raw;
+        changed = true;
+        return replacement;
+      });
+      return text.slice(0, text.length - m[1].length) + args + eol;
+    });
+    if (!changed) return false;
+    await replaceFile(configPath, config, lines.join('\n'), { now });
+    return true;
+  });
+}
+
 /**
  * Schreibt die eigene Host-Datei managedPath, die per Include ganz oben in configPath steht.
  * Jeder Auftrag rendert die Datei komplett neu, prüft sie mit `ssh -G`, sichert die alte

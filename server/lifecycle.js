@@ -29,6 +29,20 @@ export function isServerProcess(pid, serverEntry = SERVER_ENTRY, procRoot = '/pr
   }
 }
 
+/**
+ * Prüft nur am Text der Kommandozeile, ob die PID ein `server/index.js` ausführt (Argument ab Index 1 ist
+ * `server/index.js` oder endet auf `/server/index.js`). Ohne realpath, weil der Pfad eines älteren Servers
+ * nach dem Umbenennen des Projektordners nicht mehr existiert. Absichtlich locker; nur für die Übernahme.
+ */
+export function looksLikeServerProcess(pid, procRoot = '/proc') {
+  try {
+    const args = fs.readFileSync(`${procRoot}/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+    return args.slice(1).some((arg) => arg === 'server/index.js' || arg.endsWith('/server/index.js'));
+  } catch {
+    return false;
+  }
+}
+
 function defaultIsOurProcess(pid) {
   return isServerProcess(pid);
 }

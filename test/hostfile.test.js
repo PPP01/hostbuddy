@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
 import { parseSshConfig } from '../server/sshconfig.js';
-import { validateHostInput, renderHostFile } from '../server/hostfile.js';
+import { validateHostInput, renderHostFile, renameInclude } from '../server/hostfile.js';
 
 const HEADER = '# Von HostBuddy verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostBuddy bei jeder Änderung neu.\n';
 
@@ -193,5 +193,99 @@ describe('validateHostInput', () => {
     assert.equal(ok({ alias: 'n', options: opts(['Include', 'x']) }).ok, false);
     assert.equal(ok({ alias: 'n', options: opts(['ProxyJump', 'a\nHost evil']) }).ok, false);
     assert.equal(ok({ alias: 'n', options: opts(['LocalForward', '8080 localhost:80']) }).ok, true);
+  });
+});
+
+describe('renameInclude', () => {
+  const now = () => new Date(2026, 11, 9, 12, 0, 0);
+
+  // Temp-HOME mit ~/.ssh/config (Modus 0600); from/to wie bei der Übernahme aus hostdock.
+  function sshHome(content) {
+    const t = makeTempHome();
+    const sshDir = path.join(t.home, '.ssh');
+    fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+    const configPath = path.join(sshDir, 'config');
+    if (content !== undefined) fs.writeFileSync(configPath, content, { mode: 0o600 });
+    return {
+      ...t,
+      sshDir,
+      configPath,
+      args: { configPath, from: path.join(sshDir, 'hostdock.config'), to: path.join(sshDir, 'hostbuddy.config'), home: t.home, now }
+    };
+  }
+  const backups = (dir) => fs.readdirSync(dir).filter((n) => n.includes('.bak-'));
+
+  it('renameInclude ersetzt nur das alte Muster', async () => {
+    const s = sshHome('Include ~/.ssh/a.conf ~/.ssh/hostdock.config\n\nHost x\n    HostName 1.2.3.4\n');
+    try {
+      assert.equal(await renameInclude(s.args), true);
+      assert.equal(
+        fs.readFileSync(s.configPath, 'utf8'),
+        'Include ~/.ssh/a.conf ~/.ssh/hostbuddy.config\n\nHost x\n    HostName 1.2.3.4\n'
+      );
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it('renameInclude versteht Gleichheitszeichen und absoluten Pfad', async () => {
+    const s = sshHome('');
+    try {
+      fs.writeFileSync(s.configPath, `include=${s.home}/.ssh/hostdock.config\r\nInclude hostdock.config\r\n`, { mode: 0o600 });
+      assert.equal(await renameInclude(s.args), true);
+      assert.equal(
+        fs.readFileSync(s.configPath, 'utf8'),
+        'include=~/.ssh/hostbuddy.config\r\nInclude ~/.ssh/hostbuddy.config\r\n'
+      );
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it('renameInclude schreibt durch einen Symlink und behält die Rechte', async () => {
+    const s = sshHome();
+    try {
+      const real = path.join(s.home, 'dotfiles', 'ssh_config');
+      fs.mkdirSync(path.dirname(real), { recursive: true });
+      fs.writeFileSync(real, 'Include ~/.ssh/hostdock.config\n', { mode: 0o600 });
+      fs.chmodSync(real, 0o600);
+      fs.symlinkSync(real, s.configPath);
+      assert.equal(await renameInclude(s.args), true);
+      assert.equal(fs.lstatSync(s.configPath).isSymbolicLink(), true, 'Link bleibt Link');
+      assert.equal(fs.readFileSync(real, 'utf8'), 'Include ~/.ssh/hostbuddy.config\n');
+      assert.equal(fs.statSync(real).mode & 0o777, 0o600);
+      const bak = backups(s.sshDir);
+      assert.equal(bak.length, 1, bak.join(', '));
+      assert.equal(fs.readFileSync(path.join(s.sshDir, bak[0]), 'utf8'), 'Include ~/.ssh/hostdock.config\n');
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it('renameInclude schreibt nichts, wenn kein Muster passt', async () => {
+    const content = 'Include ~/.ssh/hostbuddy.config ~/.ssh/hostdock.config.d/*\n# Include ~/.ssh/hostdock.config\nHost x\n';
+    const s = sshHome(content);
+    try {
+      const old = new Date(2020, 0, 1);
+      fs.utimesSync(s.configPath, old, old);
+      const before = fs.statSync(s.configPath).mtimeMs;
+      assert.equal(await renameInclude(s.args), false);
+      assert.equal(fs.readFileSync(s.configPath, 'utf8'), content);
+      assert.equal(fs.statSync(s.configPath).mtimeMs, before);
+      assert.deepEqual(backups(s.sshDir), []);
+      assert.deepEqual(fs.readdirSync(s.sshDir), ['config'], 'auch keine Temp-Datei');
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it('renameInclude liefert false, wenn ~/.ssh/config fehlt', async () => {
+    const s = sshHome();
+    try {
+      assert.equal(await renameInclude(s.args), false);
+      assert.equal(fs.existsSync(s.configPath), false);
+    } finally {
+      s.cleanup();
+    }
   });
 });

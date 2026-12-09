@@ -1,5 +1,6 @@
-// Einmalige Übernahme aus dem früheren Namen (hostdock): Konfiguration und Cache verschieben, alte systemd-Units
-// ersetzen. Idempotent und wirft nie; läuft beim Serverstart und über `bin/hostdock --migrate` (install-desktop).
+// Einmalige Übernahme aus dem früheren Namen (hostdock): Konfiguration, Cache und eigene SSH-Datei verschieben,
+// das Include in ~/.ssh/config umbiegen, alte systemd-Units ersetzen. Idempotent und wirft nie; läuft beim
+// Serverstart und über `bin/hostdock --migrate` (install-desktop).
 //
 // Aufruf: node server/legacy.js
 
@@ -7,16 +8,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LEGACY_IDS, cacheDir, configDir, unitPrefix } from './appId.js';
+import { LEGACY_IDS, cacheDir, configDir, hostFilePath, unitPrefix } from './appId.js';
 import { createAutomountService } from './automountService.js';
 import { profileProcessIds } from './browser.js';
 import { request } from './client.js';
 import { endpointPath, readEndpoint } from './endpoint.js';
-import { isServerProcess } from './lifecycle.js';
+import { renameInclude } from './hostfile.js';
+import { looksLikeServerProcess } from './lifecycle.js';
 import { run as defaultRun } from './run.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER_ENTRY = path.join(ROOT_DIR, 'server', 'index.js');
 const OLD_MAIN = `${unitPrefix(LEGACY_IDS[0])}.service`;
 const OLD_FAILED = `${unitPrefix(LEGACY_IDS[0])}-failed.service`;
 const STOP_TIMEOUT_MS = 5000;
@@ -33,8 +34,12 @@ async function waitUntil(check, timeoutMs, pollMs) {
   }
 }
 
-/** Alter Server aus diesem Checkout (PID der alten endpoint.json führt unser server/index.js aus)? */
-const defaultIsOldServer = (pid) => isServerProcess(pid, SERVER_ENTRY);
+/**
+ * Läuft unter der PID der alten endpoint.json noch ein server/index.js? Nur am Text erkannt, weil der
+ * Projektordner inzwischen umbenannt sein kann. Der eigene Prozess ist es nie, auch wenn die PID nach
+ * einem Neustart zufällig wieder an uns vergeben wurde.
+ */
+const defaultIsOldServer = (pid) => pid !== process.pid && looksLikeServerProcess(pid);
 
 /** Bittet den alten Server per /api/quit um das Ende und wartet darauf; true, wenn er beendet ist. */
 async function defaultStopOld(ep) {
@@ -51,7 +56,7 @@ async function defaultStopOld(ep) {
   return !defaultIsOldServer(ep.pid);
 }
 
-/** Verschiebt from nach to, wenn nur from existiert; sonst Hinweis bzw. nichts. */
+/** Verschiebt from nach to (Ordner oder Datei, Rechte bleiben), wenn nur from existiert; sonst Hinweis bzw. nichts. */
 function moveDir(from, to, moved, notes) {
   if (!fs.existsSync(from)) return false;
   if (fs.existsSync(to)) {
@@ -73,6 +78,23 @@ function removeRuntimeFiles(dir) {
   }
 }
 
+/**
+ * Verschiebt die eigene SSH-Datei und biegt danach das Include in ~/.ssh/config um. Fehler landen als Hinweis,
+ * damit die Units trotzdem ersetzt werden; der nächste Lauf versucht das Include erneut.
+ */
+async function moveHostFile(home, now, moved, notes) {
+  const from = hostFilePath(home, LEGACY_IDS[0]);
+  const to = hostFilePath(home);
+  const configPath = path.join(home, '.ssh', 'config');
+  try {
+    moveDir(from, to, moved, notes);
+    // Existieren beide, bleibt das Include auf der alten Datei, die ja weiter gilt.
+    if (!fs.existsSync(from) && (await renameInclude({ configPath, from, to, home, now }))) moved.push(configPath);
+  } catch (err) {
+    notes.push(`Übernahme von ${from} unvollständig: ${err?.message ?? err}`);
+  }
+}
+
 async function replaceUnits({ unitDir, run, syncUnits }, moved, notes) {
   if (!fs.existsSync(path.join(unitDir, OLD_MAIN))) return;
   const systemctl = (...args) => run('systemctl', ['--user', ...args], { timeoutMs: 10000, env: { LC_ALL: 'C' } });
@@ -90,11 +112,12 @@ async function replaceUnits({ unitDir, run, syncUnits }, moved, notes) {
 }
 
 /**
- * Übernimmt Konfiguration, Cache und Units aus dem früheren Namen. Liefert { moved, notes }; wirft nie.
- * Läuft ein alter Server, wird er zuerst beendet; endet er nicht, bleiben die Ordner unberührt.
+ * Übernimmt Konfiguration, Cache, eigene SSH-Datei und Units aus dem früheren Namen. Liefert { moved, notes };
+ * wirft nie. Läuft ein alter Server, wird er zuerst beendet; endet er nicht, bleiben Ordner und SSH-Datei unberührt.
  */
 export async function migrateLegacy({
   home,
+  now = () => new Date(),
   unitDir = path.join(home, '.config', 'systemd', 'user'),
   run = defaultRun,
   isOldServer = defaultIsOldServer,
@@ -121,6 +144,7 @@ export async function migrateLegacy({
     if (!skipDirs) {
       moveDir(configDir(home, LEGACY_IDS[0]), configDir(home), moved, notes);
       if (moveDir(cacheDir(home, LEGACY_IDS[0]), cacheDir(home), moved, notes)) removeRuntimeFiles(cacheDir(home));
+      await moveHostFile(home, now, moved, notes);
     }
     await replaceUnits({ unitDir, run, syncUnits }, moved, notes);
   } catch (err) {

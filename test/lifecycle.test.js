@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempHome } from './helpers.js';
-import { acquireLock, createIdleWatcher, isServerProcess } from '../server/lifecycle.js';
+import { acquireLock, createIdleWatcher, isServerProcess, looksLikeServerProcess } from '../server/lifecycle.js';
 
 describe('isServerProcess', () => {
   it('erkennt das Server-Skript am Pfad, unabhängig vom Ordnernamen', async () => {
@@ -35,6 +35,52 @@ describe('isServerProcess', () => {
       assert.equal(isServerProcess(999999, ours), false);
     } finally {
       for (const ch of children) ch.kill('SIGKILL');
+      cleanup();
+    }
+  });
+});
+
+describe('looksLikeServerProcess', () => {
+  // Fake-/proc: <procRoot>/<pid>/cmdline mit NUL-getrennten Argumenten wie im echten /proc.
+  function fakeProc(home, processes) {
+    const procRoot = path.join(home, 'proc');
+    for (const [pid, args] of Object.entries(processes)) {
+      fs.mkdirSync(path.join(procRoot, pid), { recursive: true });
+      fs.writeFileSync(path.join(procRoot, pid, 'cmdline'), args.map((a) => `${a}\0`).join(''));
+    }
+    return procRoot;
+  }
+
+  it('looksLikeServerProcess erkennt den Server auch unter einem Pfad, den es nicht mehr gibt', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const procRoot = fakeProc(home, {
+        100: ['node', '/weg/ssh-mounter/server/index.js'],
+        101: ['/usr/bin/node', '--enable-source-maps', 'server/index.js']
+      });
+      assert.equal(fs.existsSync('/weg/ssh-mounter/server/index.js'), false);
+      assert.equal(looksLikeServerProcess(100, procRoot), true);
+      assert.equal(looksLikeServerProcess(101, procRoot), true, 'relativer Pfad');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('looksLikeServerProcess lehnt andere Prozesse ab', () => {
+    const { home, cleanup } = makeTempHome();
+    try {
+      const procRoot = fakeProc(home, {
+        200: ['node', '/x/other.js'],
+        201: ['bash'],
+        202: ['/weg/server/index.js'],
+        203: ['node', '/x/myserver/index.js']
+      });
+      assert.equal(looksLikeServerProcess(200, procRoot), false);
+      assert.equal(looksLikeServerProcess(201, procRoot), false);
+      assert.equal(looksLikeServerProcess(202, procRoot), false, 'Index 0 ist das Programm, nicht das Skript');
+      assert.equal(looksLikeServerProcess(203, procRoot), false, 'nur der ganze Pfadbestandteil server/ zählt');
+      assert.equal(looksLikeServerProcess(999999, procRoot), false, 'fehlende PID');
+    } finally {
       cleanup();
     }
   });
