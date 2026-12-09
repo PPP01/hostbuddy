@@ -23,7 +23,7 @@ import { expandTarget } from './targets.js';
 import { procMountsReader, readSystemProcMounts } from './procmounts.js';
 import { createWorkspace } from './workspace.js';
 import { migrateLegacy } from './legacy.js';
-import { APP_ID, APP_NAME, cacheDir as appCacheDir, startFilePath, statePath as appStatePath } from './appId.js';
+import { APP_ID, APP_NAME, LEGACY_IDS, cacheDir as appCacheDir, hostFilePath, startFilePath, statePath as appStatePath } from './appId.js';
 
 // Gültigkeit eines Einmal-Tokens (und seiner Startdatei) für ein neues Fenster.
 const TOKEN_TTL_MS = 60000;
@@ -71,9 +71,9 @@ export async function main() {
   const cifsHints = cifsNotice();
   if (cifsHints) process.stderr.write(cifsHints);
 
-  // Daten aus ssh-mounter (früherer Name) vor allem anderen übernehmen; idempotent, wirft nie.
+  // Daten aus dem früheren Namen vor allem anderen übernehmen; idempotent, wirft nie.
   const legacy = await migrateLegacy({ home });
-  for (const m of legacy.moved) process.stderr.write(`Übernommen aus ssh-mounter: ${m}\n`);
+  for (const m of legacy.moved) process.stderr.write(`Übernommen aus ${LEGACY_IDS[0]}: ${m}\n`);
   for (const n of legacy.notes) process.stderr.write(`Hinweis: ${n}\n`);
 
   const cacheDir = appCacheDir(home);
@@ -204,7 +204,7 @@ export async function main() {
     });
     const hostFile = createHostFile({
       configPath: sshConfigPath,
-      managedPath: path.join(sshDir, 'hostdock.config'),
+      managedPath: hostFilePath(home),
       home,
       groupsOf: () => {
         const s = loadState(statePath);

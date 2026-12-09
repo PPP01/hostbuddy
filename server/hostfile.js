@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { APP_ID, APP_NAME } from './appId.js';
 import { makeCodedError } from './errors.js';
 import { run as defaultRun } from './run.js';
 import {
@@ -25,7 +26,7 @@ const CONTROL_RE_GLOBAL = new RegExp(CONTROL_RE.source, 'g');
 const DIRECTIVE_RE = /^([^\s=]+)\s*(?:=\s*|\s+)(.*)$/;
 
 export const HOST_FILE_HEADER =
-  '# Von HostDock verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostDock bei jeder Änderung neu.';
+  `# Von ${APP_NAME} verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt ${APP_NAME} bei jeder Änderung neu.`;
 
 // where: { field: 'alias' } oder { option: <Index in options> }, damit der Dialog den Fehler am Feld zeigt.
 const fail = (error, where = {}) => ({ ok: false, error, ...where });
@@ -181,7 +182,7 @@ async function replaceFile(filePath, before, content, { verify, backup = true, n
 }
 
 const UNSUPPORTED_MESSAGE =
-  '~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). ' +
+  `~/.ssh/${APP_ID}.config enthält Einträge, die ${APP_NAME} nicht verwaltet (z. B. Host *, Match). ` +
   'Bitte nach ~/.ssh/config verschieben.';
 
 // Zeile für Meldungen: ohne Steuerzeichen, auf etwa 60 Zeichen gekürzt.
@@ -323,7 +324,7 @@ export function createHostFile({
   function requireManaged(hosts, alias) {
     const host = findHost(hosts, alias);
     if (!host) throw makeCodedError('UNKNOWN_HOST', `Unbekannter Host »${alias}«.`);
-    if (!host.managed) throw makeCodedError('NOT_MANAGED', `Host »${alias}« wird nicht von HostDock verwaltet.`);
+    if (!host.managed) throw makeCodedError('NOT_MANAGED', `Host »${alias}« wird nicht von ${APP_NAME} verwaltet.`);
     return host;
   }
 

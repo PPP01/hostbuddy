@@ -136,7 +136,7 @@ function makeHarness(overrides = {}) {
     },
     // Fake der eigenen Host-Datei mit Aufrufprotokoll; Fehler per overrides.hostFileError
     hostFile: {
-      managedPath: path.join(home, '.ssh/hostdock.config'),
+      managedPath: path.join(home, '.ssh/hostbuddy.config'),
       upsert: async (input) => {
         hostFileCalls.push({ fn: 'upsert', ...input });
         if (overrides.hostFileError) throw overrides.hostFileError;
@@ -3310,9 +3310,9 @@ describe('Hosts bearbeiten und löschen', () => {
   const hn = (value) => [{ key: 'HostName', value }];
   const managedHost = (alias, extra = {}) => ({
     alias,
-    sourceFile: '/h/.ssh/hostdock.config',
+    sourceFile: '/h/.ssh/hostbuddy.config',
     options: hn('10.0.0.1'),
-    block: { file: '/h/.ssh/hostdock.config', start: 2, end: 4 },
+    block: { file: '/h/.ssh/hostbuddy.config', start: 2, end: 4 },
     sharedBlock: false,
     managed: true,
     ...extra
@@ -3946,7 +3946,7 @@ describe('Hosts bearbeiten und löschen', () => {
       assert.equal((await res.json()).code, 'UNKNOWN_HOST');
       res = await post('/api/hosts/adopt', { alias: 'docker1' });
       assert.equal(res.status, 409);
-      assert.deepEqual(await res.json(), { error: 'Host wird bereits von HostDock verwaltet.', code: 'ALREADY_MANAGED' });
+      assert.deepEqual(await res.json(), { error: 'Host wird bereits von HostBuddy verwaltet.', code: 'ALREADY_MANAGED' });
       assert.deepEqual(h.hostFileCalls, []);
     } finally {
       await h.stop();
@@ -4232,9 +4232,9 @@ describe('Einhängen bei Zugriff (#15)', () => {
   const WHOLE_NAME = onAccessName(whole);
   const managedHost = (alias) => ({
     alias,
-    sourceFile: '/h/.ssh/hostdock.config',
+    sourceFile: '/h/.ssh/hostbuddy.config',
     options: [{ key: 'HostName', value: '10.0.0.1' }],
-    block: { file: '/h/.ssh/hostdock.config', start: 2, end: 4 },
+    block: { file: '/h/.ssh/hostbuddy.config', start: 2, end: 4 },
     sharedBlock: false,
     managed: true
   });

@@ -67,8 +67,8 @@ describe('createSecrets', () => {
       assert.equal(cmd, 'secret-tool');
       assert.deepEqual(args, [
         'store',
-        '--label=HostDock: SMB nas',
-        'application', 'hostdock',
+        '--label=HostBuddy: SMB nas',
+        'application', 'hostbuddy',
         'kind', 'smb',
         'host', 'nas'
       ]);
@@ -83,7 +83,7 @@ describe('createSecrets', () => {
       const { args } = run.first();
       // Label behält die Originalschreibweise
       assert.ok(
-        args.includes('--label=HostDock: SMB NasHome.local'),
+        args.includes('--label=HostBuddy: SMB NasHome.local'),
         `Label-Argument fehlt oder falsch: ${JSON.stringify(args)}`
       );
       // host-Attribut muss kleingeschrieben sein
@@ -172,7 +172,7 @@ describe('createSecrets', () => {
       await secrets.get({ kind: 'smb', host: 'nas' });
       const { cmd, args, opts } = run.first();
       assert.equal(cmd, 'secret-tool');
-      assert.deepEqual(args, ['lookup', 'application', 'hostdock', 'kind', 'smb', 'host', 'nas']);
+      assert.deepEqual(args, ['lookup', 'application', 'hostbuddy', 'kind', 'smb', 'host', 'nas']);
       assert.equal(opts.timeoutMs, 30000);
       assert.deepEqual(opts.env, { LC_ALL: 'C' });
     });
@@ -185,15 +185,15 @@ describe('createSecrets', () => {
       await secrets.remove({ kind: 'smb', host: 'nas' });
       const { cmd, args, opts } = run.first();
       assert.equal(cmd, 'secret-tool');
-      assert.deepEqual(args, ['clear', 'application', 'hostdock', 'kind', 'smb', 'host', 'nas']);
+      assert.deepEqual(args, ['clear', 'application', 'hostbuddy', 'kind', 'smb', 'host', 'nas']);
       assert.equal(opts.timeoutMs, 5000);
       assert.deepEqual(opts.env, { LC_ALL: 'C' });
     });
   });
 
-  describe('Übernahme aus ssh-mounter', () => {
-    const OLD = 'ssh-mounter|ssh|docker1';
-    const NEW = 'hostdock|ssh|docker1';
+  describe('Übernahme aus hostdock', () => {
+    const OLD = 'hostdock|ssh|docker1';
+    const NEW = 'hostbuddy|ssh|docker1';
 
     it('findet ein Passwort nur unter dem alten Namen und zieht es um', async () => {
       const run = keyringRun();
@@ -201,7 +201,7 @@ describe('createSecrets', () => {
       const secrets = createSecrets({ run });
       assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'pw');
       assert.deepEqual([...run.entries.keys()], [NEW]);
-      assert.equal(run.entries.get(NEW).label, '--label=HostDock: SSH docker1');
+      assert.equal(run.entries.get(NEW).label, '--label=HostBuddy: SSH docker1');
       assert.equal(run.log.some((args) => args.includes('pw')), false);
     });
 

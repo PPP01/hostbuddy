@@ -12,7 +12,7 @@ import { createFakeBinaries } from './fixture-bin.js';
  * Mount-Tabelle, CIFS-Helfer).
  */
 export function createFixtureHome(baseDir = os.tmpdir()) {
-  const home = fs.mkdtempSync(path.join(baseDir, 'hostdock-fixture-'));
+  const home = fs.mkdtempSync(path.join(baseDir, 'hostbuddy-fixture-'));
   const sshDir = path.join(home, '.ssh');
   fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
 
@@ -20,7 +20,7 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
   fs.writeFileSync(path.join(sshDir, 'id_ed25519.pub'), 'ssh-ed25519 AAAA fixture\n', { mode: 0o644 });
 
   fs.writeFileSync(
-    path.join(sshDir, 'hostdock.config'),
+    path.join(sshDir, 'hostbuddy.config'),
     [
       '# ── Home ──',
       'Host ha',
@@ -53,7 +53,7 @@ export function createFixtureHome(baseDir = os.tmpdir()) {
   fs.writeFileSync(
     path.join(sshDir, 'config'),
     [
-      'Include ~/.ssh/hostdock.config',
+      'Include ~/.ssh/hostbuddy.config',
       'Host *',
       '    ServerAliveInterval 15',
       'Host gh.test',

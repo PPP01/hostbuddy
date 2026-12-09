@@ -1,4 +1,4 @@
-// Einmalige Übernahme aus ssh-mounter (früherer Name): Konfiguration und Cache verschieben, alte systemd-Units
+// Einmalige Übernahme aus dem früheren Namen (hostdock): Konfiguration und Cache verschieben, alte systemd-Units
 // ersetzen. Idempotent und wirft nie; läuft beim Serverstart und über `bin/hostdock --migrate` (install-desktop).
 //
 // Aufruf: node server/legacy.js
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LEGACY_ID, cacheDir, configDir, unitPrefix } from './appId.js';
+import { LEGACY_IDS, cacheDir, configDir, unitPrefix } from './appId.js';
 import { createAutomountService } from './automountService.js';
 import { profileProcessIds } from './browser.js';
 import { request } from './client.js';
@@ -17,8 +17,8 @@ import { run as defaultRun } from './run.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_ENTRY = path.join(ROOT_DIR, 'server', 'index.js');
-const OLD_MAIN = `${unitPrefix(LEGACY_ID)}.service`;
-const OLD_FAILED = `${unitPrefix(LEGACY_ID)}-failed.service`;
+const OLD_MAIN = `${unitPrefix(LEGACY_IDS[0])}.service`;
+const OLD_FAILED = `${unitPrefix(LEGACY_IDS[0])}-failed.service`;
 const STOP_TIMEOUT_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +67,7 @@ function moveDir(from, to, moved, notes) {
 /** Laufzeitdateien des alten Servers gehören nicht in den neuen Cache. */
 function removeRuntimeFiles(dir) {
   for (const name of fs.readdirSync(dir)) {
-    if (['endpoint.json', 'lock', `${LEGACY_ID}.code-workspace`].includes(name) || /^start-[0-9a-f]+\.html$/.test(name)) {
+    if (['endpoint.json', 'lock', `${LEGACY_IDS[0]}.code-workspace`].includes(name) || /^start-[0-9a-f]+\.html$/.test(name)) {
       fs.rmSync(path.join(dir, name), { force: true });
     }
   }
@@ -90,7 +90,7 @@ async function replaceUnits({ unitDir, run, syncUnits }, moved, notes) {
 }
 
 /**
- * Übernimmt Konfiguration, Cache und Units aus ssh-mounter. Liefert { moved, notes }; wirft nie.
+ * Übernimmt Konfiguration, Cache und Units aus dem früheren Namen. Liefert { moved, notes }; wirft nie.
  * Läuft ein alter Server, wird er zuerst beendet; endet er nicht, bleiben die Ordner unberührt.
  */
 export async function migrateLegacy({
@@ -108,23 +108,23 @@ export async function migrateLegacy({
   const notes = [];
   try {
     let skipDirs = false;
-    const ep = readEndpoint(endpointPath(home, LEGACY_ID));
+    const ep = readEndpoint(endpointPath(home, LEGACY_IDS[0]));
     if (ep && isOldServer(ep.pid) && !(await stopOld(ep))) {
-      notes.push(`Alter ssh-mounter-Server läuft noch (PID ${ep.pid}) – Übernahme der Ordner übersprungen.`);
+      notes.push(`Alter ${LEGACY_IDS[0]}-Server läuft noch (PID ${ep.pid}) – Übernahme der Ordner übersprungen.`);
       skipDirs = true;
     }
     // Der Server beendet seine Fenster nur per SIGTERM; der Browser schreibt beim Herunterfahren noch ins Profil.
-    if (!skipDirs && !(await waitUntil(() => !profileBusy(path.join(cacheDir(home, LEGACY_ID), 'profile')), busyTimeoutMs, busyPollMs))) {
-      notes.push('Ein Browserfenster von ssh-mounter läuft noch – Übernahme der Ordner übersprungen.');
+    if (!skipDirs && !(await waitUntil(() => !profileBusy(path.join(cacheDir(home, LEGACY_IDS[0]), 'profile')), busyTimeoutMs, busyPollMs))) {
+      notes.push(`Ein Browserfenster von ${LEGACY_IDS[0]} läuft noch – Übernahme der Ordner übersprungen.`);
       skipDirs = true;
     }
     if (!skipDirs) {
-      moveDir(configDir(home, LEGACY_ID), configDir(home), moved, notes);
-      if (moveDir(cacheDir(home, LEGACY_ID), cacheDir(home), moved, notes)) removeRuntimeFiles(cacheDir(home));
+      moveDir(configDir(home, LEGACY_IDS[0]), configDir(home), moved, notes);
+      if (moveDir(cacheDir(home, LEGACY_IDS[0]), cacheDir(home), moved, notes)) removeRuntimeFiles(cacheDir(home));
     }
     await replaceUnits({ unitDir, run, syncUnits }, moved, notes);
   } catch (err) {
-    notes.push(`Übernahme aus ssh-mounter unvollständig: ${err?.message ?? err}`);
+    notes.push(`Übernahme aus ${LEGACY_IDS[0]} unvollständig: ${err?.message ?? err}`);
   }
   return { moved, notes };
 }

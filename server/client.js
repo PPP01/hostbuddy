@@ -121,7 +121,7 @@ export async function ensure({
     if (!gone) throw new Error(`Laufender ${APP_NAME}-Server ließ sich nicht beenden.`);
   }
 
-  // Daten aus ssh-mounter übernehmen, bevor der neue Cache-Ordner entsteht – sonst gälte er als »schon vorhanden«.
+  // Daten aus dem früheren Namen übernehmen, bevor der neue Cache-Ordner entsteht – sonst gälte er als »schon vorhanden«.
   for (const n of (await migrate(home)).notes) process.stderr.write(`Hinweis: ${n}\n`);
 
   const cacheDir = appCacheDir(home);

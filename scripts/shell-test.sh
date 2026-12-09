@@ -41,9 +41,9 @@ if [[ "${1:-}" != "--inner" ]]; then
   FX_READY=1
 
   # Zustand für ein volles Menü: docker1 und ein Ordner gepinnt, ha ganz eingehängt.
-  mkdir -p "$HOME/.config/hostdock" "$HOME/mnt/ha"
+  mkdir -p "$HOME/.config/hostbuddy" "$HOME/mnt/ha"
   printf '%s\n' '{"favorites":[{"kind":"ssh","alias":"docker1","level":1},{"kind":"ssh","alias":"docker1","path":"/opt/app","level":1}]}' \
-    > "$HOME/.config/hostdock/state.json"
+    > "$HOME/.config/hostbuddy/state.json"
   printf 'ha:/ %s fuse.sshfs rw,nosuid,nodev 0 0\n' "$HOME/mnt/ha" > "$SSM_PROC_MOUNTS"
 
   mkdir -p "$T/data/gnome-shell/extensions" "$T/config"
@@ -54,7 +54,7 @@ if [[ "${1:-}" != "--inner" ]]; then
 
   env -u GNOME_SHELL_SESSION_MODE -u DISPLAY -u WAYLAND_DISPLAY \
     XDG_DATA_HOME="$T/data" XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$HOME/.cache" \
-    HOSTDOCK_BROWSER="$T/fake-browser" SSM_NO_SYSTEMD_RUN=1 SSM_IDLE_GRACE_MS=2000 \
+    HOSTBUDDY_BROWSER="$T/fake-browser" SSM_NO_SYSTEMD_RUN=1 SSM_IDLE_GRACE_MS=2000 \
     T="$T" OUT_DIR="$OUT_DIR" \
     dbus-run-session -- "$0" --inner
   exit $?
@@ -84,10 +84,10 @@ echo "Erweiterungszustand: $(ev "Main.extensionManager.lookup('$UUID')?.state + 
 ev "Main.extensionManager.lookup('$UUID')?.state === 1" | grep -q "'true'" || fail "Erweiterung nicht aktiv"
 
 for _ in $(seq 1 40); do
-  [[ -f "$HOME/.cache/hostdock/endpoint.json" ]] && break
+  [[ -f "$HOME/.cache/hostbuddy/endpoint.json" ]] && break
   sleep 0.5
 done
-[[ -f "$HOME/.cache/hostdock/endpoint.json" ]] || fail "Server wurde nicht gestartet"
+[[ -f "$HOME/.cache/hostbuddy/endpoint.json" ]] || fail "Server wurde nicht gestartet"
 sleep 1
 
 MENU="Main.panel.statusArea['$UUID'].menu"

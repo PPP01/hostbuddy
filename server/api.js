@@ -4,6 +4,7 @@ import { findCoveringMount, resolveOpenPath } from './mounts.js';
 import { normalizeRemotePath, parseFolderPath, realParentPath } from './paths.js';
 import { MODES as OPEN_MODES } from './workspace.js';
 import { ALIAS_RE, findHost } from './sshconfig.js';
+import { APP_NAME } from './appId.js';
 import { validateHostInput } from './hostfile.js';
 import { checkMountBase, migrateFrom } from './mountBase.js';
 import { listLocalDirs } from './localDirs.js';
@@ -879,7 +880,7 @@ export function createApp(deps) {
   // Fremde Hosts (außerhalb der eigenen Datei) und eingehängte Hosts sind nicht änderbar: 409 senden, true liefern.
   function rejectNotManaged(res, host) {
     if (host.managed) return false;
-    sendJson(res, 409, { error: 'Host wird nicht von HostDock verwaltet.', code: 'NOT_MANAGED' });
+    sendJson(res, 409, { error: `Host wird nicht von ${APP_NAME} verwaltet.`, code: 'NOT_MANAGED' });
     return true;
   }
 
@@ -1211,7 +1212,7 @@ export function createApp(deps) {
       if (!known) return;
       const { host } = known;
       if (host.managed) {
-        sendJson(res, 409, { error: 'Host wird bereits von HostDock verwaltet.', code: 'ALREADY_MANAGED' });
+        sendJson(res, 409, { error: `Host wird bereits von ${APP_NAME} verwaltet.`, code: 'ALREADY_MANAGED' });
         return;
       }
       const adopted = await runHostFile(res, () => hostFile.adopt(host));

@@ -84,12 +84,12 @@ describe('server/index.js', () => {
   it('öffnet Fenster per API mit je eigenem Token, verhindert Zweitstart und beendet bei Leerlauf', async () => {
     const { home, cleanup } = makeTempHome();
     const browserLog = path.join(home, 'browser.log');
-    const srv = startServer(home, { HOSTDOCK_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: browserLog });
+    const srv = startServer(home, { HOSTBUDDY_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: browserLog });
     try {
       const readyLine = await srv.ready;
-      const match = /^READY (.+\/\.cache\/hostdock\/endpoint\.json)$/.exec(readyLine);
+      const match = /^READY (.+\/\.cache\/hostbuddy\/endpoint\.json)$/.exec(readyLine);
       assert.ok(match, readyLine);
-      const cacheDir = path.join(home, '.cache/hostdock');
+      const cacheDir = path.join(home, '.cache/hostbuddy');
       assert.equal(fs.statSync(cacheDir).mode & 0o777, 0o700);
       assert.equal(fs.statSync(match[1]).mode & 0o777, 0o600);
       const ep = JSON.parse(fs.readFileSync(match[1], 'utf8'));
@@ -142,7 +142,7 @@ describe('server/index.js', () => {
       srv2.ready.catch(() => {});
       const res2 = await srv2.exited;
       assert.equal(res2.code, 1);
-      assert.ok(res2.stderr.includes('HostDock läuft bereits.'));
+      assert.ok(res2.stderr.includes('HostBuddy läuft bereits.'));
 
       // Fenster verbunden -> /api/window ohne force öffnet keins
       const acW = new AbortController();
@@ -175,12 +175,12 @@ describe('server/index.js', () => {
 
   it('legt eine übrig gebliebene start.html mit 0600 neu an', async () => {
     const { home, cleanup } = makeTempHome();
-    const cacheDir = path.join(home, '.cache/hostdock');
+    const cacheDir = path.join(home, '.cache/hostbuddy');
     fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     const stale = path.join(cacheDir, 'start.html');
     fs.writeFileSync(stale, 'alt', { mode: 0o644 });
     fs.chmodSync(stale, 0o644);
-    const srv = startServer(home, { HOSTDOCK_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: path.join(home, 'b.log') });
+    const srv = startServer(home, { HOSTBUDDY_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: path.join(home, 'b.log') });
     try {
       await srv.ready;
       const ep = JSON.parse(fs.readFileSync(path.join(cacheDir, 'endpoint.json'), 'utf8'));
@@ -199,10 +199,10 @@ describe('server/index.js', () => {
 
   it('beendet sich über /api/quit und räumt offene Startdateien weg', async () => {
     const { home, cleanup } = makeTempHome();
-    const srv = startServer(home, { HOSTDOCK_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: path.join(home, 'b.log') });
+    const srv = startServer(home, { HOSTBUDDY_BROWSER: writeFakeBrowser(home), FAKE_BROWSER_LOG: path.join(home, 'b.log') });
     try {
       await srv.ready;
-      const cacheDir = path.join(home, '.cache/hostdock');
+      const cacheDir = path.join(home, '.cache/hostbuddy');
       const ep = JSON.parse(fs.readFileSync(path.join(cacheDir, 'endpoint.json'), 'utf8'));
       const headers = { 'X-SSM-Key': ep.key, 'X-SSM': '1', 'Content-Type': 'application/json' };
       await fetch(`http://127.0.0.1:${ep.port}/api/window`, { method: 'POST', headers, body: '{"force":true}' });
@@ -225,7 +225,7 @@ describe('server/index.js', () => {
 describe('server/index.js Migration', () => {
   it('schreibt eine alte state.json beim Start um und startet', async () => {
     const { home, cleanup } = makeTempHome();
-    const statePath = path.join(home, '.config', 'hostdock', 'state.json');
+    const statePath = path.join(home, '.config', 'hostbuddy', 'state.json');
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     fs.writeFileSync(statePath, JSON.stringify({
       seeded: true,
@@ -249,16 +249,16 @@ describe('server/index.js Migration', () => {
   });
 });
 
-describe('server/index.js Übernahme aus ssh-mounter', () => {
-  it('übernimmt beim Start die Zustandsdatei aus ~/.config/ssh-mounter', async () => {
+describe('server/index.js Übernahme aus hostdock', () => {
+  it('übernimmt beim Start die Zustandsdatei aus ~/.config/hostdock', async () => {
     const { home, cleanup } = makeTempHome();
-    const oldDir = path.join(home, '.config', 'ssh-mounter');
+    const oldDir = path.join(home, '.config', 'hostdock');
     fs.mkdirSync(oldDir, { recursive: true });
     fs.writeFileSync(path.join(oldDir, 'state.json'), JSON.stringify({ seeded: true, groups: ['Alt'], hostGroup: {} }), 'utf8');
     const srv = startServer(home);
     try {
       await srv.ready;
-      const raw = JSON.parse(fs.readFileSync(path.join(home, '.config', 'hostdock', 'state.json'), 'utf8'));
+      const raw = JSON.parse(fs.readFileSync(path.join(home, '.config', 'hostbuddy', 'state.json'), 'utf8'));
       assert.deepEqual(raw.groups, ['Alt']);
       assert.equal(fs.existsSync(oldDir), false);
     } finally {
@@ -273,7 +273,7 @@ describe('server/index.js Migrationsfehler', () => {
   it('startet trotz nicht schreibbarem Zustandsordner und warnt auf stderr', async (t) => {
     if (process.getuid?.() === 0) return t.skip('root ignoriert Dateirechte');
     const { home, cleanup } = makeTempHome();
-    const dir = path.join(home, '.config', 'hostdock');
+    const dir = path.join(home, '.config', 'hostbuddy');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ seeded: true, groups: [], hostGroup: {}, defaultPath: { a: '/x' } }), 'utf8');
     fs.chmodSync(dir, 0o500);

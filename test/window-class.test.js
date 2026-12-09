@@ -12,7 +12,7 @@ async function windowClassFor(browserName) {
     const browser = path.join(home, browserName);
     fs.writeFileSync(browser, '#!/bin/sh\n', { mode: 0o755 });
     return await run('node', [path.resolve('server/windowClass.js')], {
-      env: { HOME: '/h', HOSTDOCK_BROWSER: browser }
+      env: { HOME: '/h', HOSTBUDDY_BROWSER: browser }
     });
   } finally {
     cleanup();
@@ -23,7 +23,7 @@ describe('server/windowClass.js', () => {
   it('gibt die Fensterkennung des gewählten Browsers aus', async () => {
     const res = await windowClassFor('microsoft-edge');
     assert.equal(res.code, 0, res.stderr);
-    assert.equal(res.stdout, 'msedge-__h_.cache_hostdock_start.html-Default\n');
+    assert.equal(res.stdout, 'msedge-__h_.cache_hostbuddy_start.html-Default\n');
   });
 
   it('gibt bei unbekanntem Browser nichts aus', async () => {

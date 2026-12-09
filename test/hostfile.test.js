@@ -6,7 +6,7 @@ import { makeTempHome } from './helpers.js';
 import { parseSshConfig } from '../server/sshconfig.js';
 import { validateHostInput, renderHostFile } from '../server/hostfile.js';
 
-const HEADER = '# Von HostDock verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostDock bei jeder Änderung neu.\n';
+const HEADER = '# Von HostBuddy verwaltet. Werte dürfen von Hand geändert werden; Kommentare schreibt HostBuddy bei jeder Änderung neu.\n';
 
 describe('renderHostFile', () => {
   it('rendert Hosts ohne Gruppe zuerst, dann je Gruppe', () => {
@@ -67,7 +67,7 @@ describe('renderHostFile', () => {
         { alias: 'x', options: [{ key: 'HostName', value: '1.2.3.4' }] },
         { alias: 'y', options: [{ key: 'User', value: 'git' }, { key: 'ProxyCommand', value: 'ssh -W %h:%p "b h"' }] }
       ];
-      const file = path.join(home, 'hostdock.config');
+      const file = path.join(home, 'hostbuddy.config');
       fs.writeFileSync(file, renderHostFile(hosts, { groups: ['Docker'], hostGroup: { y: 'Docker' } }));
       const parsed = parseSshConfig(file, { home, managedPath: file });
       assert.deepEqual(parsed.hosts.map((h) => h.options), hosts.map((h) => h.options));

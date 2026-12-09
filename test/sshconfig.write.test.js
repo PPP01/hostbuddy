@@ -8,7 +8,7 @@ import { run as realRun } from '../server/run.js';
 import { findHost, parseSshConfig } from '../server/sshconfig.js';
 import { createHostFile, HOST_FILE_HEADER } from '../server/hostfile.js';
 
-const INCLUDE = 'Include ~/.ssh/hostdock.config\n';
+const INCLUDE = 'Include ~/.ssh/hostbuddy.config\n';
 const opt = (key, value) => ({ key, value });
 
 // Fake für `ssh -G -F <temp> <alias>`: liefert die übergebenen Werte, sonst die des Hosts in der
@@ -33,7 +33,7 @@ function setup({ config, managed, run = fakeSshG(), now, groupsOf } = {}) {
   const { home, cleanup } = makeTempHome();
   const sshDir = path.join(home, '.ssh');
   const configPath = path.join(sshDir, 'config');
-  const managedPath = path.join(sshDir, 'hostdock.config');
+  const managedPath = path.join(sshDir, 'hostbuddy.config');
   if (config !== undefined || managed !== undefined) fs.mkdirSync(sshDir, { mode: 0o700 });
   if (config !== undefined) fs.writeFileSync(configPath, config, { mode: 0o600 });
   if (managed !== undefined) fs.writeFileSync(managedPath, managed, { mode: 0o600 });
@@ -55,7 +55,7 @@ describe('createHostFile', () => {
       assert.equal(fs.statSync(t.configPath).mode & 0o777, 0o600);
       assert.equal(fs.statSync(t.managedPath).mode & 0o777, 0o600);
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n\nHost a\n    HostName 1.2.3.4\n`);
-      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostbuddy.config']);
     } finally {
       t.cleanup();
     }
@@ -76,7 +76,7 @@ describe('createHostFile', () => {
   });
 
   it('lässt eine config mit passendem Include vor dem ersten Host unverändert', async () => {
-    const cfg = '# Kopf\nServerAliveInterval 30\n  Include ~/.ssh/andere ~/.ssh/hostdock.config\n\nHost vorher\n    User x\n';
+    const cfg = '# Kopf\nServerAliveInterval 30\n  Include ~/.ssh/andere ~/.ssh/hostbuddy.config\n\nHost vorher\n    User x\n';
     const t = setup({ config: cfg });
     try {
       await t.hostFile.upsert({ alias: 'a', options: [opt('HostName', '1.2.3.4')] });
@@ -89,9 +89,9 @@ describe('createHostFile', () => {
 
   // R8: Nur ein Include auf oberster Ebene vor dem ersten Host/Match lädt ssh für alle Hosts.
   for (const [name, cfg] of [
-    ['nach Host *', 'Host *\n    User fremd\n\nInclude ~/.ssh/hostdock.config\n'],
-    ['eingerückt in Host foo', 'Host foo\n    HostName 1.1.1.1\n    Include ~/.ssh/hostdock.config\n'],
-    ['nach Match', 'Match user root\nInclude ~/.ssh/hostdock.config\n']
+    ['nach Host *', 'Host *\n    User fremd\n\nInclude ~/.ssh/hostbuddy.config\n'],
+    ['eingerückt in Host foo', 'Host foo\n    HostName 1.1.1.1\n    Include ~/.ssh/hostbuddy.config\n'],
+    ['nach Match', 'Match user root\nInclude ~/.ssh/hostbuddy.config\n']
   ]) {
     it(`ergänzt das Include oben, wenn es nur ${name} steht`, async () => {
       const t = setup({ config: cfg });
@@ -113,7 +113,7 @@ describe('createHostFile', () => {
       const sshDir = path.join(home, '.ssh');
       fs.mkdirSync(sshDir, { mode: 0o700 });
       const configPath = path.join(sshDir, 'config');
-      const managedPath = path.join(sshDir, 'hostdock.config');
+      const managedPath = path.join(sshDir, 'hostbuddy.config');
       const cfg = `Include ${managedPath}\n`;
       fs.writeFileSync(configPath, cfg, { mode: 0o600 });
       const hostFile = createHostFile({ configPath, managedPath, home, run: fakeSshG() });
@@ -143,7 +143,7 @@ describe('createHostFile', () => {
       const d = new Date('2026-11-14T12:00:00.123Z');
       const pad = (n) => String(n).padStart(2, '0');
       const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-      assert.equal(path.basename(backupPath), `hostdock.config.bak-${stamp}`);
+      assert.equal(path.basename(backupPath), `hostbuddy.config.bak-${stamp}`);
       assert.equal(fs.readFileSync(backupPath, 'utf8'), managed);
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'),
         managed +
@@ -222,7 +222,7 @@ describe('createHostFile', () => {
       const content = fs.readFileSync(t.managedPath, 'utf8');
       assert.ok(content.includes('    User hand\n'));
       assert.ok(!content.includes('Host neu'));
-      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostbuddy.config']);
     } finally {
       t.cleanup();
     }
@@ -247,7 +247,7 @@ describe('createHostFile', () => {
         (err) => err.code === 'CONFIG_OVERRIDDEN' && err.message === 'ssh ermittelt für den Host andere Werte als eingegeben.'
       );
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
-      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostbuddy.config']);
     } finally {
       t.cleanup();
     }
@@ -278,7 +278,7 @@ describe('createHostFile', () => {
         (err) => err.code === 'CONFIG_INVALID' && err.message === 'bad config'
       );
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
-      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostbuddy.config']);
     } finally {
       t.cleanup();
     }
@@ -300,7 +300,7 @@ describe('createHostFile', () => {
       fs.appendFileSync(t.configPath, 'Include ~/.ssh/kaputt\n');
       await reject(t.hostFile.upsert({ alias: 'neu', options: [] }), 'CONFIG_INCOMPLETE');
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
-      assert.deepEqual(backupsOf(t.sshDir, 'hostdock.config'), []);
+      assert.deepEqual(backupsOf(t.sshDir, 'hostbuddy.config'), []);
     } finally {
       t.cleanup();
     }
@@ -325,11 +325,11 @@ describe('createHostFile', () => {
         try {
           const reject = (p) => assert.rejects(p, (err) =>
             err.code === 'CONFIG_UNSUPPORTED' &&
-            err.message.startsWith('~/.ssh/hostdock.config enthält Einträge, die HostDock nicht verwaltet (z. B. Host *, Match). Bitte nach ~/.ssh/config verschieben.'));
+            err.message.startsWith('~/.ssh/hostbuddy.config enthält Einträge, die HostBuddy nicht verwaltet (z. B. Host *, Match). Bitte nach ~/.ssh/config verschieben.'));
           await reject(t.hostFile.upsert({ alias: 'neu', options: [] }));
           await reject(t.hostFile.remove('a'));
           assert.equal(fs.readFileSync(t.managedPath, 'utf8'), managed);
-          assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+          assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostbuddy.config']);
         } finally {
           t.cleanup();
         }
@@ -385,7 +385,7 @@ describe('createHostFile', () => {
         clock += 1000;
         await t.hostFile.upsert({ alias: `h${i}`, options: [] });
       }
-      assert.equal(backupsOf(t.sshDir, 'hostdock.config').length, 5);
+      assert.equal(backupsOf(t.sshDir, 'hostbuddy.config').length, 5);
 
       clock += 60000;
       const r1 = await t.hostFile.upsert({ alias: 'h8', options: [] });
@@ -427,11 +427,11 @@ describe('createHostFile', () => {
       fs.mkdirSync(sshDir, { mode: 0o700 });
       fs.mkdirSync(dotfiles);
       const configTarget = path.join(dotfiles, 'config');
-      const managedTarget = path.join(dotfiles, 'hostdock.config');
+      const managedTarget = path.join(dotfiles, 'hostbuddy.config');
       fs.writeFileSync(configTarget, 'Host first\n    HostName 1.1.1.1', { mode: 0o600 });
       fs.writeFileSync(managedTarget, `${HOST_FILE_HEADER}\n`, { mode: 0o600 });
       const configPath = path.join(sshDir, 'config');
-      const managedPath = path.join(sshDir, 'hostdock.config');
+      const managedPath = path.join(sshDir, 'hostbuddy.config');
       fs.symlinkSync(configTarget, configPath);
       fs.symlinkSync(managedTarget, managedPath);
 
@@ -447,17 +447,17 @@ describe('createHostFile', () => {
     }
   });
 
-  for (const which of ['config', 'hostdock.config']) {
+  for (const which of ['config', 'hostbuddy.config']) {
     it(`lehnt einen Symlink ins Leere als ${which} ab und erhält den Link`, async () => {
       const { home, cleanup } = makeTempHome();
       try {
         const sshDir = path.join(home, '.ssh');
         fs.mkdirSync(sshDir, { mode: 0o700 });
         const configPath = path.join(sshDir, 'config');
-        const managedPath = path.join(sshDir, 'hostdock.config');
+        const managedPath = path.join(sshDir, 'hostbuddy.config');
         const missing = path.join(home, 'dotfiles', which);
         const link = which === 'config' ? configPath : managedPath;
-        if (which === 'hostdock.config') fs.writeFileSync(configPath, INCLUDE, { mode: 0o600 });
+        if (which === 'hostbuddy.config') fs.writeFileSync(configPath, INCLUDE, { mode: 0o600 });
         fs.symlinkSync(missing, link);
 
         const hostFile = createHostFile({ configPath, managedPath, home, run: fakeSshG() });
@@ -484,7 +484,7 @@ describe('createHostFile', () => {
     try {
       const sshDir = path.join(home, '.ssh');
       const configPath = path.join(sshDir, 'config');
-      const managedPath = path.join(sshDir, 'hostdock.config');
+      const managedPath = path.join(sshDir, 'hostbuddy.config');
       const hostFile = createHostFile({ configPath, managedPath, home });
 
       await assert.rejects(
@@ -625,7 +625,7 @@ describe('Fremde Hosts übernehmen und entfernen', () => {
       });
       assert.equal(fs.readFileSync(t.configPath, 'utf8'), config);
       assert.equal(fs.readFileSync(t.managedPath, 'utf8'), `${HOST_FILE_HEADER}\n`);
-      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostdock.config']);
+      assert.deepEqual(fs.readdirSync(t.sshDir).sort(), ['config', 'hostbuddy.config']);
     } finally {
       t.cleanup();
     }

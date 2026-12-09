@@ -78,15 +78,15 @@ describe('client.js', () => {
     }
   });
 
-  it('ensure übernimmt den Cache aus ssh-mounter, bevor es den neuen Cache-Ordner anlegt', async () => {
+  it('ensure übernimmt den Cache aus hostdock, bevor es den neuen Cache-Ordner anlegt', async () => {
     const { home, cleanup } = makeTempHome();
     const serverEntry = writeFakeServer(home);
     try {
-      fs.mkdirSync(path.join(home, '.cache/ssh-mounter/profile'), { recursive: true });
-      fs.writeFileSync(path.join(home, '.cache/ssh-mounter/profile/Preferences'), '{}');
+      fs.mkdirSync(path.join(home, '.cache/hostdock/profile'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.cache/hostdock/profile/Preferences'), '{}');
       await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => false });
-      assert.equal(fs.existsSync(path.join(home, '.cache/ssh-mounter')), false);
-      assert.ok(fs.existsSync(path.join(home, '.cache/hostdock/profile/Preferences')));
+      assert.equal(fs.existsSync(path.join(home, '.cache/hostdock')), false);
+      assert.ok(fs.existsSync(path.join(home, '.cache/hostbuddy/profile/Preferences')));
     } finally {
       await quitIfRunning(home, serverEntry);
       cleanup();
@@ -98,7 +98,7 @@ describe('client.js', () => {
     const serverEntry = writeFakeServer(home);
     try {
       const a = await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => false });
-      assert.equal(fs.statSync(path.join(home, '.cache/hostdock/server.log')).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.join(home, '.cache/hostbuddy/server.log')).mode & 0o777, 0o600);
       const b = await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => false });
       assert.equal(b.pid, a.pid);
       const c = await ensure({ home, serverEntry, env: { ...process.env, HOME: home }, stale: () => true });

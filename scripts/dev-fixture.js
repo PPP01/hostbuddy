@@ -41,7 +41,7 @@ const child = spawn('node', [path.resolve('server/index.js')], {
   env: {
     ...process.env,
     ...env,
-    HOSTDOCK_BROWSER: fakeBrowser,
+    HOSTBUDDY_BROWSER: fakeBrowser,
     SSM_IDLE_GRACE_MS: '600000',
     SSM_STARTUP_MS: '600000'
   },

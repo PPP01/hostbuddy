@@ -5,12 +5,12 @@ import path from 'node:path';
 import { makeTempHome } from './helpers.js';
 import { migrateLegacy } from '../server/legacy.js';
 
-const OLD_MAIN = 'ssh-mounter-automount.service';
-const OLD_FAILED = 'ssh-mounter-automount-failed.service';
+const OLD_MAIN = 'hostdock-automount.service';
+const OLD_FAILED = 'hostdock-automount-failed.service';
 
 function setup(home, { endpointPid = null, units = false } = {}) {
-  const oldConfig = path.join(home, '.config/ssh-mounter');
-  const oldCache = path.join(home, '.cache/ssh-mounter');
+  const oldConfig = path.join(home, '.config/hostdock');
+  const oldCache = path.join(home, '.cache/hostdock');
   fs.mkdirSync(oldConfig, { recursive: true });
   fs.writeFileSync(path.join(oldConfig, 'state.json'), '{"favorites":[]}\n');
   fs.mkdirSync(path.join(oldCache, 'profile'), { recursive: true });
@@ -18,7 +18,7 @@ function setup(home, { endpointPid = null, units = false } = {}) {
   fs.writeFileSync(path.join(oldCache, 'server.log'), 'alt\n');
   fs.writeFileSync(path.join(oldCache, 'lock'), '123');
   fs.writeFileSync(path.join(oldCache, 'start-0123456789abcdef.html'), '<html>');
-  fs.writeFileSync(path.join(oldCache, 'ssh-mounter.code-workspace'), '{}');
+  fs.writeFileSync(path.join(oldCache, 'hostdock.code-workspace'), '{}');
   if (endpointPid !== null) {
     const ep = { protocol: 1, pid: endpointPid, port: 4711, startedAt: 1, key: 'a'.repeat(64) };
     fs.writeFileSync(path.join(oldCache, 'endpoint.json'), JSON.stringify(ep));
@@ -29,7 +29,7 @@ function setup(home, { endpointPid = null, units = false } = {}) {
     fs.writeFileSync(path.join(unitDir, OLD_MAIN), '[Unit]\n');
     fs.writeFileSync(path.join(unitDir, OLD_FAILED), '[Unit]\n');
   }
-  return { oldConfig, oldCache, unitDir, newConfig: path.join(home, '.config/hostdock'), newCache: path.join(home, '.cache/hostdock') };
+  return { oldConfig, oldCache, unitDir, newConfig: path.join(home, '.config/hostbuddy'), newCache: path.join(home, '.cache/hostbuddy') };
 }
 
 function fakeDeps({ enabled = true } = {}) {
@@ -54,7 +54,7 @@ function fakeDeps({ enabled = true } = {}) {
   };
 }
 
-describe('server/legacy.js – Übernahme aus ssh-mounter', () => {
+describe('server/legacy.js – Übernahme aus hostdock', () => {
   it('verschiebt Konfiguration und Cache und räumt Laufzeitdateien weg', async () => {
     const { home, cleanup } = makeTempHome();
     try {
@@ -65,7 +65,7 @@ describe('server/legacy.js – Übernahme aus ssh-mounter', () => {
       assert.equal(fs.existsSync(s.oldCache), false);
       assert.ok(fs.existsSync(path.join(s.newCache, 'profile', 'Preferences')));
       assert.ok(fs.existsSync(path.join(s.newCache, 'server.log')));
-      for (const f of ['endpoint.json', 'lock', 'start-0123456789abcdef.html', 'ssh-mounter.code-workspace']) {
+      for (const f of ['endpoint.json', 'lock', 'start-0123456789abcdef.html', 'hostdock.code-workspace']) {
         assert.equal(fs.existsSync(path.join(s.newCache, f)), false, f);
       }
       assert.deepEqual(res.moved, [s.newConfig, s.newCache]);

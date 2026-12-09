@@ -12,7 +12,7 @@ import { entryKey, onAccessTargets, targetUsable } from './state.js';
 import { expandTarget } from './targets.js';
 
 // Einhängen bei Zugriff (#15): systemd-Automounts über den root-Helfer ssm-automount. root hängt nur im eigenen Baum
-// <root>/<benutzer>/<name> ein; am Ziel im Home liegt ein Symlink dorthin, den HostDock als Benutzer verwaltet.
+// <root>/<benutzer>/<name> ein; am Ziel im Home liegt ein Symlink dorthin, den HostBuddy als Benutzer verwaltet.
 // Zustand und Erkennung kommen aus /proc/mounts – nie über einen Zugriff auf den Baumpfad, der würde einhängen.
 
 /** Standardpfad des privilegierten Automount-Helfers. */

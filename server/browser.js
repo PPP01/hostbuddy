@@ -21,9 +21,9 @@ export function commandExists(cmd, env = process.env) {
   return (env.PATH ?? '').split(':').some((dir) => dir && isExecutable(path.join(dir, cmd)));
 }
 
-/** Browser aus HOSTDOCK_BROWSER, sonst microsoft-edge, sonst brave-browser; null, wenn keiner da ist. */
+/** Browser aus HOSTBUDDY_BROWSER, sonst microsoft-edge, sonst brave-browser; null, wenn keiner da ist. */
 export function pickBrowser(env, exists) {
-  if (env.HOSTDOCK_BROWSER) return exists(env.HOSTDOCK_BROWSER) ? env.HOSTDOCK_BROWSER : null;
+  if (env.HOSTBUDDY_BROWSER) return exists(env.HOSTBUDDY_BROWSER) ? env.HOSTBUDDY_BROWSER : null;
   return CANDIDATES.find((c) => exists(c)) ?? null;
 }
 
@@ -37,7 +37,7 @@ const WINDOW_CLASS_PREFIX = {
 /**
  * Fensterkennung (Wayland-app_id bzw. WM_CLASS) des App-Fensters, das Chromium für `--app=file://<startFile>`
  * vergibt: Host (leer) + »_« + Pfad mit »/« → »_«, dazu Präfix und Profilname. Gemessen am 02.12.2026 mit Edge:
- * `msedge-__home_patric_.cache_hostdock_start-<hex>.html-Default`. null für unbekannte Browser.
+ * `msedge-__home_patric_.cache_hostbuddy_start-<hex>.html-Default`. null für unbekannte Browser.
  */
 export function windowClass(browserCmd, startFile) {
   const prefix = browserCmd ? WINDOW_CLASS_PREFIX[path.basename(browserCmd)] : undefined;
