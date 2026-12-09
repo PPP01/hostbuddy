@@ -7,7 +7,7 @@ import { ACTIONS, MARK_LEVELS } from '../ui/src/lib/viewModel.js';
 const NAMEN = [
   'host', 'smb', 'folder', 'favorite', 'pinned', 'mount', 'unmount', 'login', 'code', 'files',
   'remote', 'terminal', 'password', 'search', 'recent', 'reload', 'settings', 'add', 'more',
-  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'forward', 'error', 'drag', 'logo', 'unmark',
+  'overview', 'back', 'close', 'chevronDown', 'chevronRight', 'forward', 'error', 'drag', 'edit', 'logo', 'unmark',
 ];
 const TAGS = new Set(['path', 'rect', 'circle']);
 

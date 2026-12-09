@@ -6,7 +6,6 @@
   import MountListItem from './MountListItem.svelte';
   import HostPanel from './HostPanel.svelte';
   import Overview from './Overview.svelte';
-  import Icon from './parts/Icon.svelte';
 
   let {
     view,
@@ -26,8 +25,13 @@
     onDeleteHost,
     onSetConfigOnly,
     onAdoptHost,
-    selection = $bindable(null)
+    searchOpen = false,
+    selection = $bindable(null),
+    sideWidth = $bindable(0)
   } = $props();
+
+  // searchOpen: Suchfeld der Seitenleiste (Lupe in der Kopfzeile von App).
+  // sideWidth: gemessene Breite der Seitenleiste; App richtet daran Stift und Lupe in der Kopfzeile aus.
 
   const picked = $derived(resolveSelection(view.groups, smbEntries(smb), selection, view.configOnly));
 
@@ -133,17 +137,8 @@
 <svelte:window bind:innerWidth={windowWidth} />
 
 <div class="columns" class:dragging bind:this={containerEl}>
-  <aside class="side" aria-label="Server" bind:this={leftEl} style:flex-basis={shownWidth}>
-    <button
-      type="button"
-      class="nav"
-      class:on={!picked}
-      aria-current={picked ? undefined : 'page'}
-      onclick={() => (selection = null)}
-    >
-      <Icon name="overview" size={16} />Überblick
-    </button>
-    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit}>
+  <aside class="side" aria-label="Server" bind:this={leftEl} bind:offsetWidth={sideWidth} style:flex-basis={shownWidth}>
+    <TabbedList {view} {smb} {editMode} {disabled} {api} {onRefresh} {onError} {onToggleEdit} {searchOpen}>
       {#snippet row(host, handle, menuExtra, path, pinMark)}
         {@render item(mountTarget(host, path), handle, menuExtra, pinMark)}
       {/snippet}
@@ -210,7 +205,9 @@
     user-select: none;
   }
 
-  /* Seitenleiste nach Kombi (.side): volle Höhe in Flächenfarbe, Linie rechts, darin Überblick, Suche, Reiter und Liste. */
+  /* Seitenleiste nach Kombi (.side): volle Höhe in Flächenfarbe, Linie rechts, darin Suche, Reiter und Liste.
+     Sie scrollt nicht selbst: Suche und Reiter stehen fest, nur die Liste in TabbedList scrollt (bis zum
+     unteren Rand, daher unten kein Innenabstand). */
   .side {
     flex: 0 0 300px;
     min-width: 0;
@@ -218,42 +215,10 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 12px;
+    padding: 12px 12px 0;
     border-right: 1px solid var(--linie);
     background: var(--flaeche);
-    overflow-y: auto;
-  }
-
-  .nav {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    height: 36px;
-    flex: none;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .nav:hover {
-    background: var(--flaeche-2);
-  }
-
-  .nav.on {
-    background: var(--akzentflaeche);
-    color: var(--akzenttext);
-  }
-
-  .nav:focus-visible {
-    outline: 2px solid var(--akzent);
-    outline-offset: -2px;
+    overflow: hidden;
   }
 
   /* Ziehbereich liegt rechts neben der Trennlinie über dem Innenabstand des Inhalts (negativer Rand, nimmt

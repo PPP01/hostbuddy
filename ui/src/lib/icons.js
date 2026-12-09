@@ -49,6 +49,8 @@ export const ICONS = {
   error: [circle(12, 12, 9), p('M12 7v6M12 16.5v.01')],
   // Info-Knopf: blendet Hinweistexte ein und aus.
   info: [circle(12, 12, 9), p('M12 11v5.5M12 7.5v.01')],
+  // Stift: Gruppen sortieren (Bearbeiten-Modus einschalten).
+  edit: [p('M4 20h4L19 9l-4-4L4 16z'), p('M13.5 6.5l4 4')],
   drag: [circle(9, 6, 1), circle(15, 6, 1), circle(9, 12, 1), circle(15, 12, 1), circle(9, 18, 1), circle(15, 18, 1)],
   // Logo in der Kopfzeile (Kombi): zwei schmalere Einschübe als »host«.
   logo: [rect(4, 5, 16, 6, 1.5), rect(4, 13, 16, 6, 1.5)],

@@ -21,7 +21,19 @@
 
   // row(host, handle, menuExtra, path, pinMark) zeichnet eine Zeile im Reiterinhalt; pinMark false blendet das
   // Pinned-Kennzeichen aus (im Reiter »Pinned« ist jeder Eintrag gepinnt).
-  let { view, smb = [], editMode = false, disabled = false, api, onRefresh, onError, onToggleEdit, row } = $props();
+  // searchOpen: Suchfeld eingeblendet (Lupe in der Kopfzeile von App); standardmäßig aus und nicht gespeichert.
+  let {
+    view,
+    smb = [],
+    editMode = false,
+    disabled = false,
+    api,
+    onRefresh,
+    onError,
+    onToggleEdit,
+    row,
+    searchOpen = false
+  } = $props();
 
   const uid = $props.id();
 
@@ -47,6 +59,13 @@
   // Suchbegriff: bleibt beim Reiterwechsel stehen, wird nicht gespeichert.
   let query = $state('');
   let tabEls = $state([]);
+  let searchEl = $state();
+
+  // Lupe an: Feld fokussieren. Lupe aus: Suchbegriff leeren, sonst filterte ein unsichtbarer Begriff weiter.
+  $effect(() => {
+    if (searchOpen) searchEl?.focus();
+    else untrack(() => (query = ''));
+  });
 
   // Beim Einschalten des Bearbeiten-Modus auf »Alle« wechseln (ohne zu speichern); danach bleibt der Reiterwechsel frei.
   let wasEditing = false;
@@ -161,18 +180,21 @@
 {/snippet}
 
 <div class="tabbed">
-  <label class="search">
-    <Icon name="search" size={16} />
-    <input
-      type="search"
-      placeholder="Server suchen …"
-      aria-label="Server suchen"
-      autocomplete="off"
-      spellcheck="false"
-      bind:value={query}
-      onkeydown={onQueryKeydown}
-    />
-  </label>
+  {#if searchOpen}
+    <label class="search">
+      <Icon name="search" size={16} />
+      <input
+        type="search"
+        placeholder="Server suchen …"
+        aria-label="Server suchen"
+        autocomplete="off"
+        spellcheck="false"
+        bind:this={searchEl}
+        bind:value={query}
+        onkeydown={onQueryKeydown}
+      />
+    </label>
+  {/if}
 
   <div class="seg" role="tablist" aria-label="Serverlisten">
     {#each TABS as t, i (t.id)}
@@ -192,10 +214,6 @@
       </button>
     {/each}
   </div>
-
-  {#if tab === 'all' && !editMode}
-    <div class="sort-btn"><Button size="sm" icon="drag" label="Sortieren" {disabled} onclick={onToggleEdit} /></div>
-  {/if}
 
   {#if editMode}
     <div class="editbar">
@@ -281,10 +299,19 @@
 </div>
 
 <style>
+  /* Füllt die Seitenleiste: Suche, Reiter und Bearbeiten-Leiste stehen fest, nur .panel scrollt. */
   .tabbed {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .search,
+  .seg,
+  .editbar {
+    flex: none;
   }
 
   /* Suchfeld und Segment-Schalter nach Kombi (.search, .seg). */
@@ -352,10 +379,6 @@
     outline-offset: -2px;
   }
 
-  .sort-btn {
-    align-self: flex-end;
-  }
-
   .editbar {
     display: flex;
     flex-wrap: wrap;
@@ -397,9 +420,16 @@
     font-size: 12.5px;
   }
 
+  /* Einziger Scrollbereich der Seitenleiste. Der negative Rand schiebt ihn bis an deren Kanten, damit die
+     Scrollleiste rechts außen sitzt; der Innenabstand gibt den Inhalt wieder auf die alte Breite zurück. */
   .panel {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
+    margin: 0 -12px;
+    padding: 0 12px 12px;
+    overflow-y: auto;
   }
 
   /* Der globale Leertext (theme.css) ist kleiner; hier bleibt die Listenschrift. */

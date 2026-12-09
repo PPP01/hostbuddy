@@ -39,6 +39,10 @@
   let editMode = $state(false);
   // Auswahl der Spaltenansicht: { alias, path?, server } oder null (siehe resolveSelection/selectionMark).
   let selection = $state(null);
+  // Suchfeld der Seitenleiste: per Lupe in der Kopfzeile ein- und ausblenden, startet ausgeblendet.
+  let searchOpen = $state(false);
+  // Breite der Seitenleiste (von ColumnsView gemessen): Stift und Lupe stehen rechtsbündig über ihr.
+  let sideWidth = $state(0);
   let serverCodeOpened = false;
 
   // `codeOpened` gilt nur aufwärts: ein spätes, älteres Neuladen setzt es nicht zurück.
@@ -94,6 +98,10 @@
   const smbServers = $derived(withFavorites(smb.map((s) => ({ ...s, shares: s.shares ?? [] })), view.favorites, view.persistent));
   const smbHostEntries = $derived(smbEntries(smbServers));
   const mounted = $derived(mountedItems(view.groups, smbServers));
+  // Spaltenansicht sichtbar (nicht beim Laden und nicht ohne jeden Host); nur dann gibt es Stift und Lupe.
+  const columnsShown = $derived(
+    !loading && (view.groups.length > 0 || view.configOnly.length > 0 || smb.length > 0 || editMode)
+  );
 
   const namedGroups = $derived(
     view.groups.filter((g) => g.name !== '').map((g) => g.name)
@@ -397,8 +405,40 @@
 
 <main>
   <header class="hdr">
-    <div class="brand">
-      <span class="logo"><Icon name="logo" size={16} /></span>HostDock
+    <!-- Über der Seitenleiste: links Logo und Name (führen zum Überblick), rechtsbündig zu ihrem Inhalt
+         Stift (Gruppen sortieren) und Lupe (Suchfeld). Abzug von der Spaltenbreite: Innenabstand der Kopfzeile
+         links (16 px), Innenabstand (12 px) und Trennlinie (1 px) der Seitenleiste rechts. -->
+    <div class="hdr-side" style:width={columnsShown && sideWidth > 0 ? `${sideWidth - 29}px` : undefined}>
+      <button type="button" class="brand" title="Zum Überblick" onclick={() => (selection = null)}>
+        <span class="logo"><Icon name="logo" size={16} /></span>HostDock
+      </button>
+      {#if columnsShown}
+        <div class="hdr-tools">
+          <button
+            type="button"
+            class="tool"
+            class:on={editMode}
+            title={editMode ? 'Sortieren beenden' : 'Gruppen sortieren'}
+            aria-label="Gruppen sortieren"
+            aria-pressed={editMode}
+            aria-disabled={view.complete ? undefined : 'true'}
+            onclick={() => view.complete && toggleEditMode()}
+          >
+            <Icon name="edit" size={16} />
+          </button>
+          <button
+            type="button"
+            class="tool"
+            class:on={searchOpen}
+            title={searchOpen ? 'Suche ausblenden' : 'Server suchen'}
+            aria-label="Suchfeld"
+            aria-expanded={searchOpen}
+            onclick={() => (searchOpen = !searchOpen)}
+          >
+            <Icon name="search" size={16} />
+          </button>
+        </div>
+      {/if}
     </div>
     <div class="hdr-actions">
       <PopupMenu
@@ -449,7 +489,7 @@
 
   {#if loading}
     <p class="status">Lade Serverliste…</p>
-  {:else if view.groups.length === 0 && view.configOnly.length === 0 && smb.length === 0 && !editMode}
+  {:else if !columnsShown}
     <p class="status">Keine Hosts gefunden.</p>
   {:else}
     <ColumnsView
@@ -470,7 +510,9 @@
       {onDeleteHost}
       {onSetConfigOnly}
       {onAdoptHost}
+      {searchOpen}
       bind:selection
+      bind:sideWidth
     />
   {/if}
 
@@ -562,13 +604,72 @@
     border-bottom: 1px solid var(--linie);
   }
 
+  .hdr-side {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .hdr-tools {
+    margin-left: auto;
+    display: flex;
+    gap: 4px;
+  }
+
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--gedaempft);
+    cursor: pointer;
+  }
+
+  .tool:hover {
+    background: var(--flaeche-2);
+    color: var(--text);
+  }
+
+  .tool.on {
+    background: var(--akzentflaeche);
+    color: var(--akzenttext);
+  }
+
+  .tool:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: -2px;
+  }
+
+  .tool[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
   .brand {
     display: flex;
     align-items: center;
     gap: 10px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
     font-weight: 700;
     font-size: 16px;
     letter-spacing: -0.01em;
+    cursor: pointer;
+  }
+
+  .brand:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 3px;
   }
 
   .logo {
