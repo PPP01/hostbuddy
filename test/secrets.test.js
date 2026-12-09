@@ -191,11 +191,12 @@ describe('createSecrets', () => {
     });
   });
 
-  describe('Übernahme aus hostdock', () => {
+  describe('Übernahme aus früheren Namen', () => {
     const OLD = 'hostdock|ssh|docker1';
+    const OLDEST = 'ssh-mounter|ssh|docker1';
     const NEW = 'hostbuddy|ssh|docker1';
 
-    it('findet ein Passwort nur unter dem alten Namen und zieht es um', async () => {
+    it('findet ein Passwort nur unter hostdock und zieht es um', async () => {
       const run = keyringRun();
       run.entries.set(OLD, { password: 'pw', label: 'alt' });
       const secrets = createSecrets({ run });
@@ -205,13 +206,40 @@ describe('createSecrets', () => {
       assert.equal(run.log.some((args) => args.includes('pw')), false);
     });
 
-    it('sucht den alten Namen nicht, wenn der neue Eintrag existiert', async () => {
+    it('findet ein Passwort nur unter ssh-mounter und zieht es um', async () => {
+      const run = keyringRun();
+      run.entries.set(OLDEST, { password: 'pw', label: 'alt' });
+      const secrets = createSecrets({ run });
+      assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'pw');
+      assert.deepEqual([...run.entries.keys()], [NEW]);
+      assert.equal(run.entries.get(NEW).password, 'pw');
+      assert.equal(run.log.some((args) => args.includes('pw')), false);
+    });
+
+    it('bevorzugt hostdock vor ssh-mounter und räumt beide weg', async () => {
+      const run = keyringRun();
+      run.entries.set(OLD, { password: 'a', label: 'alt' });
+      run.entries.set(OLDEST, { password: 'b', label: 'alt' });
+      const secrets = createSecrets({ run });
+      assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'a');
+      assert.deepEqual([...run.entries.keys()], [NEW]);
+      assert.equal(run.entries.get(NEW).password, 'a');
+    });
+
+    it('sucht keinen alten Namen, wenn der neue Eintrag existiert', async () => {
       const run = keyringRun();
       run.entries.set(NEW, { password: 'neu', label: 'x' });
       run.entries.set(OLD, { password: 'alt', label: 'x' });
+      run.entries.set(OLDEST, { password: 'alt', label: 'x' });
       const secrets = createSecrets({ run });
       assert.equal(await secrets.get({ kind: 'ssh', host: 'docker1' }), 'neu');
       assert.equal(run.log.length, 1);
+    });
+
+    it('Label lautet »HostBuddy: SSH docker1«', async () => {
+      const run = keyringRun();
+      await createSecrets({ run }).set({ kind: 'ssh', host: 'docker1', password: 'pw' });
+      assert.equal(run.entries.get(NEW).label, '--label=HostBuddy: SSH docker1');
     });
 
     it('liefert null, wenn es unter keinem Namen ein Passwort gibt', async () => {
@@ -228,13 +256,19 @@ describe('createSecrets', () => {
       assert.ok(run.entries.has(OLD));
     });
 
-    it('set entfernt einen alten Eintrag', async () => {
+    it('set und remove entfernen Einträge unter beiden alten Namen', async () => {
       const run = keyringRun();
       run.entries.set(OLD, { password: 'alt', label: 'alt' });
+      run.entries.set(OLDEST, { password: 'alt', label: 'alt' });
       const secrets = createSecrets({ run });
       await secrets.set({ kind: 'ssh', host: 'docker1', password: 'neu' });
       assert.deepEqual([...run.entries.keys()], [NEW]);
       assert.equal(run.entries.get(NEW).password, 'neu');
+
+      run.entries.set(OLD, { password: 'alt', label: 'alt' });
+      run.entries.set(OLDEST, { password: 'alt', label: 'alt' });
+      await secrets.remove({ kind: 'ssh', host: 'docker1' });
+      assert.equal(run.entries.size, 0);
     });
 
     it('remove entfernt neuen und alten Eintrag', async () => {
